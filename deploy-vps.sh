@@ -54,6 +54,8 @@ if [ -f "$DIR/prisma/dev.db" ]; then
 fi
 
 echo "==> Pulling latest '$BRANCH' from Git into $DIR..."
+git config --global --add safe.directory "$DIR" 2>/dev/null || true
+chown -R root:root "$DIR"
 if [ ! -d "$DIR/.git" ]; then
   git init -b "$BRANCH" "$DIR"
   git -C "$DIR" remote add origin "$REPO_SSH"
