@@ -102,6 +102,8 @@ interface ReviewSummary {
 }
 
 interface FeeRiskMetrics {
+  cashRefunds: number;
+  cashExpenseTotalLookback: number;
   cashCollectedLookback: number;
   cashDepositedLookback: number;
   undepositedCashGap: number;
@@ -277,19 +279,23 @@ export function AuditClient({ user }: { user: SessionUser }) {
       notes = entered;
     }
     setSavingAlertKey(alert.alertKey);
+    try {
     const res = await fetch("/api/audit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         alertKey: alert.alertKey,
+        previousReview: alert.reviewedAt,
         ruleCode: alert.ruleCode,
         severity: alert.severity,
         status,
         notes,
       }),
     });
-    setSavingAlertKey(null);
-    if (res.ok) void load();
+    if (!res.ok) window.alert((await res.json()).error || "Review could not be saved.");
+    void load();
+    } catch { window.alert("Connection interrupted. Refresh to check review status."); }
+    finally { setSavingAlertKey(null); }
   }
 
   function clearFilters() {
@@ -693,7 +699,8 @@ export function AuditClient({ user }: { user: SessionUser }) {
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-500">
                   Collected {formatCurrency(feeRiskMetrics.cashCollectedLookback)} · Banked{" "}
-                  {formatCurrency(feeRiskMetrics.cashDepositedLookback)}
+                  {formatCurrency(feeRiskMetrics.cashDepositedLookback)} · Cash expenses {formatCurrency(feeRiskMetrics.cashExpenseTotalLookback)} · Refunds {formatCurrency(feeRiskMetrics.cashRefunds)}
+                  <br />30 calendar days (IST). Check opening cash and deposit slips. Flags require verification.
                 </div>
               </div>
 

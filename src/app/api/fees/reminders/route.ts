@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency, formatDate, invoiceNetPayable } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 function buildMessage(opts: {
@@ -44,7 +44,7 @@ function normalizeIndianPhone(raw: string): string {
 }
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("fees")([
     "ADMIN",
     "ACCOUNTANT",
     "STUDENT",
@@ -78,7 +78,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("fees")([
     "ADMIN",
     "ACCOUNTANT",
   ]);
@@ -225,7 +225,7 @@ export async function POST(request: NextRequest) {
 
 // Staff clicked the WhatsApp link and sent it: mark the reminder as sent
 export async function PATCH(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
   const body = await request.json().catch(() => ({}));
   const id = String(body.id || "");

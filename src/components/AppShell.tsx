@@ -36,12 +36,14 @@ import { ProductTour } from "./ProductTour";
 import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser, UserRole } from "@/lib/auth";
 
+import { canOpen, type ModuleKey } from "@/lib/access";
+
 interface NavItem {
   href: string;
   label: string;
   mobileLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
-  roles: UserRole[];
+
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -49,141 +51,118 @@ const NAV_ITEMS: NavItem[] = [
     href: "/",
     label: "Dashboard",
     icon: LayoutDashboard,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/profiles",
     label: "360° People Profiles",
     mobileLabel: "Profiles",
     icon: UserCheck,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/students",
     label: "Students",
     icon: Users,
-    roles: ["PRINCIPAL", "ADMIN", "TEACHER", "PARENT"],
   },
   {
     href: "/admissions",
     label: "Admissions",
     icon: UserPlus,
-    roles: ["PRINCIPAL", "ADMIN"],
   },
   {
     href: "/academics",
     label: "Academics & Timetable",
     icon: BookOpen,
-    roles: ["PRINCIPAL", "ADMIN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/attendance",
     label: "Attendance",
     icon: CalendarCheck,
-    roles: ["PRINCIPAL", "ADMIN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/homework",
     label: "Homework & Diary",
     icon: NotebookPen,
-    roles: ["PRINCIPAL", "ADMIN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/exams",
     label: "Exams & Report Cards",
     icon: Award,
-    roles: ["PRINCIPAL", "ADMIN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/fees",
     label: "Fees & Collection",
     icon: CreditCard,
-    roles: ["ADMIN", "ACCOUNTANT", "STUDENT", "PARENT"],
   },
   {
     href: "/accounts",
     label: "Accounts & Reports",
     icon: Landmark,
-    roles: ["ADMIN", "ACCOUNTANT"],
   },
   {
     href: "/certificates",
     label: "Certificates & TC",
     icon: FileBadge2,
-    roles: ["PRINCIPAL", "ADMIN", "STUDENT", "PARENT"],
   },
   {
     href: "/documents",
     label: "Documents Vault",
     mobileLabel: "Docs",
     icon: FolderCheck,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "TEACHER"],
   },
   {
     href: "/transport",
     label: "Transport & Bus",
     icon: Bus,
-    roles: ["ADMIN", "ACCOUNTANT", "STUDENT", "PARENT"],
   },
   {
     href: "/library",
     label: "Library",
     icon: Library,
-    roles: ["PRINCIPAL", "ADMIN", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/front-office",
     label: "Front Office & Holidays",
     icon: ShieldAlert,
-    roles: ["PRINCIPAL", "ADMIN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/hr",
     label: "Staff HR & Payroll",
     icon: Briefcase,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "TEACHER"],
   },
   {
     href: "/announcements",
     label: "Announcements",
     icon: Megaphone,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/tools",
     label: "JAC & Fee Calculators",
     icon: Calculator,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/guide",
     label: "User Guide",
     icon: HelpCircle,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/audit",
     label: "Activity Logs",
     icon: ScrollText,
-    roles: ["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER", "LIBRARIAN"],
   },
   {
     href: "/migration",
     label: "Register Migration (OCR)",
     icon: ScanText,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT"],
   },
   {
     href: "/settings",
     label: "School Settings",
     icon: Settings,
-    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
     href: "/health",
     label: "API & System Health",
     icon: Activity,
-    roles: ["ADMIN"],
   },
 ];
 
@@ -213,7 +192,18 @@ export function AppShell({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const visibleNav = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
+  const [offline, setOffline] = React.useState(false);
+  React.useEffect(() => {
+    const sync = () => setOffline(!navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+  const visibleNav = NAV_ITEMS.filter((item) => canOpen(user, item.href.slice(1) as ModuleKey));
 
   // Record page navigation automatically for Admin complete-trail auditability
   useEffect(() => {
@@ -405,7 +395,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 lg:p-8 lg:pb-8">{children}</main>
+        <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 lg:p-8 lg:pb-8">{offline && <div role="alert" className="sticky top-0 z-30 mb-3 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">Offline · इंटरनेट बंद है। Keep this page open. Check saved records after reconnecting before trying again.</div>}{children}</main>
 
         {/* Mobile Bottom Quick-Nav Bar */}
         <nav

@@ -5,14 +5,14 @@ import { classCapacityError } from "@/lib/capacity";
 import { nextAdmissionNos } from "@/lib/sequence";
 import { hashPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 import { applyStudentFeeBaseline, FeeBaselineError } from "@/lib/fee-baseline";
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("admissions")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {

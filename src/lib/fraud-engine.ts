@@ -33,6 +33,8 @@ export interface DetectedFraudAlert {
 }
 
 export interface FeeRiskMetrics {
+  cashRefunds: number;
+  cashExpenseTotalLookback: number;
   cashCollectedLookback: number;
   cashDepositedLookback: number;
   undepositedCashGap: number;
@@ -59,7 +61,9 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
     bySection: Record<FraudSection, number>;
   };
 }> {
-  const since = new Date(Date.now() - lookbackDays * 86400 * 1000);
+  const now = new Date();
+  const sinceDate = new Date(now.getTime() + 19800000 - (lookbackDays - 1) * 86400000).toISOString().slice(0, 10);
+  const since = new Date(sinceDate + "T00:00:00+05:30");
   const istToday = todayISO();
   const twoDaysAgoStr = new Date(Date.now() - 2 * 86400 * 1000 + 5.5 * 3600e3).toISOString().slice(0, 10);
 
@@ -87,7 +91,6 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
     prisma.auditLog.findMany({
       where: { createdAt: { gte: since } },
       orderBy: { createdAt: "desc" },
-      take: 1500,
     }),
     prisma.fraudAlertReview.findMany(),
     prisma.payment.findMany({
@@ -96,7 +99,6 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
         invoice: { select: { studentId: true, invoiceNo: true, student: { select: { admissionNo: true, user: { select: { name: true } } } } } },
       },
       orderBy: { reversedAt: "desc" },
-      take: 200,
     }),
     prisma.auditLog.findMany({
       where: {
@@ -114,10 +116,9 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
         createdAt: { gte: since },
       },
       orderBy: { createdAt: "desc" },
-      take: 300,
     }),
     prisma.payment.findMany({
-      where: { paidAt: { gte: since } },
+      where: { paidAt: { gte: since, lte: now } },
       select: {
         id: true,
         receiptNo: true,
@@ -143,27 +144,22 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
         },
       },
       orderBy: { paidAt: "desc" },
-      take: 1000,
     }),
     prisma.bankDeposit.findMany({
-      where: { createdAt: { gte: since } },
+      where: { depositDate: { gte: sinceDate, lte: istToday } },
       select: { id: true, depositNo: true, cashAmount: true, chequeAmount: true, depositDate: true, reconciled: true, createdBy: true, createdById: true },
-      take: 250,
     }),
     prisma.expenseRecord.findMany({
-      where: { createdAt: { gte: since } },
+      where: { expenseDate: { gte: sinceDate, lte: istToday } },
       select: { id: true, title: true, category: true, amount: true, paidTo: true, method: true, expenseDate: true, createdAt: true },
-      take: 300,
     }),
     prisma.refund.findMany({
       where: { createdAt: { gte: since } },
       select: { id: true, refundNo: true, studentId: true, amount: true, method: true, kind: true, reason: true, createdBy: true, createdById: true, createdAt: true },
-      take: 200,
     }),
     prisma.cautionDeposit.findMany({
       where: { status: { in: ["REFUNDED", "ADJUSTED", "PARTIAL_REFUND"] }, settledAt: { gte: since } },
       include: { student: { select: { admissionNo: true, user: { select: { name: true } } } } },
-      take: 150,
     }),
     prisma.invoice.findMany({
       where: {
@@ -173,7 +169,6 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
         updatedAt: { gte: since },
       },
       include: { student: { select: { admissionNo: true, rteQuota: true, user: { select: { name: true } } } } },
-      take: 200,
     }),
     prisma.certificate.findMany({
       where: {
@@ -181,7 +176,6 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
         OR: [{ overrideReason: { not: null } }, { status: "REVOKED" }],
       },
       include: { student: { select: { admissionNo: true, user: { select: { name: true } } } } },
-      take: 100,
     }),
     prisma.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantExpenseLimit: true, concessionApprovalLimit: true } }),
   ]);
@@ -256,6 +250,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
   let stalePdcCount = 0;
   let bouncedChequeCount = 0;
 
+  let weakReferences = 0;
   for (const p of recentPayments) {
     const sid = p.invoice.studentId;
     if (p.status === "ACTIVE") {
@@ -304,6 +299,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
         const rawRef = (p.reference || "").trim().toUpperCase();
         const baseRef = rawRef.replace(/-\d+$/, "");
         if (!baseRef || baseRef.length < 3 || /^(TEST|NULL|NONE|1234|0000|XXXX|NA)$/.test(baseRef)) {
+          weakReferences++;
           pushAlert({
             alertKey: `WEAK_REF:${p.id}`,
             ruleCode: "FEE_DUPLICATE_OR_WEAK_TXN_REF",
@@ -335,7 +331,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
   }
 
   // Check duplicate digital UTR across non-family students
-  let duplicateRefCount = 0;
+  let duplicateRefCount = weakReferences;
   for (const [baseRef, list] of refUsage.entries()) {
     const distinctStudents = Array.from(new Set(list.map((p) => p.invoice.studentId)));
     if (distinctStudents.length <= 1) continue;
@@ -370,7 +366,8 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
   const cashCollectedLookback = r2(activeCashPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0));
   const cashDepositedLookback = r2(recentDeposits.reduce((s, d) => s + d.cashAmount, 0));
   const cashExpenseTotalLookback = r2(recentExpenses.filter((e) => e.method === "CASH").reduce((s, e) => s + e.amount, 0));
-  const undepositedCashGap = r2(Math.max(0, cashCollectedLookback - cashDepositedLookback - cashExpenseTotalLookback));
+  const cashRefunds = r2(recentRefunds.filter(r => r.kind === "WALLET_REFUND" && r.method === "CASH").reduce((sum, r) => sum + r.amount, 0));
+  const undepositedCashGap = r2(Math.max(0, cashCollectedLookback - cashDepositedLookback - cashExpenseTotalLookback - cashRefunds));
   if (undepositedCashGap >= 50000 && activeCashPayments.length >= 4) {
     const newestCash = activeCashPayments[0];
     pushAlert({
@@ -380,7 +377,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
       section: "FEE",
       severity: undepositedCashGap >= 100000 ? "CRITICAL" : "HIGH",
       title: `Large Undeposited Counter Cash: ₹${undepositedCashGap.toLocaleString("en-IN")} Gap`,
-      explanation: `Cash collected in last ${lookbackDays}d = ₹${cashCollectedLookback.toLocaleString("en-IN")} across ${activeCashPayments.length} receipts, minus ₹${cashDepositedLookback.toLocaleString("en-IN")} banked and ₹${cashExpenseTotalLookback.toLocaleString("en-IN")} cash expenses = ₹${undepositedCashGap.toLocaleString("en-IN")} holding at counter.`,
+      explanation: `Cash collected in last ${lookbackDays}d = ₹${cashCollectedLookback.toLocaleString("en-IN")} across ${activeCashPayments.length} receipts, minus ₹${cashDepositedLookback.toLocaleString("en-IN")} banked and ₹${cashExpenseTotalLookback.toLocaleString("en-IN")} cash expenses and ₹${cashRefunds} cash refunds = ₹${undepositedCashGap.toLocaleString("en-IN")} net movement. Check opening balance and slips before drawing conclusions.`,
       actorId: newestCash?.recordedById || null,
       actorName: "Fee Counter Cash Drawer",
       actorRole: "ACCOUNTANT",
@@ -389,7 +386,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
       entity: "BankDeposit",
       entityId: newestCash?.id || null,
       action: "UNDEPOSITED_CASH_GAP",
-      changesSummary: `Collected ₹${cashCollectedLookback} − Deposited ₹${cashDepositedLookback} − Cash Exp ₹${cashExpenseTotalLookback}`,
+      changesSummary: `Collected ₹${cashCollectedLookback} − Deposited ₹${cashDepositedLookback} − Cash Exp ₹${cashExpenseTotalLookback} − Refunds ₹${cashRefunds}`,
       occurredAt: (newestCash?.paidAt || new Date()).toISOString(),
       auditLogId: null,
     });
@@ -443,7 +440,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
 
     // Check if another active receipt for the same student within 72h is smaller than reversed amount
     const followUps = (activePaymentsByStudent.get(p.invoice.studentId) || []).filter(
-      (ap) => Math.abs(ap.paidAt.getTime() - revAt.getTime()) <= 72 * 3600e3 && ap.amount + ap.advanceCredited < amt * 0.9
+      (ap) => ap.paidAt >= revAt && ap.invoice.invoiceNo === p.invoice.invoiceNo && !["PAPER_RECORD","ADVANCE_CREDIT"].includes(ap.method) && ap.paidAt.getTime() - revAt.getTime() <= 72 * 3600e3 && ap.amount + ap.advanceCredited < amt * 0.9
     );
     const hasLowerRecollect = followUps.length > 0;
     const isAdminActor = matchingLog?.actorRole === "ADMIN";
@@ -902,10 +899,11 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
   };
 
   return {
-    alerts: alerts.slice(0, 150),
+    alerts,
     flaggedLogIds: Array.from(flaggedLogIds),
     feeRiskMetrics: {
       cashCollectedLookback,
+      cashRefunds, cashExpenseTotalLookback,
       cashDepositedLookback,
       undepositedCashGap,
       reversedAmountLookback,

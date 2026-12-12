@@ -3,10 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { invoiceNetPayable } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { busCapacityError, classCapacityError } from "@/lib/capacity";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("certificates")();
   if (errorResponse) return errorResponse;
 
   try {
@@ -52,7 +52,7 @@ const TYPE_PREFIX: Record<string, string> = {
 };
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL"]);
+  const { session, errorResponse } = await forModule("certificates")(["ADMIN", "PRINCIPAL"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -210,7 +210,7 @@ export async function POST(request: NextRequest) {
 
 // Revoke (cancel) a certificate. Keeps the record for audit; a revoked TC restores the student to ACTIVE.
 export async function PATCH(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL"]);
+  const { session, errorResponse } = await forModule("certificates")(["ADMIN", "PRINCIPAL"]);
   if (errorResponse) return errorResponse;
 
   try {

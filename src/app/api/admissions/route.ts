@@ -3,10 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/audit";
 import { isValidEmail, normalizeIndianMobile, normalizeMaskedAadhaar, validateStudentDob, sortByClassName } from "@/lib/validation";
 import { nextApplicationNo } from "@/lib/admission-no";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("admissions")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -24,7 +24,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("admissions")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {

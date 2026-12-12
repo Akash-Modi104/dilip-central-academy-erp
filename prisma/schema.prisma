@@ -40,6 +40,7 @@ model SchoolConfig {
 }
 
 model User {
+  blockedModules String @default("")
   id           String   @id @default(cuid())
   email        String   @unique
   passwordHash String
@@ -142,6 +143,8 @@ model TransportRoute {
 }
 
 model StudentProfile {
+  movements ClassMovement[]
+  submissions HomeworkSubmission[]
   id               String   @id @default(cuid())
   userId           String   @unique
   user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -475,6 +478,7 @@ model Announcement {
 }
 
 model Homework {
+  submissions HomeworkSubmission[]
   id          String   @id @default(cuid())
   classroomId String
   subjectId   String
@@ -800,4 +804,32 @@ model SchoolDocument {
   @@index([scope, principalUserId])
   @@index([templateCode])
   @@index([verificationStatus])
+}
+
+model HomeworkSubmission {
+  id String @id @default(cuid())
+  homeworkId String
+  studentId String
+  answer String
+  paper Boolean @default(false)
+  submittedAt DateTime @default(now())
+  feedback String?
+  reviewedBy String?
+  reviewedAt DateTime?
+  homework Homework @relation(fields: [homeworkId], references: [id], onDelete: Restrict)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  @@unique([homeworkId, studentId])
+  @@index([studentId])
+}
+
+model ClassMovement {
+  id String @id @default(cuid())
+  studentId String
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  session String
+  fromClass String
+  toClass String?
+  actorId String
+  movedAt DateTime @default(now())
+  @@index([studentId, movedAt])
 }

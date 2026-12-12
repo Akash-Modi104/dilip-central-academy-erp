@@ -1,3 +1,5 @@
+import { configurable } from "@/lib/access";
+import type { UserRole } from "@/lib/auth";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
@@ -95,6 +97,7 @@ export async function GET() {
           name: true,
           email: true,
           role: true,
+          blockedModules: true,
           phone: true,
           isActive: true,
           createdAt: true,
@@ -230,49 +233,63 @@ export async function POST(request: NextRequest) {
       }
       const fromClassroomId = String(body.fromClassroomId || "");
       const toClassroomId = String(body.toClassroomId || "");
-      const markGraduated = Boolean(body.markGraduated);
+      const markGraduated = body.markGraduated === true;
       if (!fromClassroomId || (!toClassroomId && !markGraduated)) {
         return jsonError("Source classroom and target destination are required.", 400);
       }
 
-      if (!markGraduated) {
-        if (fromClassroomId === toClassroomId) {
-          return jsonError("Source and target class cannot be the same.", 400);
+      const result = await prisma.$transaction(async tx => {
+        if (!markGraduated) {
+          if (fromClassroomId === toClassroomId) {
+            return jsonError("Source and target class cannot be the same.", 400);
+          }
+          const [fromRoom, toRoom, movingCount, alreadyInTarget] = await Promise.all([
+            tx.classroom.findUnique({ where: { id: fromClassroomId } }),
+            tx.classroom.findUnique({ where: { id: toClassroomId } }),
+            tx.studentProfile.count({ where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" } }),
+            tx.studentProfile.count({ where: { classroomId: toClassroomId, enrollmentStatus: "ACTIVE" } }),
+          ]);
+          if (!fromRoom || !toRoom) return jsonError("Classroom not found.", 404);
+          if (gradeRank(toRoom.name) <= gradeRank(fromRoom.name) && !body.allowSameOrLowerGrade) {
+            return jsonError(
+              `${toRoom.name} is not a higher class than ${fromRoom.name}. Promotion must go to the next grade.`,
+              400
+            );
+          }
+          if (alreadyInTarget > 0 && !body.allowMerge) {
+            return jsonError(
+              `${toRoom.name} still has ${alreadyInTarget} active students. Promote or graduate that class first (start from the highest class), then promote ${fromRoom.name}.`,
+              409
+            );
+          }
+          if (alreadyInTarget + movingCount > toRoom.capacity) {
+            return jsonError(
+              `${toRoom.name} capacity is ${toRoom.capacity}, but ${alreadyInTarget + movingCount} students would be in it. Increase capacity first.`,
+              409
+            );
+          }
         }
-        const [fromRoom, toRoom, movingCount, alreadyInTarget] = await Promise.all([
-          prisma.classroom.findUnique({ where: { id: fromClassroomId } }),
-          prisma.classroom.findUnique({ where: { id: toClassroomId } }),
-          prisma.studentProfile.count({ where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" } }),
-          prisma.studentProfile.count({ where: { classroomId: toClassroomId, enrollmentStatus: "ACTIVE" } }),
+
+        const [source, target, config, roster] = await Promise.all([
+          tx.classroom.findUnique({ where: { id: fromClassroomId } }),
+          markGraduated ? null : tx.classroom.findUnique({ where: { id: toClassroomId } }),
+          tx.schoolConfig.findUnique({ where: { id: "default" } }),
+          tx.studentProfile.findMany({ where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" }, select: { id: true } }),
         ]);
-        if (!fromRoom || !toRoom) return jsonError("Classroom not found.", 404);
-        if (gradeRank(toRoom.name) <= gradeRank(fromRoom.name) && !body.allowSameOrLowerGrade) {
-          return jsonError(
-            `${toRoom.name} is not a higher class than ${fromRoom.name}. Promotion must go to the next grade.`,
-            400
-          );
-        }
-        if (alreadyInTarget > 0 && !body.allowMerge) {
-          return jsonError(
-            `${toRoom.name} still has ${alreadyInTarget} active students. Promote or graduate that class first (start from the highest class), then promote ${fromRoom.name}.`,
-            409
-          );
-        }
-        if (alreadyInTarget + movingCount > toRoom.capacity) {
-          return jsonError(
-            `${toRoom.name} capacity is ${toRoom.capacity}, but ${alreadyInTarget + movingCount} students would be in it. Increase capacity first.`,
-            409
-          );
-        }
-      }
+        if (!source) return jsonError("Classroom not found.", 404);
+        if (roster.length) await tx.classMovement.createMany({ data: roster.map(student => ({
+          studentId: student.id, actorId: session.id, session: config?.academicSession ?? "Unknown",
+          fromClass: source.name, toClass: target?.name ?? null,
+        })) });
+        return tx.studentProfile.updateMany({
+          where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" },
+          data: markGraduated
+            ? { enrollmentStatus: "GRADUATED", classroomId: null }
+            : { classroomId: toClassroomId },
+        });
 
-      const result = await prisma.studentProfile.updateMany({
-        where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" },
-        data: markGraduated
-          ? { enrollmentStatus: "GRADUATED", classroomId: null }
-          : { classroomId: toClassroomId },
       });
-
+      if (result instanceof Response) return result;
       await recordAudit(
         session,
         "CLASS_PROMOTION",
@@ -290,6 +307,25 @@ export async function POST(request: NextRequest) {
 
     if (session.role !== "ADMIN") {
       return jsonError("Only System Admin can modify school configuration, rules, or staff accounts.", 403);
+    }
+
+    if (action === "staff_access") {
+      const { userId, blocked, previous } = body;
+      if (typeof userId !== "string" || !Array.isArray(blocked) || typeof previous !== "string")
+        return jsonError("Invalid access selection.", 400);
+      const target = await prisma.user.findUnique({ where: { id: userId } });
+      if (!target || !["PRINCIPAL","TEACHER","ACCOUNTANT","LIBRARIAN"].includes(target.role))
+        return jsonError("Choose a non-admin staff account.", 400);
+      const allowed = configurable(target.role as UserRole);
+      if (blocked.some(key => !allowed.includes(key))) return jsonError("Invalid module.", 400);
+      const blockedModules = allowed.filter(key => blocked.includes(key)).join(",");
+      const result = await prisma.user.updateMany({
+        where: { id: userId, role: target.role, blockedModules: previous }, data: { blockedModules },
+      });
+      if (!result.count) return jsonError("Access changed. Reload before editing.", 409);
+      await recordAudit(session, "STAFF_ACCESS_UPDATED", "User", userId, "Changed staff module access",
+        { operation: "UPDATE", before: { blockedModules: previous }, after: { blockedModules } });
+      return jsonOk({ blockedModules });
     }
 
     if (action === "reset_demo_data") {
@@ -350,6 +386,7 @@ export async function POST(request: NextRequest) {
           await tx.attendance.deleteMany({});
           await tx.grade.deleteMany({});
           await tx.exam.deleteMany({});
+          await tx.homeworkSubmission.deleteMany({});
           await tx.homework.deleteMany({});
           await tx.certificate.deleteMany({});
           await tx.libraryIssue.deleteMany({});
@@ -605,7 +642,7 @@ export async function POST(request: NextRequest) {
       }
       const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, isActive: true } });
       if (!targetUser) return jsonError("User account not found.", 404);
-      await prisma.user.update({ where: { id: userId }, data: { isActive } });
+      await prisma.user.update({ where: { id: userId }, data: { isActive, ...(!isActive ? { passwordChangedAt: new Date() } : {}) } });
       await recordAudit(
         session,
         "USER_STATUS_CHANGED",

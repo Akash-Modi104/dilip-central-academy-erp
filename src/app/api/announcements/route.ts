@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("announcements")();
   if (errorResponse) return errorResponse;
 
   try {
@@ -29,7 +29,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("announcements")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("announcements")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {

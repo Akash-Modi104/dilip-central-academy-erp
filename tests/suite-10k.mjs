@@ -129,19 +129,19 @@ async function main() {
     ["/api/students?limit=5", ["admin", "principal", "teacher"]],
     ["/api/students/search?q=a", ["admin", "principal", "acc", "teacher", "lib"]],
     ["/api/admissions", ["admin", "principal"]],
-    ["/api/academics", ["admin", "principal", "acc", "teacher", "lib"]],
+    ["/api/academics", ["principal", "admin", "teacher"]],
     ["/api/attendance", ["admin", "principal", "teacher"]],
-    ["/api/homework", ["admin", "principal", "acc", "teacher", "lib"]],
+    ["/api/homework", ["principal", "admin", "teacher"]],
     ["/api/exams", ["admin", "principal", "teacher"]],
     ["/api/fees?page=1&pageSize=5", ["admin", "acc"]],
     ["/api/fees/accounts?view=daybook", ["admin", "acc"]],
     ["/api/fees/counter", ["admin", "acc"]],
-    ["/api/fees/setup", ["admin", "principal", "acc"]],
+    ["/api/fees/setup", ["admin", "acc"]],
     ["/api/fees/enterprise", ["admin", "acc"]],
-    ["/api/certificates", ["admin", "principal", "acc", "teacher", "lib"]],
-    ["/api/transport", ["admin", "principal", "acc", "teacher", "lib"]],
-    ["/api/library", ["admin", "principal", "acc", "teacher", "lib"]],
-    ["/api/front-office", ["admin", "principal", "acc", "teacher", "lib"]],
+    ["/api/certificates", ["principal", "admin"]],
+    ["/api/transport", ["admin", "acc"]],
+    ["/api/library", ["principal", "admin", "lib", "teacher"]],
+    ["/api/front-office", ["principal", "admin", "teacher"]],
     ["/api/hr", ["admin", "principal", "acc", "teacher"]],
     ["/api/announcements", ["admin", "principal", "acc", "teacher", "lib"]],
     ["/api/audit", ["admin", "principal", "acc", "teacher", "lib"]],
@@ -678,7 +678,7 @@ async function main() {
       for (let i = 1; i <= 60; i++) {
         batch.push(async () => {
           const r = await req(role, "GET", `/api/certificates?type=${ct}&q=${i}`);
-          record("CertMatrix", `${role}_${ct}_${i}`, r.status === 200, `status=${r.status}`);
+          record("CertMatrix", `${role}_${ct}_${i}`, r.status === (["admin", "principal"].includes(role) ? 200 : 403), `status=${r.status}`);
         });
       }
     }
@@ -687,11 +687,11 @@ async function main() {
     for (let i = 1; i <= 250; i++) {
       batch.push(async () => {
         const r = await req(role, "GET", `/api/homework?q=${i}`);
-        record("HomeworkMatrix", `${role}_hw_${i}`, r.status === 200, `status=${r.status}`);
+        record("HomeworkMatrix", `${role}_hw_${i}`, r.status === (["admin", "principal", "teacher"].includes(role) ? 200 : 403), `status=${r.status}`);
       });
       batch.push(async () => {
         const r = await req(role, "GET", `/api/front-office?q=${i}`);
-        record("FrontOfficeMatrix", `${role}_fo_${i}`, r.status === 200, `status=${r.status}`);
+        record("FrontOfficeMatrix", `${role}_fo_${i}`, r.status === (["admin", "principal", "teacher"].includes(role) ? 200 : 403), `status=${r.status}`);
       });
       batch.push(async () => {
         const r = await req(role, "GET", `/api/announcements?q=${i}`);
@@ -699,7 +699,7 @@ async function main() {
       });
       batch.push(async () => {
         const r = await req(role, "GET", `/api/transport?q=${i}`);
-        record("TransportMatrix", `${role}_trans_${i}`, r.status === 200, `status=${r.status}`);
+        record("TransportMatrix", `${role}_trans_${i}`, r.status === (["admin", "acc"].includes(role) ? 200 : 403), `status=${r.status}`);
       });
     }
   }

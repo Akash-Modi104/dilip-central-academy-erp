@@ -1,7 +1,7 @@
 import { withLock } from "@/lib/lock";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { docYear, nextInvoiceNos, lastReceiptSeq } from "@/lib/sequence";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { COUNTED_PAYMENT, changeInvoicePaid, nextSeriesNo, r2 } from "@/lib/fee-ledger";
@@ -23,7 +23,7 @@ const dayStart = (d: string) => new Date(`${d}T00:00:00.000+05:30`);
 const dayEnd = (d: string) => new Date(`${d}T23:59:59.999+05:30`);
 
 export async function GET(request: NextRequest) {
-  const { errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -352,7 +352,7 @@ export async function GET(request: NextRequest) {
 }
 
 async function POST_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
 
   try {

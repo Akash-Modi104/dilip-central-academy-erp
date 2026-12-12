@@ -17,12 +17,12 @@ import { generateTempPassword } from "@/lib/security";
 import { nextAdmissionNos } from "@/lib/sequence";
 import { hashPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { applyStudentFeeBaseline, FeeBaselineError } from "@/lib/fee-baseline";
 import { normalizeStudentImportRow } from "@/lib/student-import";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("students")();
   if (errorResponse) return errorResponse;
 
   try {
@@ -169,7 +169,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("students")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {

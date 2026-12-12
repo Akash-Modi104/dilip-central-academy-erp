@@ -6,12 +6,12 @@ import { parseMoney, normalizeRef, isISODate, isYearMonth, PAY_METHODS } from "@
 import { docYear, lastInvoiceSeq, lastReceiptSeq } from "@/lib/sequence";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 import { StaleInvoiceError, changeInvoicePaid, nextSeriesNo, r2 } from "@/lib/fee-ledger";
 import { resolveStructuresForStudent } from "@/lib/fee-jobs";
 
 async function POST_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("fees")([
     "ADMIN",
     "ACCOUNTANT",
   ]);

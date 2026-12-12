@@ -713,6 +713,11 @@ function Student360View({
                 {p.rteQuota && <Badge variant="emerald">RTE Quota</Badge>}
               </div>
               <div className="mt-0.5 break-words text-xs text-slate-500">
+                {p.movements?.length > 0 && <details className="my-2">
+                  <summary className="cursor-pointer font-semibold text-indigo-700">Class history · कक्षा विवरण</summary>
+                  {p.movements.map((m: { movedAt: string; session: string; fromClass: string; toClass: string | null }) =>
+                    <p key={m.movedAt}>{m.session} · {m.fromClass} → {m.toClass ?? "Graduated"} · {formatDate(m.movedAt)}</p>)}
+                </details>}
                 Adm No: <strong className="font-mono text-slate-800">{p.admissionNo}</strong>
                 {p.rollNumber ? ` · Roll ${p.rollNumber}` : ""}
                 {p.classroom ? ` · ${p.classroom.name}` : ""}

@@ -2,13 +2,13 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { sortByClassName } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 import { todayISO } from "@/lib/format";
 import { isISODate } from "@/lib/money";
 import { ACADEMIC_READ_ROLES, teacherClassroomFilter } from "@/lib/classroom-access";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(ACADEMIC_READ_ROLES);
+  const { session, errorResponse } = await forModule("attendance")(ACADEMIC_READ_ROLES);
   if (errorResponse) return errorResponse;
 
   try {
@@ -104,7 +104,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("attendance")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -128,11 +128,14 @@ export async function POST(request: NextRequest) {
     const VALID = ["PRESENT", "ABSENT", "LATE", "HALF_DAY", "EXCUSED"];
     if (!isISODate(date)) return jsonError("A valid YYYY-MM-DD date is required.", 400);
     if (date > todayISO()) return jsonError("Attendance cannot be marked for a future date.", 400);
+    if (entries.some(e => !e || typeof e.studentId !== "string") ||
+        new Set(entries.map(e => e.studentId)).size !== entries.length)
+      return jsonError("Use one attendance entry per student.", 400);
     if (entries.some((e: { status: string }) => !VALID.includes(String(e.status)))) {
       return jsonError(`Status must be one of: ${VALID.join(", ")}.`, 400);
     }
     const inClass = new Set(
-      (await prisma.studentProfile.findMany({ where: { classroomId }, select: { id: true } })).map((x) => x.id)
+      (await prisma.studentProfile.findMany({ where: { classroomId, enrollmentStatus: "ACTIVE" }, select: { id: true } })).map((x) => x.id)
     );
     if (entries.some((e: { studentId: string }) => !inClass.has(String(e.studentId)))) {
       return jsonError("One or more students are not in this class.", 400);
@@ -155,7 +158,7 @@ export async function POST(request: NextRequest) {
               status: entry.status,
               remarks: entry.remarks || null,
               classroomId,
-              alertSent: isAbsent && sendAbsentAlerts ? true : undefined,
+              alertSent: isAbsent && sendAbsentAlerts,
               markedById: session.id,
             },
             create: {
@@ -188,7 +191,8 @@ export async function POST(request: NextRequest) {
       ok: true,
       count: entries.length,
       absentCount,
-      alertsTriggered: sendAbsentAlerts ? absentCount : 0,
+      alertsTriggered: 0,
+      followUpCount: sendAbsentAlerts ? absentCount : 0,
     });
   } catch (err) {
     console.error("POST /api/attendance error:", err);

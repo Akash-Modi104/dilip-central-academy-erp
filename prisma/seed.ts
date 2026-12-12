@@ -30,6 +30,7 @@ async function main() {
   await prisma.libraryIssue.deleteMany();
   await prisma.libraryBook.deleteMany();
   await prisma.certificate.deleteMany();
+  await prisma.homeworkSubmission.deleteMany();
   await prisma.homework.deleteMany();
   await prisma.feeReminder.deleteMany();
   await prisma.announcement.deleteMany();

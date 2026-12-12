@@ -1,3 +1,4 @@
+import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { randomUUID } from "node:crypto";
 import type { GatePass } from "@prisma/client";
 import { NextRequest } from "next/server";
@@ -6,10 +7,10 @@ import { normalizeIndianMobile } from "@/lib/validation";
 import { isISODate } from "@/lib/money";
 import { docYear } from "@/lib/sequence";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("front-office")();
   if (errorResponse) return errorResponse;
 
   const canManagePasses = session.role === "PRINCIPAL" || session.role === "ADMIN" || session.role === "TEACHER";
@@ -19,9 +20,12 @@ export async function GET() {
       prisma.holiday.findMany({ orderBy: { date: "asc" } }),
       canManagePasses
         ? prisma.gatePass.findMany({
+            where: session.role === "TEACHER" ? { OR: [
+              { passType: "VISITOR" }, { student: { classroom: teacherClassroomFilter(session.teacherProfileId) } },
+            ] } : {},
             include: {
               student: {
-                include: { user: { select: { name: true } }, classroom: true },
+                select: { user: { select: { name: true } } },
               },
             },
             orderBy: { createdAt: "desc" },
@@ -41,7 +45,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("front-office")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -96,7 +100,7 @@ export async function POST(request: NextRequest) {
       if (!phoneNorm) return jsonError("Enter a valid 10-digit mobile number for the visitor/guardian.", 400);
       if (passType === "STUDENT_EARLY_LEAVE") {
         if (!body.studentId) return jsonError("Choose the student who is leaving early.", 400);
-        const st = await prisma.studentProfile.findUnique({ where: { id: String(body.studentId) } });
+        const st = await prisma.studentProfile.findFirst({ where: { id: String(body.studentId), ...(session.role === "TEACHER" ? { classroom: teacherClassroomFilter(session.teacherProfileId) } : {}) } });
         if (!st || st.enrollmentStatus !== "ACTIVE") return jsonError("Student not found or not active.", 400);
       }
 
@@ -107,7 +111,7 @@ export async function POST(request: NextRequest) {
         minute: "2-digit",
         timeZone: "Asia/Kolkata",
       });
-      const studentId = body.studentId ? String(body.studentId) : null;
+      const studentId = passType === "STUDENT_EARLY_LEAVE" && body.studentId ? String(body.studentId) : null;
       const inTime = passType === "VISITOR" ? nowTime : null;
       const outTime = passType === "STUDENT_EARLY_LEAVE" ? nowTime : null;
 
@@ -146,7 +150,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("front-office")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -158,16 +162,19 @@ export async function PATCH(request: NextRequest) {
     const nowTime = new Date().toLocaleTimeString("en-IN", {
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: "Asia/Kolkata",
     });
 
     const existingGp = await prisma.gatePass.findUnique({ where: { id } });
     if (!existingGp) return jsonError("Gate pass not found.", 404);
 
-    const gatePass = await prisma.gatePass.update({
-      where: { id },
+    const changed = await prisma.gatePass.updateMany({
+      where: { id, passType: "VISITOR", outTime: null },
       data: { outTime: nowTime },
     });
 
+    if (!changed.count) return jsonError("Visitor already checked out or invalid pass.", 409);
+    const gatePass = { ...existingGp, outTime: nowTime };
     await recordAudit(
       session,
       "GATE_PASS_CHECKOUT",
@@ -185,7 +192,7 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("front-office")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {

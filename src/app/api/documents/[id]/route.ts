@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { assertSameOrigin, jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { assertSameOrigin, jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { recordAudit } from "@/lib/audit";
 import { canDeleteDocument, canVerifyDocument, canViewDocument, loadDocumentContext } from "@/lib/document-auth";
 import { resolveDocumentsRoot } from "@/lib/system-paths";
@@ -15,7 +15,7 @@ export async function PATCH(
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
 
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
+  const { session, errorResponse } = await forModule("documents")(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -127,7 +127,7 @@ export async function DELETE(
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
 
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
+  const { session, errorResponse } = await forModule("documents")(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {

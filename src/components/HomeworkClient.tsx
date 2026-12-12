@@ -10,6 +10,7 @@ import { formatDate, formatDateTime, todayISO } from "@/lib/format";
 import type { SessionUser } from "@/lib/auth";
 
 interface Homework {
+  teacherId: string;
   id: string;
   title: string;
   description: string;
@@ -92,7 +93,9 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
   }
 
   async function remove(id: string) {
-    await fetch(`/api/homework?id=${id}`, { method: "DELETE" });
+    if (!window.confirm("Delete this assignment?")) return;
+    const res = await fetch(`/api/homework?id=${id}`, { method: "DELETE" });
+    if (!res.ok) window.alert((await res.json()).error);
     void load();
   }
 
@@ -140,7 +143,7 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
               </div>
               <div className="flex items-center gap-2">
                 <Badge variant="amber">Due {formatDate(hw.dueDate)}</Badge>
-                {canPost && (
+                {canPost && (user.role !== "TEACHER" || hw.teacherId === user.teacherProfileId) && (
                   <button
                     onClick={() => void remove(hw.id)}
                     className="text-slate-400 hover:text-rose-600"
@@ -157,6 +160,7 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
               Assigned by {hw.teacher.user.name}
               {hw.createdAt ? ` · Posted ${formatDateTime(hw.createdAt)}` : ""}
             </div>
+            {(user.role !== "TEACHER" || hw.teacherId === user.teacherProfileId) && <WorkRegister hw={hw} role={user.role} />}
           </div>
         ))}
       </div>
@@ -266,4 +270,60 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
       )}
     </AppShell>
   );
+}
+
+type WorkRow = {
+  id: string;
+  rollNumber: string | null;
+  user: { name: string };
+  submissions: { feedback: string | null; answer: string; paper: boolean; submittedAt: string }[];
+};
+
+function WorkRegister({ hw, role }: { hw: Homework; role: SessionUser["role"] }) {
+  const [rows, setRows] = useState<WorkRow[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const staff = role !== "STUDENT" && role !== "PARENT";
+  async function refresh() {
+    try {
+      const res = await fetch("/api/homework/work?id=" + encodeURIComponent(hw.id));
+      if (!res.ok) throw new Error();
+      setRows((await res.json()).rows);
+      setError("");
+    } catch { setError("Could not load. Reopen to check saved work."); }
+  }
+  async function save(studentId: string, action: string, text = "") {
+    if (busy || !window.confirm("Save this entry? Once saved it cannot be overwritten.")) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/homework/work", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ homeworkId: hw.id, studentId, action, text }) });
+      if (!res.ok) return setError((await res.json()).error);
+      await refresh();
+    } catch { setError("Connection lost. Reopen to check before trying again."); }
+    finally { setBusy(false); }
+  }
+  return <details className="mt-3 border-t border-slate-200 pt-2 text-xs" onToggle={e => { if (e.currentTarget.open) void refresh(); }}>
+    <summary className="cursor-pointer font-semibold text-indigo-700">{staff ? "Notebook & online register · कॉपी जाँच" : "Homework status · गृहकार्य"}</summary>
+    {error && <p role="alert" className="mt-2 text-rose-700">{error}</p>}
+    {staff && <p className="mt-2">{rows.filter(row => row.submissions.length).length} of {rows.length} submitted</p>}
+    {rows.map(row => {
+      const work = row.submissions[0];
+      return <div key={row.id} className="mt-3 rounded-lg bg-slate-50 p-3">
+        <strong>{row.rollNumber} {row.user.name}</strong>
+        <p className="my-1">{work ? (work.paper ? "Notebook received" : "Online") + " · " + formatDateTime(work.submittedAt) : "Pending · बाकी"}</p>
+        {work?.answer && <p className="whitespace-pre-wrap break-words">{work.answer}</p>}
+        {work?.feedback && <p className="mt-2 break-words text-emerald-800">Feedback · {work.feedback}</p>}
+        {!work && staff && <button disabled={busy} className="py-2 font-semibold text-indigo-700" onClick={() => void save(row.id, "paper")}>Mark notebook received</button>}
+        {((!work && role === "STUDENT") || (staff && work && !work.feedback)) &&
+          <form key={work ? "review" : "submit"} onSubmit={e => {
+            e.preventDefault();
+            void save(row.id, work ? "review" : "submit", String(new FormData(e.currentTarget).get("text")));
+          }}>
+            <textarea name="text" required maxLength={3000} className="my-2 w-full rounded border bg-white p-2" placeholder={work ? "Teacher feedback" : "Your answer · आपका उत्तर"} />
+            <button disabled={busy} className="rounded bg-indigo-700 px-3 py-2 text-white">{work ? "Send feedback" : "Submit answer"}</button>
+          </form>}
+      </div>;
+    })}
+  </details>;
 }

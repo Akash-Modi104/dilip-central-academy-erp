@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule } from "@/lib/api-utils";
 import { invoiceNetPayable } from "@/lib/format";
 import { r2 } from "@/lib/fee-ledger";
 import { recordAudit } from "@/lib/audit";
@@ -58,7 +58,7 @@ async function getTeacherAllowedClassIds(teacherProfileId: string | null): Promi
 }
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("profiles")();
   if (errorResponse) return errorResponse;
 
   try {
@@ -89,6 +89,7 @@ export async function GET(request: NextRequest) {
         const stu = await prisma.studentProfile.findUnique({
           where: { id },
           include: {
+            movements: { select: { session: true, fromClass: true, toClass: true, movedAt: true }, orderBy: { movedAt: "desc" } },
             user: {
               select: {
                 id: true,
@@ -332,6 +333,7 @@ export async function GET(request: NextRequest) {
             isActive: stu.user.isActive,
             lastLoginAt: role === "ADMIN" ? stu.user.lastLoginAt : null,
             admissionNo: stu.admissionNo,
+            movements: canSeeStudentAcademics ? stu.movements : [],
             rollNumber: stu.rollNumber,
             enrollmentStatus: stu.enrollmentStatus,
             studentType: stu.studentType,

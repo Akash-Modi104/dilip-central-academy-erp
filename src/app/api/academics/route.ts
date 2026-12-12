@@ -1,44 +1,31 @@
+import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/audit";
 import { sortByClassName } from "@/lib/validation";
-import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("academics")();
   if (errorResponse) return errorResponse;
 
   try {
     const classroomIdParam = request.nextUrl.searchParams.get("classroomId") || "";
 
-    let slotFilter: Record<string, unknown> = {};
-    if (classroomIdParam) {
-      slotFilter = { classroomId: classroomIdParam };
-    } else if (session.role === "STUDENT" && session.classroomId) {
-      slotFilter = { classroomId: session.classroomId };
-    } else if (session.role === "TEACHER" && session.teacherProfileId) {
-      slotFilter = { teacherId: session.teacherProfileId };
-    } else if (session.role === "PARENT" && session.childIds.length > 0) {
-      const children = await prisma.studentProfile.findMany({
-        where: { id: { in: session.childIds } },
-        select: { classroomId: true },
-      });
-      const classIds = children
-        .map((c) => c.classroomId)
-        .filter((id): id is string => Boolean(id));
-      if (classIds.length > 0) {
-        slotFilter = { classroomId: { in: classIds } };
-      }
-    }
-
+    const manager = ["ADMIN", "PRINCIPAL"].includes(session.role);
+    const scope = session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId)
+      : session.role === "STUDENT" ? { id: session.classroomId ?? "" }
+      : session.role === "PARENT" ? { students: { some: { id: { in: session.childIds } } } } : {};
+    const slotFilter = { classroom: scope, ...(classroomIdParam ? { classroomId: classroomIdParam } : {}) };
     const [classrooms, subjects, timetableSlots, teachers] = await Promise.all([
       prisma.classroom.findMany({
+        where: scope,
         include: {
-          classTeacher: { include: { user: { select: { name: true } } } },
+          classTeacher: { select: { id: true, user: { select: { name: true } } } },
           classSubjects: {
             include: {
               subject: true,
-              teacher: { include: { user: { select: { name: true } } } },
+              teacher: { select: { id: true, user: { select: { name: true } } } },
             },
           },
           _count: { select: { students: true } },
@@ -51,14 +38,14 @@ export async function GET(request: NextRequest) {
         include: {
           classroom: true,
           subject: true,
-          teacher: { include: { user: { select: { name: true } } } },
+          teacher: { select: { id: true, user: { select: { name: true } } } },
         },
         orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
       }),
-      prisma.teacherProfile.findMany({
+      manager ? prisma.teacherProfile.findMany({
         include: { user: { select: { name: true, email: true } } },
         orderBy: { employeeId: "asc" },
-      }),
+      }) : [],
     ]);
 
     return jsonOk({ classrooms, subjects, timetableSlots, teachers });
@@ -69,7 +56,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("academics")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -190,7 +177,7 @@ export async function POST(request: NextRequest) {
         },
         include: {
           classroom: { select: { name: true } },
-          teacher: { include: { user: { select: { name: true } } } },
+          teacher: { select: { id: true, user: { select: { name: true } } } },
         },
       });
       if (conflict) {
@@ -217,7 +204,7 @@ export async function POST(request: NextRequest) {
         include: {
           classroom: true,
           subject: true,
-          teacher: { include: { user: { select: { name: true } } } },
+          teacher: { select: { id: true, user: { select: { name: true } } } },
         },
       });
       await recordAudit(
@@ -241,7 +228,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("academics")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {

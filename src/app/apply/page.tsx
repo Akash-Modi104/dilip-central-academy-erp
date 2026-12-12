@@ -8,7 +8,7 @@ export default function PublicApplyPage() {
   const [submittedId, setSubmittedId] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [form, setForm] = useState({
+  const blank = {
     applicantName: "",
     email: "",
     phone: "",
@@ -24,7 +24,8 @@ export default function PublicApplyPage() {
     previousSchool: "",
     notes: "",
     website: "", // honeypot — hidden from humans
-  });
+  };
+  const [form, setForm] = useState(blank);
   const [school, setSchool] = useState({
     schoolName: "Dilip Central Academy, Mandu",
     address: "Mandu, Ramgarh, Jharkhand - 825316",
@@ -55,6 +56,7 @@ export default function PublicApplyPage() {
         setError(data.error || "Could not submit application.");
         return;
       }
+      setForm(blank);
       setSubmittedId(data.applicationNo);
     } catch {
       setError("Network error while submitting application.");
@@ -91,6 +93,14 @@ export default function PublicApplyPage() {
           </Link>
         </div>
 
+        <details open={!!submittedId} className="mb-4 rounded-xl border border-indigo-100 bg-white p-4 text-sm text-slate-700">
+          <summary className="cursor-pointer font-semibold">Office visit checklist · प्रवेश के लिए दस्तावेज़</summary>
+          <p className="my-2">Bring these for verification · सत्यापन के लिए साथ लाएँ</p>
+          {["Birth certificate · जन्म प्रमाण पत्र", "Child and guardian Aadhaar · बच्चे और अभिभावक का आधार",
+            "Address proof · पते का प्रमाण", "Mobile number · मोबाइल नंबर", "Recent photo · हाल की फोटो"].map(item =>
+              <label className="block py-1" key={item}><input type="checkbox" /> {item}</label>)}
+          <p className="mt-2">For Nursery and LKG, confirm age on 1 April with the office. If a document is unavailable, speak to the office.</p>
+        </details>
         {submittedId ? (
           <div className="rounded-2xl border border-emerald-200 bg-white p-8 text-center shadow-sm">
             <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
@@ -106,7 +116,8 @@ export default function PublicApplyPage() {
               application and contact you on the mobile number you provided for
               document verification.
             </p>
-            <div className="mt-6 flex justify-center gap-3">
+            <button type="button" className="mt-4 font-semibold text-indigo-700 print:hidden" onClick={() => window.print()}>Print reference · रसीद प्रिंट करें</button>
+            <div className="mt-6 flex flex-wrap justify-center gap-3 print:hidden">
               <button
                 type="button"
                 onClick={() => setSubmittedId("")}

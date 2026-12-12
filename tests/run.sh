@@ -10,7 +10,7 @@ if [[ ${1:-} == nobuild ]]; then
   shift
 fi
 if (( $# > 1 )); then
-  printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|fee-card|pdfs|suite10k|suite20k|fresh20k|ui]\n' "$0" >&2
+  printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|workflows|fee-card|pdfs|suite10k|suite20k|fresh20k|ui]\n' "$0" >&2
   exit 2
 fi
 if [[ "${1:-}" == pdfs ]]; then
@@ -22,12 +22,13 @@ case "${1:-e2e}" in
   enterprise) suite=tests/enterprise-audit-migration.mjs ;;
   break1cr) suite=tests/break-1crore.mjs ;;
   scenarios) suite=tests/fee-scenarios.mjs ;;
+  workflows) suite=tests/workflows.mjs ;;
   modules) suite=tests/all-module-scenarios.mjs ;;
   fee-card) suite=tests/fee-card.mjs ;;
   suite10k|suite20k) suite=tests/suite-10k.mjs ;;
   fresh20k) suite=tests/suite-fresh-20k.mjs ;;
   ui) suite=tests/ui-e2e.mjs ;;
-  *) printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|fee-card|pdfs|suite10k|suite20k|fresh20k|ui]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|workflows|fee-card|pdfs|suite10k|suite20k|fresh20k|ui]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ $build == false && ! -f .next/BUILD_ID ]]; then
   printf 'No production build found. Run %s without nobuild first.\n' "$0" >&2
@@ -72,6 +73,7 @@ export DEMO_MODE=1 COOKIE_INSECURE=1 NEXT_PUBLIC_DEMO_MODE=0 NEXT_TELEMETRY_DISA
 export SMTP_HOST="" SMTP_USER="" SMTP_PASS="" SMTP_FROM="" BACKUP_RCLONE_REMOTE=""
 export NO_PROXY="127.0.0.1,localhost,::1" no_proxy="127.0.0.1,localhost,::1"
 
+touch "$test_dir/erp.sqlite"
 node node_modules/prisma/build/index.js db push
 NODE_ENV=development node --import tsx prisma/seed.ts
 if [[ $build == true ]]; then

@@ -6,10 +6,10 @@ import { toCsv } from "@/lib/zip";
 import { isValidEmail } from "@/lib/validation";
 import { hashPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("hr")([
     "PRINCIPAL",
     "ADMIN",
     "ACCOUNTANT",
@@ -34,8 +34,8 @@ export async function GET(request: NextRequest) {
         prisma.staffLeave.findMany({
           where: { teacherId },
           include: {
-            teacher: { include: { user: { select: { name: true } } } },
-            substitute: { include: { user: { select: { name: true } } } },
+            teacher: { select: { id: true, user: { select: { name: true } } } },
+            substitute: { select: { id: true, user: { select: { name: true } } } },
           },
           orderBy: { createdAt: "desc" },
         }),
@@ -81,8 +81,8 @@ export async function GET(request: NextRequest) {
         }),
         prisma.staffLeave.findMany({
           include: {
-            teacher: { include: { user: { select: { name: true } } } },
-            substitute: { include: { user: { select: { name: true } } } },
+            teacher: { select: { id: true, user: { select: { name: true } } } },
+            substitute: { select: { id: true, user: { select: { name: true } } } },
           },
           orderBy: { createdAt: "desc" },
         }),
@@ -104,7 +104,7 @@ export async function GET(request: NextRequest) {
       prisma.staffLeave.findMany({
         include: {
           teacher: { include: { user: { select: { name: true } } } },
-          substitute: { include: { user: { select: { name: true } } } },
+          substitute: { select: { id: true, user: { select: { name: true } } } },
         },
         orderBy: { createdAt: "desc" },
       }),
@@ -183,7 +183,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("hr")([
     "PRINCIPAL",
     "ADMIN",
     "ACCOUNTANT",
@@ -474,7 +474,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("hr")([
     "PRINCIPAL",
     "ADMIN",
     "ACCOUNTANT",
@@ -669,7 +669,10 @@ export async function PATCH(request: NextRequest) {
       const nextActive = body.isActive !== undefined && userId !== session.id ? Boolean(body.isActive) : target.isActive;
       const updatedUser = await prisma.user.update({
         where: { id: userId },
-        data: { name: nextName, phone: nextPhone, role: nextRole, isActive: nextActive },
+        data: { name: nextName, phone: nextPhone, role: nextRole, isActive: nextActive,
+          ...(target.role !== nextRole || !nextActive ? { passwordChangedAt: new Date() } : {}),
+          ...(target.role !== nextRole ? { blockedModules: "" } : {}),
+        },
         select: { id: true, name: true, email: true, phone: true, role: true, isActive: true, lastLoginAt: true },
       });
       await recordAudit(

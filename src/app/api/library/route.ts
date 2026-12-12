@@ -1,17 +1,20 @@
+import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { nextAdmissionNos, nextInvoiceNos } from "@/lib/sequence";
 import { todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("library")();
   if (errorResponse) return errorResponse;
 
   try {
     let issueWhere: Record<string, unknown> = {};
-    if (session.role === "STUDENT") {
+    if (session.role === "TEACHER") {
+      issueWhere = { student: { classroom: teacherClassroomFilter(session.teacherProfileId) } };
+    } else if (session.role === "STUDENT") {
       issueWhere = { studentId: session.studentProfileId ?? "__none__" };
     } else if (session.role === "PARENT") {
       issueWhere = { studentId: { in: session.childIds } };
@@ -27,7 +30,7 @@ export async function GET() {
         include: {
           book: true,
           student: {
-            include: { user: { select: { name: true } }, classroom: true },
+            select: { id: true, admissionNo: true, user: { select: { name: true } }, classroom: { select: { name: true } } },
           },
         },
         orderBy: { issuedDate: "desc" },
@@ -72,7 +75,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("library")([
     "PRINCIPAL",
     "ADMIN",
     "LIBRARIAN",

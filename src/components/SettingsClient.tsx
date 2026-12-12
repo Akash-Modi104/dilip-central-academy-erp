@@ -22,7 +22,8 @@ import { SearchableSelect } from "./SearchableSelect";
 import { SignaturePad } from "./SignaturePad";
 import { formatDateTime } from "@/lib/format";
 import { clearSignatureCache } from "@/lib/download";
-import type { SessionUser } from "@/lib/auth";
+import { configurable, modules } from "@/lib/access";
+import type { SessionUser, UserRole } from "@/lib/auth";
 import { gradeRank } from "@/lib/validation";
 
 /** Default promotion target: next grade, same section (e.g. Class I - A -> Class II - A); Class X/XII -> graduate */
@@ -60,6 +61,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
       name: string;
       email: string;
       role: string;
+      blockedModules: string;
       isActive: boolean;
       mustChangePassword?: boolean;
       lockedUntil?: string | null;
@@ -251,6 +253,12 @@ export function SettingsClient({ user }: { user: SessionUser }) {
   }
 
   async function postAction(payload: Record<string, unknown>, msg: string) {
+    if (payload.action === "promote_class") {
+      const room = classrooms.find(c => c.id === promo.fromClassroomId);
+      const destination = promo.markGraduated ? "Alumni" : classrooms.find(c => c.id === promo.toClassroomId)?.name;
+      if (!room || !destination) return setToast("Choose a class and destination.");
+      if (!window.confirm(`Move all active students from ${room.name} to ${destination}? Check the session and class register first.`)) return;
+    }
     const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -907,6 +915,21 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                       <div className="truncate text-[11px] text-slate-500">
                         {u.role} · {u.email}
                       </div>
+                      {u.role !== "ADMIN" && <details className="my-2" key={u.blockedModules}>
+                        <summary className="cursor-pointer font-semibold text-indigo-700">Module access · {u.blockedModules ? u.blockedModules.split(",").length : 0} restricted</summary>
+                        <form className="mt-2 grid gap-2" onSubmit={e => {
+                          e.preventDefault();
+                          const values = new FormData(e.currentTarget);
+                          const blocked = configurable(u.role as UserRole).filter(key => !values.has(key));
+                          void postAction({ action: "staff_access", userId: u.id, previous: u.blockedModules, blocked }, "Module access updated. Reload open pages.");
+                        }}>
+                          <p>Uncheck to restrict a module. Shared dashboard summaries, search and other permitted modules remain available.</p>
+                          {configurable(u.role as UserRole).map(key => <label key={key}>
+                            <input type="checkbox" name={key} defaultChecked={!u.blockedModules?.split(",").includes(key)} /> {key === "fees" ? "Fees & Accounts" : modules[key].label}
+                          </label>)}
+                          <button className="rounded bg-indigo-700 p-2 text-white">Save access</button>
+                        </form>
+                      </details>}
                       <div className="flex flex-wrap gap-1 pt-0.5 text-[10px]">
                         {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
                           <span className="rounded bg-rose-100 px-1 font-semibold text-rose-700">Locked</span>

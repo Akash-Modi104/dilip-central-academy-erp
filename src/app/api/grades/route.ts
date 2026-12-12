@@ -2,10 +2,10 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { computeJacDivision, computeLetterGrade } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("exams")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -24,11 +24,17 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate every entry before saving anything
-    const roster = await prisma.studentProfile.findMany({ where: { classroomId: exam.classroomId }, select: { id: true } });
+    const roster = await prisma.studentProfile.findMany({ where: { classroomId: exam.classroomId, enrollmentStatus: "ACTIVE" }, select: { id: true } });
     const inClass = new Set(roster.map((r) => r.id));
+    const seen = new Set<string>();
     for (const e of entries as Array<{ studentId: string; marksObtained: unknown; isAbsent?: boolean; graceMarks?: unknown }>) {
+      if (!e || typeof e.studentId !== "string" || seen.has(e.studentId)) return jsonError("Each student must appear once.", 400);
+      seen.add(e.studentId);
+      if (e.isAbsent !== undefined && typeof e.isAbsent !== "boolean") return jsonError("Invalid absence flag.", 400);
       if (!inClass.has(String(e.studentId))) return jsonError("One or more students are not in this exam's class.", 400);
       if (e.isAbsent) continue;
+      if (typeof e.marksObtained !== "number" && (typeof e.marksObtained !== "string" || !e.marksObtained.trim()))
+        return jsonError("Enter marks or mark the student absent.", 400);
       const mk = Number(e.marksObtained);
       const gr = Number(e.graceMarks || 0);
       if (!Number.isFinite(mk) || mk < 0) return jsonError("Marks cannot be negative or empty.", 400);
@@ -36,13 +42,16 @@ export async function POST(request: NextRequest) {
       if (!Number.isFinite(gr) || gr < 0 || gr > 10) return jsonError("Grace marks must be between 0 and 10.", 400);
     }
     if (session.role === "TEACHER") {
+      if (body.publish || exam.status === "PUBLISHED") return jsonError("Only Principal or Admin can publish or correct published results.", 403);
       const teaches = await prisma.classSubject.findFirst({ where: { classroomId: exam.classroomId, subjectId: exam.subjectId, teacherId: session.teacherProfileId ?? "" } });
       const homeroom = await prisma.classroom.findFirst({ where: { id: exam.classroomId, classTeacherId: session.teacherProfileId ?? "" } });
       if (!teaches && !homeroom) return jsonError("You can only enter marks for classes and subjects you teach.", 403);
     }
 
-    await prisma.$transaction(
-      entries.map(
+    const saved = await prisma.$transaction(async tx => {
+      const current = await tx.exam.findUnique({ where: { id: examId } });
+      if (!current || current.status !== exam.status) return false;
+      await Promise.all(entries.map(
         (entry: {
           studentId: string;
           marksObtained: number;
@@ -59,7 +68,7 @@ export async function POST(request: NextRequest) {
           const letterGrade = computeLetterGrade(finalMarks, exam.maxMarks, isAbsent);
           const division = computeJacDivision(finalMarks, exam.maxMarks, isAbsent);
 
-          return prisma.grade.upsert({
+          return tx.grade.upsert({
             where: {
               examId_studentId: {
                 examId,
@@ -88,15 +97,11 @@ export async function POST(request: NextRequest) {
             },
           });
         }
-      )
-    );
-
-    if (body.publish) {
-      await prisma.exam.update({
-        where: { id: examId },
-        data: { status: "PUBLISHED" },
-      });
-    }
+      ));
+      if (body.publish === true) await tx.exam.update({ where: { id: examId }, data: { status: "PUBLISHED" } });
+      return true;
+    });
+    if (!saved) return jsonError("Exam status changed. Reload the gradebook.", 409);
 
     await recordAudit(
       session,

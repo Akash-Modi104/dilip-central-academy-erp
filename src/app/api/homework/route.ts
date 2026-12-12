@@ -1,18 +1,21 @@
+import { ACADEMIC_READ_ROLES, teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isISODate } from "@/lib/money";
 import { todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { sortByClassName } from "@/lib/validation";
-import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("homework")(ACADEMIC_READ_ROLES);
   if (errorResponse) return errorResponse;
 
   try {
     let where: Record<string, unknown> = {};
-    if (session.role === "STUDENT") {
+    if (session.role === "TEACHER") {
+      where = { classroom: teacherClassroomFilter(session.teacherProfileId) };
+    } else if (session.role === "STUDENT") {
       where = { classroomId: session.classroomId ?? "__none__" };
     } else if (session.role === "PARENT") {
       const children = await prisma.studentProfile.findMany({
@@ -25,19 +28,20 @@ export async function GET() {
       where = { classroomId: { in: classIds } };
     }
 
+    const staff = session.role !== "STUDENT" && session.role !== "PARENT";
     const [homeworks, classrooms, subjects, classSubjects] = await Promise.all([
       prisma.homework.findMany({
         where,
         include: {
-          classroom: true,
+          classroom: { select: { name: true } },
           subject: true,
-          teacher: { include: { user: { select: { name: true } } } },
+          teacher: { select: { user: { select: { name: true } } } },
         },
         orderBy: { dueDate: "asc" },
       }),
-      prisma.classroom.findMany({ orderBy: { name: "asc" } }).then(sortByClassName),
-      prisma.subject.findMany({ orderBy: { name: "asc" } }),
-      prisma.classSubject.findMany({ select: { classroomId: true, subjectId: true } }),
+      staff ? prisma.classroom.findMany({ where: session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : {}, orderBy: { name: "asc" } }).then(sortByClassName) : [],
+      staff ? prisma.subject.findMany({ orderBy: { name: "asc" } }) : [],
+      staff ? prisma.classSubject.findMany({ where: session.role === "TEACHER" ? { OR: [{ teacherId: session.teacherProfileId ?? "" }, { classroom: { classTeacherId: session.teacherProfileId ?? "" } }] } : {}, select: { classroomId: true, subjectId: true } }) : [],
     ]);
 
     return jsonOk({ homeworks, classrooms, subjects, classSubjects });
@@ -48,7 +52,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("homework")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -81,9 +85,9 @@ export async function POST(request: NextRequest) {
     const homework = await prisma.homework.create({
       data: { classroomId, subjectId, teacherId, title, description, dueDate },
       include: {
-        classroom: true,
+        classroom: { select: { name: true } },
         subject: true,
-        teacher: { include: { user: { select: { name: true } } } },
+        teacher: { select: { user: { select: { name: true } } } },
       },
     });
     await recordAudit(
@@ -105,7 +109,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("homework")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -119,7 +123,7 @@ export async function DELETE(request: NextRequest) {
     ) {
       return jsonError("You can only delete your own homework assignments.", 403);
     }
-    await prisma.homework.delete({ where: { id } });
+    if (!(await prisma.homework.deleteMany({ where: { id, submissions: { none: {} } } })).count) return jsonError("Assignments with submitted work must be kept.", 409);
     await recordAudit(
       session,
       "HOMEWORK_DELETED",

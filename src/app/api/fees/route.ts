@@ -7,7 +7,7 @@ import { docYear, lastInvoiceSeq, lastReceiptSeq, nextAdmissionNos, nextInvoiceN
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { sortByClassName } from "@/lib/validation";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 import { runLateFines, runMonthlyInvoices, runReminders } from "@/lib/fee-jobs";
 import { StaleInvoiceError, invoiceStatus, nextSeriesNo, r2 } from "@/lib/fee-ledger";
 import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
@@ -22,7 +22,7 @@ interface LineItemInput {
 }
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("fees")([
     "ADMIN",
     "ACCOUNTANT",
   ]);
@@ -305,7 +305,7 @@ export async function GET(request: NextRequest) {
 }
 
 async function POST_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("fees")([
     "ADMIN",
     "ACCOUNTANT",
   ]);
@@ -1049,7 +1049,7 @@ async function POST_(request: NextRequest) {
 }
 
 async function PATCH_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("fees")([
     "ADMIN",
     "ACCOUNTANT",
   ]);

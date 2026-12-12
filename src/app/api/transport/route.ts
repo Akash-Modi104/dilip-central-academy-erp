@@ -4,10 +4,10 @@ import { busCapacityError } from "@/lib/capacity";
 import { isISODate, parseMoney } from "@/lib/money";
 import { nextInvoiceNos } from "@/lib/sequence";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await forModule("transport")();
   if (errorResponse) return errorResponse;
 
   try {
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([
+  const { session, errorResponse } = await forModule("transport")([
     "ADMIN",
     "ACCOUNTANT",
   ]);

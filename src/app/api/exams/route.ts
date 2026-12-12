@@ -3,11 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/audit";
 import { sortByClassName } from "@/lib/validation";
 import { isISODate } from "@/lib/money";
-import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 import { ACADEMIC_READ_ROLES, teacherClassroomFilter } from "@/lib/classroom-access";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(ACADEMIC_READ_ROLES);
+  const { session, errorResponse } = await forModule("exams")(ACADEMIC_READ_ROLES);
   if (errorResponse) return errorResponse;
 
   try {
@@ -186,7 +186,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("exams")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -202,6 +202,7 @@ export async function POST(request: NextRequest) {
       const existing = await prisma.exam.findUnique({ where: { id: examId } });
       if (!existing) return jsonError("Exam not found.", 404);
       if (session.role === "TEACHER") {
+        if (existing.status === "PUBLISHED" || status === "PUBLISHED") return jsonError("Publication requires Principal or Admin approval.", 403);
         const teaches = await prisma.classroom.findFirst({
           where: { id: existing.classroomId, AND: teacherClassroomFilter(session.teacherProfileId) },
           select: { id: true },
@@ -292,7 +293,7 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
+  const { session, errorResponse } = await forModule("exams")(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -307,7 +308,8 @@ export async function DELETE(request: NextRequest) {
       });
       if (!teaches) return jsonError("You can only delete exams for classes you teach.", 403);
     }
-    await prisma.exam.delete({ where: { id } });
+    const removed = await prisma.exam.deleteMany({ where: { id, grades: { none: {} }, status: { not: "PUBLISHED" } } });
+    if (!removed.count) return jsonError("Keep published exams and exams with recorded marks.", 409);
     await recordAudit(
       session,
       "EXAM_DELETED",

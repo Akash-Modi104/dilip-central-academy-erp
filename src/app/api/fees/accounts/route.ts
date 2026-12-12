@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatDateTime, invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
-import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 import { COUNTED_PAYMENT, nextSeriesNo, r2 } from "@/lib/fee-ledger";
 import { docYear } from "@/lib/sequence";
 import { isISODate, parseMoney } from "@/lib/money";
@@ -58,7 +58,7 @@ async function cashInHandBefore(date: string): Promise<number> {
 }
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
   const q = request.nextUrl.searchParams;
   const view = q.get("view") || "daybook";
@@ -679,7 +679,7 @@ export async function GET(request: NextRequest) {
 }
 
 async function POST_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);

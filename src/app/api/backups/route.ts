@@ -99,7 +99,7 @@ async function generateAllExportZip() {
     prisma.subject.findMany({ orderBy: { code: "asc" } }),
     prisma.transportRoute.findMany({ orderBy: { routeCode: "asc" } }),
     prisma.studentProfile.findMany({
-      include: {
+      include: { movements: true,
         user: { select: { name: true, email: true, phone: true } },
         classroom: { select: { name: true } },
         transportRoute: { select: { routeCode: true, routeName: true, monthlyFee: true } },
@@ -172,7 +172,7 @@ async function generateAllExportZip() {
       orderBy: { month: "desc" },
     }),
     prisma.homework.findMany({
-      include: { classroom: { select: { name: true } }, subject: { select: { name: true } } },
+      include: { submissions: true, classroom: { select: { name: true } }, subject: { select: { name: true } } },
       orderBy: { dueDate: "desc" },
     }),
     prisma.announcement.findMany({ orderBy: { publishedAt: "desc" } }),
@@ -335,7 +335,7 @@ async function generateAllExportZip() {
     {
       name: "05_attendance_register.csv",
       content: toCsv(
-        ["Date", "Class", "AdmissionNo", "StudentName", "Status", "Remarks", "AlertSent"],
+        ["Date", "Class", "AdmissionNo", "StudentName", "Status", "Remarks", "PhoneFollowUpFlag"],
         attendance.map((a) => [
           a.date,
           a.classroom.name,

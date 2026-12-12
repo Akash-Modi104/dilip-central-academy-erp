@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { invoiceNetPayable } from "@/lib/format";
-import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule } from "@/lib/api-utils";
 import { r2, changeInvoicePaid, invoiceStatus } from "@/lib/fee-ledger";
 import { getFeeCard, sessionMonths } from "@/lib/fee-card";
 import { applyStudentFeeBaseline, enrichStudentsFeeStatus, FeeBaselineError } from "@/lib/fee-baseline";
@@ -15,7 +15,7 @@ import { todayISO } from "@/lib/format";
 
 // Light endpoints for the Quick Collect counter: student search, and one student's dues.
 export async function GET(request: NextRequest) {
-  const { errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
   const q = (request.nextUrl.searchParams.get("q") || "").trim();
   const studentId = request.nextUrl.searchParams.get("studentId") || "";
@@ -202,7 +202,7 @@ export async function GET(request: NextRequest) {
 // loaded it (another counter, a concession, the monthly bill run), nothing is saved and
 // the fresh card is sent back.
 // ---------------------------------------------------------------------------
-type Session = NonNullable<Awaited<ReturnType<typeof requireSession>>["session"]>;
+type Session = import("@/lib/auth").SessionUser;
 
 class UserError extends Error {
   constructor(message: string, public status = 400, public extra: Record<string, unknown> = {}) {
@@ -213,7 +213,7 @@ class UserError extends Error {
 export const POST = (request: NextRequest) => withLock(() => handlePost(request));
 
 async function handlePost(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
   let body: Record<string, unknown>;
   try {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { todayISO } from "@/lib/format";
 import { isISODate } from "@/lib/money";
 import { toCsv } from "@/lib/zip";
@@ -26,7 +26,7 @@ const PRINCIPAL_HIDDEN_ACTIONS = ["FEE_RULES_UPDATED", "FEE_REMINDER_SENT"];
 const STAFF_ROLES = ["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER", "LIBRARIAN"] as const;
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession([...STAFF_ROLES]);
+  const { session, errorResponse } = await forModule("audit")([...STAFF_ROLES]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -432,16 +432,14 @@ export async function GET(request: NextRequest) {
 
 // Owner / Admin review disposition for auto-detected exception alerts
 export async function POST(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN"]);
+  const { session, errorResponse } = await forModule("audit")(["ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
     if (bodyErr) return bodyErr;
 
-    const alertKey = String(body.alertKey || "").trim().slice(0, 120);
-    const ruleCode = String(body.ruleCode || "REVIEW_ITEM").trim().slice(0, 64);
-    const severity = String(body.severity || "HIGH").toUpperCase();
+    const alertKey = String(body.alertKey || "").trim();
     const status = String(body.status || "").toUpperCase();
     const notes = body.notes ? String(body.notes).trim().slice(0, 300) : null;
 
@@ -449,29 +447,20 @@ export async function POST(request: NextRequest) {
     if (!["INVESTIGATING", "DISMISSED_OK", "CONFIRMED_MISUSE"].includes(status)) {
       return jsonError("Review status must be INVESTIGATING, DISMISSED_OK, or CONFIRMED_MISUSE.", 400);
     }
-    if (!["CRITICAL", "HIGH", "MEDIUM"].includes(severity)) {
-      return jsonError("Severity must be CRITICAL, HIGH, or MEDIUM.", 400);
-    }
-
-    const review = await prisma.fraudAlertReview.upsert({
-      where: { alertKey },
-      update: {
-        status,
-        notes,
-        reviewedById: session.id,
-        reviewedBy: session.name,
-        reviewedAt: new Date(),
-      },
-      create: {
-        alertKey,
-        ruleCode,
-        severity,
-        status,
-        notes,
-        reviewedById: session.id,
-        reviewedBy: session.name,
-      },
+    const alert = (await runFraudDetectionEngine(30)).alerts.find(a => a.alertKey === alertKey);
+    if (!alert) return jsonError("Alert no longer active. Refresh the review list.", 409);
+    const review = await prisma.$transaction(async tx => {
+      const current = await tx.fraudAlertReview.findUnique({ where: { alertKey } });
+      if ((current?.reviewedAt.toISOString() ?? null) !== (body.previousReview ?? null)) return null;
+      const data = {
+        ruleCode: alert.ruleCode, severity: alert.severity, status,
+        notes: notes || current?.notes || null, reviewedById: session.id,
+        reviewedBy: session.name, reviewedAt: new Date(),
+      };
+      return tx.fraudAlertReview.upsert({ where: { alertKey }, update: data, create: { alertKey, ...data } });
     });
+    if (!review) return jsonError("Review already changed. Refresh before deciding.", 409);
+    const { severity, ruleCode } = alert;
 
     await recordAudit(
       session,

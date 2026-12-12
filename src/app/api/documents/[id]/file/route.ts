@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { jsonError, requireSession } from "@/lib/api-utils";
+import { jsonError, forModule } from "@/lib/api-utils";
 import { recordAudit } from "@/lib/audit";
 import { canViewDocument, loadDocumentContext } from "@/lib/document-auth";
 import { resolveDocumentsRoot } from "@/lib/system-paths";
@@ -11,7 +11,7 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
+  const { session, errorResponse } = await forModule("documents")(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {

@@ -10,13 +10,13 @@ import {
   validateStudentDob,
 } from "@/lib/validation";
 import { recordAudit } from "@/lib/audit";
-import { assertSameOrigin, jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { assertSameOrigin, jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await forModule("students")(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -266,7 +266,7 @@ export async function DELETE(
 ) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL"]);
+  const { session, errorResponse } = await forModule("students")(["ADMIN", "PRINCIPAL"]);
   if (errorResponse) return errorResponse;
 
   try {

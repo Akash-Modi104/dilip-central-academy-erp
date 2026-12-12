@@ -23,6 +23,7 @@ export interface SessionPayload {
 }
 
 export interface SessionUser {
+  blockedModules?: string;
   id: string;
   email: string;
   name: string;
@@ -188,6 +189,7 @@ export async function getSessionWithMeta(
       email: user.email,
       name: user.name,
       role: user.role as UserRole,
+      blockedModules: user.blockedModules,
       phone: user.phone,
       studentProfileId: user.studentProfile?.id ?? null,
       classroomId: user.studentProfile?.classroomId ?? null,

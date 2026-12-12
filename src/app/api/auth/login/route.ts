@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
     if (user.role === "STUDENT" || user.role === "PARENT") {
       await recordAudit(null, "LOGIN_BLOCKED_PORTAL_ROLE", "User", user.id, `Blocked ${user.role} portal login attempt (${email}) from ${ip}.`, { operation: "AUTH", systemName, riskLevel: "WATCH" });
       return jsonError(
-        "Portal login is restricted to school staff (Admin, Accountant, Teacher, Librarian).",
+        "Portal login is restricted to school staff, including the Principal.",
         403
       );
     }

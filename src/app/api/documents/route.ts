@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { assertSameOrigin, jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { assertSameOrigin, jsonError, jsonOk, forModule } from "@/lib/api-utils";
 import { recordAudit } from "@/lib/audit";
 import {
   CUSTOM_DOCUMENT_CODE,
@@ -25,7 +25,7 @@ import { cleanName, sortByClassName } from "@/lib/validation";
 import { isISODate } from "@/lib/money";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
+  const { session, errorResponse } = await forModule("documents")(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
   if (errorResponse) return errorResponse;
   if (!canAccessDocumentVault(session.role)) {
     return jsonError("Document vault access denied for your role.", 403);
@@ -249,7 +249,7 @@ export async function POST(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
 
-  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
+  const { session, errorResponse } = await forModule("documents")(["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER"]);
   if (errorResponse) return errorResponse;
 
   try {

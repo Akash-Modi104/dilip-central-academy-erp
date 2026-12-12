@@ -50,11 +50,18 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
   const [toast, setToast] = useState("");
   const [q, setQ] = useState("");
 
+  const [problem, setProblem] = useState("");
+  const requestId = React.useRef(0);
   const load = useCallback(async () => {
+    const id = ++requestId.current;
+    try {
     const params = new URLSearchParams({ date });
     if (classroomId) params.set("classroomId", classroomId);
     const res = await fetch(`/api/attendance?${params.toString()}`);
     const data = await res.json();
+    if (id !== requestId.current) return;
+    if (!res.ok) throw new Error();
+    setProblem("");
     setMode(data.mode);
     setHoliday(data.holiday || null);
     if (data.mode === "register") {
@@ -63,6 +70,9 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
       setRoster(data.roster || []);
     } else {
       setHistory(data.records || []);
+    }
+    } catch {
+      if (id === requestId.current) setProblem("Could not load register. Check your connection and retry.");
     }
   }, [date, classroomId]);
 
@@ -84,6 +94,8 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
 
   async function saveAttendance() {
     setSaving(true);
+    setProblem("");
+    try {
     setToast("");
     const res = await fetch("/api/attendance", {
       method: "POST",
@@ -100,17 +112,20 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
       }),
     });
     const data = await res.json();
-    setSaving(false);
+    if (!res.ok) return setProblem(data.error || "Attendance not saved.");
     if (res.ok) {
       setToast(
         `Attendance updated for ${formatDate(date)}${
-          data.alertsTriggered > 0
-            ? ` · Triggered ${data.alertsTriggered} parent absence alert(s)`
+          data.followUpCount > 0
+            ? ` · ${data.followUpCount} follow-ups flagged. No messages sent.`
             : ""
         }.`
       );
-      void load();
+      await load();
     }
+    } catch {
+      setProblem("Connection interrupted. Your entries are still here. Verify saved attendance before retrying.");
+    } finally { setSaving(false); }
   }
 
   const counts = STATUSES.reduce<Record<string, number>>((acc, s) => {
@@ -200,6 +215,9 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
         </div>
       }
     >
+      {problem && <div role="alert" className="mb-3 rounded bg-rose-50 p-3 text-sm text-rose-800">
+        {problem} <button className="underline" onClick={() => { if (!roster.length || window.confirm("Reload saved attendance and replace unsaved changes?")) void load(); }}>Reload register</button>
+      </div>}
       {toast && (
         <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700">
           <Check className="h-4 w-4" />
@@ -224,7 +242,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
               <SearchableSelect
                 className="w-full sm:w-56"
                 value={classroomId}
-                onChange={(val) => setClassroomId(val)}
+                onChange={(val) => { if (!saving && val !== classroomId) { setRoster([]); setToast(""); setClassroomId(val); } }}
                 placeholder="Select Classroom..."
                 searchPlaceholder="Search Nursery - Class X..."
                 options={classrooms.map((c) => ({
@@ -235,7 +253,9 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
               <input
                 type="date"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                disabled={saving}
+                max={todayISO()}
+                onChange={(e) => { if (e.target.value) { setRoster([]); setToast(""); setDate(e.target.value); } }}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 sm:w-auto"
               />
               <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
@@ -245,7 +265,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                   onChange={(e) => setSendAbsentAlerts(e.target.checked)}
                 />
                 <Bell className="h-3.5 w-3.5 text-amber-600" />
-                Auto-flag absent parent alerts
+                Flag absent pupils for phone follow-up
               </label>
             </div>
 
@@ -366,9 +386,9 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{row.name}</div>
-                      {row.alertSent && (
+                      {row.alertSent && row.status === "ABSENT" && (
                         <div className="text-[11px] font-medium text-amber-700">
-                          ✓ Absence alert logged ({row.guardianPhone})
+                          Follow up · {row.guardianPhone ? <a href={`tel:${row.guardianPhone.replace(/[^+0-9]/g, "")}`} className="underline">{row.guardianPhone}</a> : "Ask office for contact"}
                         </div>
                       )}
                     </td>

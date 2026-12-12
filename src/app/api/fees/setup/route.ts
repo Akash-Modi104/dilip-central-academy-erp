@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withLock } from "@/lib/lock";
-import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { nextAdmissionNos, nextInvoiceNos } from "@/lib/sequence";
 import { parseMoney } from "@/lib/money";
 import { hashPassword } from "@/lib/password";
@@ -12,7 +12,7 @@ import { todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 
 export async function GET() {
-  const { errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT", "PRINCIPAL"]);
+  const { errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -71,7 +71,7 @@ export async function GET() {
 }
 
 async function POST_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT", "PRINCIPAL"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
 
   try {

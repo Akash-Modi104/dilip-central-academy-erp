@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, forModule } from "@/lib/api-utils";
 import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 const INCLUDE = {
@@ -25,7 +25,7 @@ function withCurrentInvoiceReminders(invoice: Prisma.InvoiceGetPayload<{ include
 //   ?q=<name | admission no | invoice no | receipt no | phone>&status=&classroomId=&month=YYYY-MM&page=1&pageSize=25
 //   ?studentId=<id>  -> that student's profile + all their invoices (for the counters and fee card)
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT", "STUDENT", "PARENT"]);
+  const { session, errorResponse } = await forModule("fees")(["ADMIN", "ACCOUNTANT", "STUDENT", "PARENT"]);
   if (errorResponse) return errorResponse;
   const sp = request.nextUrl.searchParams;
 

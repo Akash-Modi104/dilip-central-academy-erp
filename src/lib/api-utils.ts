@@ -1,3 +1,4 @@
+import { canOpen, type ModuleKey } from "./access";
 import { NextResponse } from "next/server";
 import { getSession, SessionUser, UserRole } from "./auth";
 import { recordAudit } from "./audit";
@@ -133,4 +134,15 @@ export async function requireSession(
     };
   }
   return { session, errorResponse: null };
+}
+
+// Module rights only narrow each handler's existing action and record checks.
+export function forModule(key: ModuleKey) {
+  return async (...args: Parameters<typeof requireSession>): ReturnType<typeof requireSession> => {
+    const result = await requireSession(...args);
+    if (!result.session || canOpen(result.session, key)) return result;
+    await recordAudit(result.session, "UNAUTHORIZED_ACCESS", "Security", null,
+      "Denied module access to " + key, { operation: "AUTH", riskLevel: "HIGH" });
+    return { session: null, errorResponse: jsonError("Access restricted for this module.", 403) };
+  };
 }

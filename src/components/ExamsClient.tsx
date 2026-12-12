@@ -123,13 +123,13 @@ export function ExamsClient({ user }: { user: SessionUser }) {
     Array<{
       studentId: string;
       name: string;
-      marksObtained: number;
+      marksObtained: number | "";
       isAbsent: boolean;
       graceMarks: number;
       remarks: string;
     }>
   >([]);
-  const [publishOnSave, setPublishOnSave] = useState(true);
+  const [publishOnSave, setPublishOnSave] = useState(false);
   const [examForm, setExamForm] = useState({
     title: "",
     term: "Half-Yearly",
@@ -202,19 +202,21 @@ export function ExamsClient({ user }: { user: SessionUser }) {
         return {
           studentId: s.id,
           name: s.user.name,
-          marksObtained: g ? g.marksObtained : 0,
+          marksObtained: g ? g.marksObtained : "",
           isAbsent: g?.isAbsent ?? false,
           graceMarks: g?.graceMarks ?? 0,
           remarks: g?.remarks || "",
         };
       })
     );
+    setPublishOnSave(false);
     setGradeTarget(exam);
   }
 
   async function saveGrades(e: React.FormEvent) {
     e.preventDefault();
     if (!gradeTarget) return;
+    if ((publishOnSave || gradeTarget.status === "PUBLISHED") && !window.confirm("Save these marks to official report cards?")) return;
     const res = await fetch("/api/grades", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -986,6 +988,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                       <div className="inline-flex gap-2">
                         <button
                           type="button"
+                          disabled={user.role === "TEACHER" && ex.status === "PUBLISHED"}
                           onClick={() => openGradebook(ex)}
                           className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                         >
@@ -994,7 +997,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                             ? `Update Results (${ex._count?.grades})`
                             : "Create Results"}
                         </button>
-                        {ex.status !== "PUBLISHED" && (
+                        {user.role !== "TEACHER" && ex.status !== "PUBLISHED" && (
                           <button
                             type="button"
                             onClick={() => void togglePublish(ex.id, "PUBLISHED")}
@@ -1005,6 +1008,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                         )}
                         <button
                           type="button"
+                          disabled={ex.status === "PUBLISHED" || !!ex._count?.grades}
                           onClick={() => void deleteExam(ex.id)}
                           title="Delete exam"
                           className="rounded-md border border-slate-200 p-1 text-slate-400 hover:border-rose-200 hover:text-rose-600"
@@ -1048,7 +1052,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
               {gradeEntries.map((entry, idx) => {
                 const finalMarks = Math.min(
                   gradeTarget.maxMarks,
-                  entry.marksObtained + entry.graceMarks
+                  Number(entry.marksObtained) + entry.graceMarks
                 );
                 const letter = computeLetterGrade(
                   finalMarks,
@@ -1077,10 +1081,11 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                         min={0}
                         max={gradeTarget.maxMarks}
                         step="0.5"
+                        required
                         value={entry.marksObtained}
                         onChange={(e) => {
                           const next = [...gradeEntries];
-                          next[idx].marksObtained = Number(e.target.value);
+                          next[idx].marksObtained = e.target.value === "" ? "" : Number(e.target.value);
                           setGradeEntries(next);
                         }}
                         className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs disabled:bg-slate-100"
@@ -1140,6 +1145,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
               })}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                {user.role === "TEACHER" ? <span className="text-xs">Draft · Principal or Admin publishes results</span> : gradeTarget.status === "PUBLISHED" ? <span className="text-xs">Published · corrections affect report cards</span> :
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
                   <input
                     type="checkbox"
@@ -1148,7 +1154,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                     className="rounded border-slate-300 text-indigo-600"
                   />
                   Publish marksheet to Official Gradebook &amp; Report Cards
-                </label>
+                </label>}
                 <div className="flex gap-2">
                   <button
                     type="button"

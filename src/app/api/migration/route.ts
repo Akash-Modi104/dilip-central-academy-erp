@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withLock } from "@/lib/lock";
-import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { docYear, nextAdmissionNos, nextInvoiceNos, lastReceiptSeq } from "@/lib/sequence";
 import { invoiceStatus, nextSeriesNo, r2 } from "@/lib/fee-ledger";
 import { PAY_METHODS, isISODate, isYearMonth, parseMoney } from "@/lib/money";
@@ -16,7 +16,7 @@ const VALID_TYPES = ["STUDENTS", "OPENING_DUES", "FEE_MEMOS", "LIBRARY_BOOKS"] a
 const MONEY_MIGRATION_TYPES = ["OPENING_DUES", "FEE_MEMOS"];
 
 export async function GET() {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT", "PRINCIPAL"]);
+  const { session, errorResponse } = await forModule("migration")(["ADMIN", "ACCOUNTANT", "PRINCIPAL"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -58,7 +58,7 @@ export async function GET() {
 }
 
 async function POST_(request: NextRequest) {
-  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT", "PRINCIPAL"]);
+  const { session, errorResponse } = await forModule("migration")(["ADMIN", "ACCOUNTANT", "PRINCIPAL"]);
   if (errorResponse) return errorResponse;
 
   try {

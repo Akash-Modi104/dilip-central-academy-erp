@@ -545,6 +545,7 @@ export function HrClient({ user }: { user: SessionUser }) {
                     <td className="px-4 py-3">
                       <div className="text-slate-800">{t.department}</div>
                       <div className="text-xs text-slate-500">{t.designation}</div>
+                      <div className="text-xs text-slate-600">{t.qualification}</div>
                     </td>
                     {user.role !== "PRINCIPAL" && (
                       <td className="px-4 py-3 font-medium text-slate-900">
