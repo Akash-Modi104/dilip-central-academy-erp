@@ -7,6 +7,7 @@ import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
 import { StaleInvoiceError, changeInvoicePaid, nextSeriesNo, r2 } from "@/lib/fee-ledger";
+import { resolveStructuresForStudent } from "@/lib/fee-jobs";
 
 async function POST_(request: NextRequest) {
   const { session, errorResponse } = await requireSession([
@@ -288,9 +289,13 @@ async function POST_(request: NextRequest) {
         if (g === "Class VIII") return 1400;
         return 1500;
       };
-      const gradeStructs = structures.filter((fs) => fs.gradeLevel === grade);
-      const matchedStructs = gradeStructs.length > 0 ? gradeStructs : structures.filter((fs) => fs.gradeLevel.toLowerCase() === "all");
-      const structTotal = r2(matchedStructs.reduce((s, f) => s + f.amount, 0));
+      const matchedStructs = resolveStructuresForStudent(structures, grade, student.studentType || "EXISTING");
+      const structTotal = r2(
+        matchedStructs.reduce((s, f) => {
+          const gst = (f.gstRate || 0) > 0 ? r2((f.amount * (f.gstRate || 0)) / 100) : 0;
+          return s + f.amount + gst;
+        }, 0)
+      );
       const monthlyTuition =
         customTuition !== null
           ? customTuition

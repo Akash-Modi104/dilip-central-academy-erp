@@ -142,6 +142,9 @@ export async function POST(request: NextRequest) {
       if (!student) {
         return jsonError("Student not found.", 404);
       }
+      if (student.enrollmentStatus !== "ACTIVE") {
+        return jsonError(`Cannot issue book: student is ${student.enrollmentStatus.toLowerCase()}.`, 400);
+      }
       if (activeIssue) {
         return jsonError("This student already holds an active issue of this book.", 409);
       }
@@ -191,13 +194,14 @@ export async function POST(request: NextRequest) {
       const fine = lateDays * 10; // ₹10/day library late fine
 
       await prisma.$transaction(async (tx) => {
-        await tx.libraryIssue.update({
-          where: { id: issueId },
+        const flipped = await tx.libraryIssue.updateMany({
+          where: { id: issueId, status: { not: "RETURNED" } },
           data: { returnDate: today, fineAmount: fine, status: "RETURNED" },
         });
+        if (flipped.count !== 1) throw new Error("ALREADY_RETURNED");
         await tx.libraryBook.update({
           where: { id: issue.bookId },
-          data: { availableCopies: issue.book.availableCopies + 1 },
+          data: { availableCopies: { increment: 1 } },
         });
         if (fine > 0) {
           const [fineInvNo] = await nextInvoiceNos(1, undefined, tx);
@@ -241,6 +245,9 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     if (err instanceof Error && err.message === "NO_COPIES") {
       return jsonError("No copies available for this book.", 400);
+    }
+    if (err instanceof Error && err.message === "ALREADY_RETURNED") {
+      return jsonError("This book issue was already returned.", 409);
     }
     console.error("POST /api/library error:", err);
     return jsonError("Failed to process library operation.", 500);

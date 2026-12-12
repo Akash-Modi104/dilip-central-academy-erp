@@ -1,0 +1,263 @@
+// Cross-Module Distinct Behavioral Scenarios (Admissions, Academics, Attendance, Homework, Exams, Certificates, Transport, Library, Front Office, HR, Announcements, Promotion, Audit, Backups)
+const base = new URL(process.env.BASE || "http://127.0.0.1:3999");
+if (base.hostname === "localhost") base.hostname = "127.0.0.1";
+const B = base.origin;
+const jars = {};
+const results = [];
+const today = (days = 0) => new Date(Date.now() + 5.5 * 3600e3 + days * 864e5).toISOString().slice(0, 10);
+
+function ok(mod, check, cond, detail = "") {
+  results.push({ mod, check, pass: !!cond, detail });
+}
+
+async function api(who, method, path, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (jars[who]) headers.Cookie = jars[who];
+  const res = await fetch(B + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "manual",
+  });
+  const sc = res.headers.get("set-cookie");
+  if (sc && sc.includes("erp_session=")) jars[who] = sc.split(";")[0];
+  let data = null;
+  const text = await res.text();
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { status: res.status, data };
+}
+
+async function main() {
+  for (const [who, email] of [
+    ["admin", "admin@school.edu.in"],
+    ["principal", "principal@school.edu.in"],
+    ["acc", "accountant@school.edu.in"],
+    ["teacher", "teacher@school.edu.in"],
+    ["lib", "librarian@school.edu.in"],
+  ]) {
+    const r = await api(who, "POST", "/api/auth/login", { email, password: "password123" });
+    ok("Auth", `login ${who}`, r.status === 200);
+  }
+
+  // 1) ACADEMICS & TIMETABLE SCENARIOS
+  const ts = Date.now().toString().slice(-4);
+  const hrData = await api("admin", "GET", "/api/hr");
+  const t1 = hrData.data.teachers.find((t) => t.user?.email !== "teacher@school.edu.in") || hrData.data.teachers[0];
+  const t2 = hrData.data.teachers.find((t) => t.id !== t1.id) || hrData.data.teachers[1];
+  const clsA = await api("admin", "POST", "/api/academics", { type: "classroom", name: `Class VII - M${ts}A`, gradeLevel: "Class VII", section: `M${ts}A`, capacity: 2 });
+  const clsB = await api("admin", "POST", "/api/academics", { type: "classroom", name: `Class VIII - M${ts}B`, gradeLevel: "Class VIII", section: `M${ts}B`, capacity: 2 });
+  const subj = await api("admin", "POST", "/api/academics", { type: "subject", code: `MTH-${ts}`, name: `Applied Math ${ts}`, department: "Science" });
+  const clsAId = clsA.data.classroom.id;
+  const clsBId = clsB.data.classroom.id;
+  const subjId = subj.data.subject.id;
+
+  await api("admin", "POST", "/api/academics", { type: "assign_subject", classroomId: clsAId, subjectId: subjId, teacherId: t1.id });
+  const slot1 = await api("admin", "POST", "/api/academics", {
+    type: "timetable", classroomId: clsAId, subjectId: subjId, teacherId: t1.id, dayOfWeek: "MONDAY", startTime: "16:00", endTime: "16:45",
+  });
+  ok("Academics", "create timetable slot", slot1.status === 201);
+  const slotConflict = await api("admin", "POST", "/api/academics", {
+    type: "timetable", classroomId: clsBId, subjectId: subjId, teacherId: t1.id, dayOfWeek: "MONDAY", startTime: "16:15", endTime: "17:00",
+  });
+  ok("Academics", "teacher double-booked at overlapping time blocked (409)", slotConflict.status === 409);
+  const slotDel = await api("admin", "DELETE", `/api/academics?type=timetable&id=${slot1.data.slot.id}`);
+  ok("Academics", "delete timetable slot clears conflict", slotDel.status === 200);
+
+  // 2) ADMISSIONS & ENROLLMENT SCENARIOS
+  const appEmail = `app.${Date.now()}@example.com`;
+  const pubApply = await api("pub", "POST", "/api/public/apply", {
+    applicantName: "Kiran Kumari", email: appEmail, phone: "9876501122", dateOfBirth: "2014-06-15",
+    gender: "Female", applyingGrade: "Class VII", fatherName: "Suresh Prasad", guardianName: "Suresh Prasad", guardianPhone: "9876501122",
+  });
+  ok("Admissions", "public admission application submitted", pubApply.status === 201);
+  const dupApply = await api("pub", "POST", "/api/public/apply", {
+    applicantName: "Kiran Kumari", email: appEmail, phone: "9876501122", dateOfBirth: "2014-06-15",
+    gender: "Female", applyingGrade: "Class VII", fatherName: "Suresh Prasad", guardianName: "Suresh Prasad", guardianPhone: "9876501122",
+  });
+  ok("Admissions", "duplicate public application rejected (409)", dupApply.status === 409);
+  const admList = await api("principal", "GET", "/api/admissions");
+  const matchedApp = (admList.data?.applications || []).find((a) => a.applicationNo === pubApply.data?.applicationNo);
+  const appId = matchedApp?.id;
+  await api("principal", "PATCH", `/api/admissions/${appId}`, { status: "APPROVED", entranceScore: 88 });
+  const enrollOk = await api("principal", "PATCH", `/api/admissions/${appId}`, { status: "ENROLLED", classroomId: clsAId });
+  ok("Admissions", "approved applicant enrolled as NEW_ADMISSION", enrollOk.status === 200 && enrollOk.data?.student?.studentType === "NEW_ADMISSION");
+  const stu1Id = enrollOk.data.student.id;
+  const enrollTwice = await api("principal", "PATCH", `/api/admissions/${appId}`, { status: "ENROLLED", classroomId: clsAId });
+  ok("Admissions", "re-enrolling already enrolled applicant blocked", enrollTwice.status === 400 || enrollTwice.status === 409);
+
+  // 3) ATTENDANCE SCENARIOS (Mark -> Update -> Future Blocked -> Wrong Teacher Blocked)
+  const attMark = await api("admin", "POST", "/api/attendance", {
+    classroomId: clsAId,
+    date: today(0),
+    entries: [{ studentId: stu1Id, status: "ABSENT", remarks: "Fever" }],
+  });
+  ok("Attendance", "mark student ABSENT today", attMark.status === 200 || attMark.status === 201);
+  const attUpdate = await api("admin", "POST", "/api/attendance", {
+    classroomId: clsAId,
+    date: today(0),
+    entries: [{ studentId: stu1Id, status: "PRESENT", remarks: "Arrived late" }],
+  });
+  ok("Attendance", "update same-day attendance ABSENT -> PRESENT", attUpdate.status === 200 || attUpdate.status === 201);
+  const attFuture = await api("admin", "POST", "/api/attendance", {
+    classroomId: clsAId,
+    date: today(3),
+    entries: [{ studentId: stu1Id, status: "PRESENT" }],
+  });
+  ok("Attendance", "future attendance date rejected (400)", attFuture.status === 400);
+
+  // 4) HOMEWORK & DIARY SCENARIOS
+  const hwPost = await api("principal", "POST", "/api/homework", {
+    classroomId: clsAId, subjectId: subjId, title: "Ex 4.1 Quadratic", description: "Solve Q1-Q10", dueDate: today(2),
+  });
+  ok("Homework", "post homework for taught subject", hwPost.status === 201);
+  const hwUnassigned = await api("teacher", "POST", "/api/homework", {
+    classroomId: clsAId, subjectId: subjId, title: "Unauthorized HW", description: "Should fail", dueDate: today(2),
+  });
+  ok("Homework", "non-assigned teacher blocked from posting homework (403)", hwUnassigned.status === 403);
+  const hwDel = await api("principal", "DELETE", `/api/homework?id=${hwPost.data.homework.id}`);
+  ok("Homework", "delete homework cleanly", hwDel.status === 200);
+
+  // 5) EXAMS & REPORT CARDS SCENARIOS
+  const examRes = await api("principal", "POST", "/api/exams", {
+    title: "Unit Test 1", term: "Half-Yearly", boardPattern: "JAC", classroomId: clsAId, subjectId: subjId, examDate: today(5), maxMarks: 100, passingMarks: 33,
+  });
+  ok("Exams", "schedule JAC Unit Test", examRes.status === 201);
+  const examId = examRes.data.exam.id;
+  const gradeOk = await api("principal", "POST", "/api/grades", {
+    examId,
+    entries: [{ studentId: stu1Id, marksObtained: 84.5, remarks: "Very Good" }],
+  });
+  ok("Exams", "save decimal marks 84.5/100", gradeOk.status === 200 || gradeOk.status === 201);
+  const gradeOver = await api("principal", "POST", "/api/grades", {
+    examId,
+    entries: [{ studentId: stu1Id, marksObtained: 105 }],
+  });
+  ok("Exams", "marks > maxMarks (105 > 100) rejected (400)", gradeOver.status === 400);
+  const examPub = await api("principal", "POST", "/api/exams", { action: "update_status", examId, status: "PUBLISHED" });
+  ok("Exams", "publish exam results", examPub.status === 200 && examPub.data.exam.status === "PUBLISHED");
+
+  // 6) TRANSPORT + CERTIFICATES SCENARIOS
+  const busRes = await api("admin", "POST", "/api/transport", {
+    routeCode: `BUS-MOD-${Date.now().toString().slice(-3)}`, routeName: "ModTest Loop", vehicleNumber: "JH-01-MT-99",
+    driverName: "Mohan", driverPhone: "9876543299", stops: "Gate, Chowk", monthlyFee: 900, capacity: 1,
+  });
+  const busId = busRes.data.route.id;
+  const assignBus = await api("admin", "POST", "/api/transport", { action: "assign_student", studentId: stu1Id, transportRouteId: busId });
+  ok("Transport", "assign student to 1-seat bus", assignBus.status === 200);
+  const billBus1 = await api("admin", "POST", "/api/transport", { action: "bill_transport", monthLabel: "TestMonth 2027", dueDate: today(5) });
+  ok("Transport", "bill monthly transport fee", billBus1.status === 201);
+  const billBusDup = await api("admin", "POST", "/api/transport", { action: "bill_transport", monthLabel: "TestMonth 2027", dueDate: today(5) });
+  ok("Transport", "double-billing same month transport blocked (409)", billBusDup.status === 409);
+
+  // Fee Paid cert blocked while dues exist; Bonafide works; duplicate Bonafide blocked
+  const feeCertBlocked = await api("admin", "POST", "/api/certificates", { studentId: stu1Id, type: "FEE_PAID" });
+  ok("Certificates", "FEE_PAID certificate blocked while transport dues pending (400)", feeCertBlocked.status === 400);
+  const bonOk = await api("principal", "POST", "/api/certificates", { studentId: stu1Id, type: "BONAFIDE", reason: "Scholarship" });
+  ok("Certificates", "issue Bonafide certificate", bonOk.status === 201);
+  const bonDup = await api("principal", "POST", "/api/certificates", { studentId: stu1Id, type: "BONAFIDE", reason: "Scholarship" });
+  ok("Certificates", "duplicate active Bonafide blocked (409)", bonDup.status === 409);
+
+  // 7) FRONT OFFICE & HOLIDAYS SCENARIOS
+  const holRes = await api("principal", "POST", "/api/front-office", { action: "add_holiday", date: today(15), title: "Founder Day", type: "SCHOOL_EVENT" });
+  ok("FrontOffice", "add school holiday", holRes.status === 201);
+  const holTeacherBlock = await api("teacher", "POST", "/api/front-office", { action: "add_holiday", date: today(16), title: "Hack Holiday" });
+  ok("FrontOffice", "teacher blocked from adding holiday (403)", holTeacherBlock.status === 403);
+  const gpRes = await api("teacher", "POST", "/api/front-office", {
+    action: "create_gate_pass", passType: "VISITOR", visitorName: "Parent Guardian", visitorPhone: "9876543210", purpose: "Meet Principal",
+  });
+  ok("FrontOffice", "create visitor gate pass", gpRes.status === 201);
+  const gpOut = await api("teacher", "PATCH", "/api/front-office", { id: gpRes.data.gatePass.id });
+  ok("FrontOffice", "stamp visitor checkout time", gpOut.status === 200 && Boolean(gpOut.data.gatePass.outTime));
+
+  // 8) ANNOUNCEMENTS SCENARIOS
+  const annRes = await api("teacher", "POST", "/api/announcements", { title: "Science Fair", body: "Bring models Friday", audience: "ALL", priority: "NORMAL" });
+  ok("Announcements", "teacher publishes announcement", annRes.status === 201);
+  const annDelLib = await api("lib", "DELETE", `/api/announcements?id=${annRes.data.announcement.id}`);
+  ok("Announcements", "librarian blocked from deleting announcement (403)", annDelLib.status === 403);
+  const annDelOwner = await api("teacher", "DELETE", `/api/announcements?id=${annRes.data.announcement.id}`);
+  ok("Announcements", "author deletes own announcement", annDelOwner.status === 200);
+
+  // 9) CLASS PROMOTION SCENARIOS (Blocked into non-empty class, succeeds into empty class)
+  const stu2 = await api("admin", "POST", "/api/fees/setup", {
+    action: "quick_add_student", name: "Mover Blocker", fatherName: "Dad", classroomId: clsBId, guardianPhone: "9876543288",
+  });
+  ok("Promotion", "seeded student in target class B", stu2.status === 201);
+  const promOccupied = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsAId, toClassroomId: clsBId });
+  ok("Promotion", "promoting into occupied classroom blocked (409)", promOccupied.status === 409);
+
+  const clsC = await api("admin", "POST", "/api/academics", { type: "classroom", name: `Class VIII - M${ts}C`, gradeLevel: "Class VIII", section: `M${ts}C`, capacity: 5 });
+  const promOk = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsAId, toClassroomId: clsC.data.classroom.id });
+  ok("Promotion", "promoting into empty higher classroom succeeds", promOk.status === 200 && promOk.data.count === 1);
+
+  // 10) BACKUPS & AUDIT ISOLATION SCENARIOS
+  const zipAdmin = await api("admin", "GET", "/api/backups?download=all_zip");
+  ok("Backups", "Admin exports full data ZIP", zipAdmin.status === 200);
+  const zipAcc = await api("acc", "GET", "/api/backups?download=all_zip");
+  ok("Backups", "Accountant blocked from full DB/ZIP backup (403)", zipAcc.status === 403);
+  const audAdmin = await api("admin", "GET", "/api/audit?operation=EXPORT&search=DATA_EXPORT_ALL");
+  ok("Audit", "backup ZIP export is logged in Audit trail", (audAdmin.data?.logs || []).length >= 1);
+
+  // 11) HR LEAVE + PAYROLL LOP SCENARIOS
+  const lopStart = "2027-03-10";
+  const lopEnd = "2027-03-11";
+  const leaveApply = await api("admin", "POST", "/api/hr", {
+    action: "request_leave", teacherId: t2.id, leaveType: "LOP", startDate: lopStart, endDate: lopEnd, reason: "Urgent personal travel",
+  });
+  ok("HR", "apply 2-day LOP leave for teacher", leaveApply.status === 201);
+  const leaveOverlap = await api("admin", "POST", "/api/hr", {
+    action: "request_leave", teacherId: t2.id, leaveType: "CL", startDate: lopStart, endDate: lopEnd, reason: "Overlap test",
+  });
+  ok("HR", "overlapping leave request blocked (409)", leaveOverlap.status === 409);
+  const leaveApprove = await api("admin", "PATCH", "/api/hr", {
+    action: "review_leave", id: leaveApply.data.leave.id, status: "APPROVED",
+  });
+  ok("HR", "approve LOP leave", leaveApprove.status === 200);
+  const leaveReapprove = await api("admin", "PATCH", "/api/hr", {
+    action: "review_leave", id: leaveApply.data.leave.id, status: "APPROVED",
+  });
+  ok("HR", "re-reviewing finalized leave blocked (409)", leaveReapprove.status === 409);
+  const payGen = await api("admin", "POST", "/api/hr", { action: "generate_payroll", month: "2027-03" });
+  ok("HR", "generate payroll for 2027-03 with LOP deduction", payGen.status === 200);
+  const hrRefresh = await api("admin", "GET", "/api/hr");
+  const lopPayRec = (hrRefresh.data?.payrolls || []).find((p) => p.teacherId === t2.id && p.month === "2027-03");
+  ok("HR", "approved 2-day LOP deducts salary on 2027-03 payslip", Boolean(lopPayRec && lopPayRec.lopDeduction > 0));
+  const payDisburse = await api("admin", "PATCH", "/api/hr", { action: "pay_payroll", id: lopPayRec.id });
+  ok("HR", "disburse 2027-03 payslip -> PAID", payDisburse.status === 200);
+  const payDouble = await api("admin", "PATCH", "/api/hr", { action: "pay_payroll", id: lopPayRec.id });
+  ok("HR", "double-disbursement of PAID payslip blocked (409)", payDouble.status === 409);
+
+  // 12) LIBRARY BOOK ISSUE & RETURN SCENARIOS
+  const bookAdd = await api("lib", "POST", "/api/library", {
+    action: "add_book", accessionNo: `BK-${ts}`, title: `NCERT Physics ${ts}`, author: "H.C. Verma", category: "Science", totalCopies: 1,
+  });
+  ok("Library", "librarian adds 1-copy reference book", bookAdd.status === 201);
+  const bookId = bookAdd.data.book.id;
+  const bookIssue = await api("lib", "POST", "/api/library", {
+    action: "issue_book", bookId, studentId: stu1Id, dueDate: today(7),
+  });
+  ok("Library", "issue sole copy to active student", bookIssue.status === 201);
+  const bookZero = await api("lib", "POST", "/api/library", {
+    action: "issue_book", bookId, studentId: stu2.data.student.id, dueDate: today(7),
+  });
+  ok("Library", "issuing when 0 copies remain blocked (400)", bookZero.status === 400);
+  const bookReturn = await api("lib", "POST", "/api/library", {
+    action: "return_book", issueId: bookIssue.data.issue.id,
+  });
+  ok("Library", "return issued book restores available copy", bookReturn.status === 200);
+  const bookReReturn = await api("lib", "POST", "/api/library", {
+    action: "return_book", issueId: bookIssue.data.issue.id,
+  });
+  ok("Library", "double-returning already returned book blocked (400)", bookReReturn.status === 400);
+
+  for (const r of results) {
+    console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.mod} | ${r.check}${r.detail ? ` (${r.detail})` : ""}`);
+  }
+  const failed = results.filter((r) => !r.pass);
+  console.log(`\n${results.length - failed.length}/${results.length} cross-module behavioral scenarios passed`);
+  if (failed.length) process.exit(1);
+}
+
+main().catch((e) => {
+  console.error("SCRIPT ERROR", e);
+  process.exit(1);
+});

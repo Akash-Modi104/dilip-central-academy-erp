@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { invoiceNetPayable } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
+import { busCapacityError, classCapacityError } from "@/lib/capacity";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
 
 export async function GET() {
@@ -209,6 +210,13 @@ export async function PATCH(request: NextRequest) {
     const cert = await prisma.certificate.findUnique({ where: { id }, include: { student: { include: { user: { select: { name: true } } } } } });
     if (!cert) return jsonError("Certificate not found.", 404);
     if (cert.status === "REVOKED") return jsonError("Certificate is already revoked.", 400);
+
+    if (cert.type === "TRANSFER" && cert.student.enrollmentStatus === "TC_ISSUED") {
+      const clsErr = await classCapacityError(cert.student.classroomId, cert.studentId);
+      if (clsErr) return jsonError(`Cannot revoke TC: ${clsErr}`, 409);
+      const busErr = await busCapacityError(cert.student.transportRouteId, cert.studentId);
+      if (busErr) return jsonError(`Cannot revoke TC: ${busErr}`, 409);
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       const u = await tx.certificate.update({

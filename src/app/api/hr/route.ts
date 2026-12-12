@@ -487,6 +487,16 @@ export async function PATCH(request: NextRequest) {
       }
 
       const leave = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.staffLeave.updateMany({
+          where: { id, status: "PENDING" },
+          data: {
+            status,
+            substituteId: body.substituteId ? String(body.substituteId) : undefined,
+            reviewedById: session.id,
+          },
+        });
+        if (claimed.count !== 1) return null;
+
         if (status === "APPROVED") {
           if (existingLeave.leaveType === "CL") {
             await tx.teacherProfile.update({
@@ -505,15 +515,11 @@ export async function PATCH(request: NextRequest) {
             });
           }
         }
-        return tx.staffLeave.update({
-          where: { id },
-          data: {
-            status,
-            substituteId: body.substituteId ? String(body.substituteId) : undefined,
-            reviewedById: session.id,
-          },
-        });
+        return tx.staffLeave.findUnique({ where: { id } });
       });
+      if (!leave) {
+        return jsonError("Leave request was already reviewed.", 409);
+      }
 
       await recordAudit(
         session,
@@ -536,10 +542,14 @@ export async function PATCH(request: NextRequest) {
       if (existingPr.status === "PAID") {
         return jsonError("This payslip has already been marked PAID.", 409);
       }
-      const payroll = await prisma.payrollRecord.update({
-        where: { id },
+      const claimed = await prisma.payrollRecord.updateMany({
+        where: { id, status: "PENDING" },
         data: { status: "PAID", paidAt: new Date() },
       });
+      if (claimed.count !== 1) {
+        return jsonError("This payslip has already been marked PAID.", 409);
+      }
+      const payroll = await prisma.payrollRecord.findUniqueOrThrow({ where: { id } });
       await recordAudit(
         session,
         "PAYROLL_DISBURSED",

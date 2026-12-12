@@ -89,7 +89,19 @@ export async function runLateFines(): Promise<{ checked: number; updated: number
   return { checked: overdue.length, updated, finePerDay, mode };
 }
 
-/** Monthly invoices from the MONTHLY fee structures (per grade) + tagged bus fee. Skips anyone already billed. */
+export function resolveStructuresForStudent<
+  T extends { gradeLevel: string; category: string; applicableTo?: string | null }
+>(structures: T[], grade: string, studentType: string): T[] {
+  const stType = studentType || "EXISTING";
+  const gradePool = structures.filter((f) => f.gradeLevel === grade);
+  const pool = gradePool.length > 0 ? gradePool : structures.filter((f) => f.gradeLevel.toLowerCase() === "all");
+  const eligible = pool.filter((f) => !f.applicableTo || f.applicableTo === "ALL" || f.applicableTo === stType);
+
+  const specificCats = new Set(eligible.filter((f) => f.applicableTo === stType).map((f) => f.category));
+  return eligible.filter((f) => (specificCats.has(f.category) ? f.applicableTo === stType : !f.applicableTo || f.applicableTo === "ALL"));
+}
+
+/** Monthly invoices from the MONTHLY fee structures (per grade & student type) + tagged bus fee. Skips anyone already billed. */
 export async function runMonthlyInvoices(billingMonth: string): Promise<{ created: number; alreadyBilled: number; noFeeStructure: number; gradesWithoutStructure: string[] }> {
   const structures = await prisma.feeStructure.findMany({ where: { frequency: "MONTHLY" } });
   const students = await prisma.studentProfile.findMany({
@@ -114,9 +126,7 @@ export async function runMonthlyInvoices(billingMonth: string): Promise<{ create
     }
     const grade = stu.classroom!.gradeLevel;
     const stType = stu.studentType || "EXISTING";
-    const typeMatch = (f: (typeof structures)[number]) => !f.applicableTo || f.applicableTo === "ALL" || f.applicableTo === stType;
-    const gradeStructs = structures.filter((f) => f.gradeLevel === grade && typeMatch(f));
-    const mine = gradeStructs.length > 0 ? gradeStructs : structures.filter((f) => f.gradeLevel.toLowerCase() === "all" && typeMatch(f));
+    const mine = resolveStructuresForStudent(structures, grade, stType);
     if (mine.length === 0) {
       noFeeStructure++;
       missing.add(grade);

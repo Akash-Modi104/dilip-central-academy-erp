@@ -59,6 +59,13 @@ export async function PATCH(
       }
 
       const result = await prisma.$transaction(async (tx) => {
+        const capErrTx = await classCapacityError(classroomId, undefined, tx);
+        if (capErrTx) return { error: capErrTx, status: 409 as const };
+        const claimed = await tx.admissionApplication.updateMany({
+          where: { id, status: "APPROVED" },
+          data: { status: "ENROLLED", reviewedAt: new Date() },
+        });
+        if (claimed.count !== 1) return { error: "Application has already been enrolled or changed.", status: 409 as const };
         const [admissionNo] = await nextAdmissionNos(1, undefined, tx);
         const user = await tx.user.create({
           data: {
@@ -88,12 +95,12 @@ export async function PATCH(
             enrollmentStatus: "ACTIVE",
           },
         });
-        const updatedApp = await tx.admissionApplication.update({
-          where: { id },
-          data: { status: "ENROLLED", reviewedAt: new Date() },
-        });
+        const updatedApp = await tx.admissionApplication.findUniqueOrThrow({ where: { id } });
         return { application: updatedApp, student };
       });
+      if ("error" in result) {
+        return jsonError(result.error || "Cannot enroll applicant.", result.status);
+      }
 
       await recordAudit(
         session,
