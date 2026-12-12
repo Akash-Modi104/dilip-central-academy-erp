@@ -580,12 +580,16 @@ model AuditLog {
   changesSummary String?  // Human-readable diff e.g. "fee: ₹1200 → ₹1400; route: — → BUS-R1"
   ipAddress      String?
   userAgent      String?
+  systemName     String?  // Parsed OS / browser / workstation & terminal ID (e.g. "Windows 11 · Chrome · Term-4F9A (Counter 1)")
+  riskLevel      String   @default("NORMAL") // NORMAL | WATCH | HIGH (anti-fraud surveillance flag)
   path           String?
   createdAt      DateTime @default(now())
 
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([riskLevel, createdAt])
   @@index([entity, createdAt])
   @@index([operation, createdAt])
 }

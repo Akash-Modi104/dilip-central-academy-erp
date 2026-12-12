@@ -74,6 +74,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState(DEMO_MODE ? DEMO_PASSWORD : "");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [workstationLabel, setWorkstationLabel] = useState("");
+  const [terminalId, setTerminalId] = useState("");
   const [activeSession, setActiveSession] = useState<{ name: string; role: string } | null>(null);
   const [school, setSchool] = useState({
     schoolName: "Dilip Central Academy, Mandu",
@@ -81,6 +83,17 @@ export default function LoginPage() {
     academicSession: "2026-27",
   });
   useEffect(() => {
+    try {
+      let tid = window.localStorage.getItem("dca_terminal_id") || "";
+      if (!tid) {
+        tid = "PC-" + Math.random().toString(36).slice(2, 6).toUpperCase() + Date.now().toString(36).slice(-2).toUpperCase();
+        window.localStorage.setItem("dca_terminal_id", tid);
+      }
+      setTerminalId(tid);
+      setWorkstationLabel(window.localStorage.getItem("dca_workstation_label") || "");
+    } catch {
+      // ignore storage blocked
+    }
     fetch("/api/public/apply")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -108,6 +121,22 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
+      if (workstationLabel.trim()) {
+        window.localStorage.setItem("dca_workstation_label", workstationLabel.trim().slice(0, 32));
+      } else {
+        window.localStorage.removeItem("dca_workstation_label");
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const clientSystem = {
+        terminalId: terminalId || undefined,
+        label: workstationLabel.trim() || undefined,
+        screen: `${window.screen?.width || 0}x${window.screen?.height || 0}`,
+        platform: navigator.platform || undefined,
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+      };
       const res = await fetch("/api/auth/login", {
         method: "POST",
         credentials: "same-origin",
@@ -116,6 +145,7 @@ export default function LoginPage() {
           email: targetEmail,
           password: targetPassword,
           rememberMe,
+          clientSystem,
         }),
       });
       const data = await res.json();
@@ -254,6 +284,19 @@ export default function LoginPage() {
                 />
                 Keep me signed in on this device (14-day auto-renewing session)
               </label>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500">
+                  Desk / System Label (Optional, logged for audit{terminalId ? ` · ID: ${terminalId}` : ""})
+                </label>
+                <input
+                  type="text"
+                  maxLength={32}
+                  placeholder="e.g. Fee Counter #1, Office PC, Principal Desk"
+                  value={workstationLabel}
+                  onChange={(e) => setWorkstationLabel(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
               <button
                 type="submit"
                 disabled={loading}

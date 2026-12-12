@@ -324,6 +324,46 @@ async function main() {
   const resetAudit = await api("admin", "GET", "/api/audit?search=DEMO_DATA_RESET");
   ok("GoLive", "DEMO_DATA_RESET logged in Audit trail", (resetAudit.data?.logs || []).length >= 1);
 
+  // 14) ACTIVITY & ANTI-FRAUD SURVEILLANCE SCENARIOS (Per-user vs Principal vs Admin Master Log + Device/Multi-IP Detection)
+  const accLogin1 = await api("acc", "POST", "/api/auth/login", {
+    email: "accountant@school.edu.in",
+    password: "password123",
+    clientSystem: { terminalId: "PC-DESK-01", label: "Fee Counter 1", screen: "1366x768" },
+  });
+  ok("Surveillance", "Accountant login captures workstation Desk 1", accLogin1.status === 200);
+
+  const accLogin2 = await api("acc", "POST", "/api/auth/login", {
+    email: "accountant@school.edu.in",
+    password: "password123",
+    clientSystem: { terminalId: "PC-HOME-99", label: "Unknown Laptop", screen: "1920x1080" },
+  });
+  ok("Surveillance", "Accountant second login from another terminal succeeds", accLogin2.status === 200);
+
+  const masterAdmin = await api("admin", "GET", "/api/audit?pageSize=40");
+  ok("Surveillance", "Admin sees MASTER_ALL_STAFF with staffSummary & actors", masterAdmin.status === 200 && masterAdmin.data?.scopeMode === "MASTER_ALL_STAFF" && (masterAdmin.data?.staffSummary || []).length >= 5);
+
+  const accSummary = (masterAdmin.data?.staffSummary || []).find((s) => s.email === "accountant@school.edu.in");
+  ok("Surveillance", "Accountant daily summary counts >=2 logins & flags multiDeviceFlag", Boolean(accSummary && accSummary.loginsToday >= 2 && accSummary.multiDeviceFlag && accSummary.systems.some((sys) => sys.includes("PC-DESK-01")) && accSummary.systems.some((sys) => sys.includes("PC-HOME-99"))));
+
+  const highRiskOnly = await api("admin", "GET", "/api/audit?riskLevel=HIGH&system=PC-HOME-99");
+  ok("Surveillance", "Admin can filter HIGH risk + system PC-HOME-99 switch alert", highRiskOnly.status === 200 && (highRiskOnly.data?.logs || []).some((l) => l.riskLevel === "HIGH" && (l.systemName || "").includes("PC-HOME-99")));
+
+  const prinAudit = await api("principal", "GET", "/api/audit?pageSize=40");
+  const prinHasMoney = (prinAudit.data?.logs || []).some((l) => ["Invoice", "Payment", "FeeStructure", "ExpenseRecord", "PayrollRecord"].includes(l.entity));
+  ok("Surveillance", "Principal sees ACADEMIC_TEAM_AND_SELF with 0 financial logs", prinAudit.status === 200 && prinAudit.data?.scopeMode === "ACADEMIC_TEAM_AND_SELF" && !prinHasMoney);
+
+  const accPersonal = await api("acc", "GET", `/api/audit?actorId=${masterAdmin.data.actors.find((a) => a.role === "ADMIN")?.id || ""}`);
+  const accSawOthers = (accPersonal.data?.logs || []).some((l) => l.actorRole && l.actorRole !== "ACCOUNTANT" && l.action !== "LOGIN_FAILED");
+  ok("Surveillance", "Accountant sees PERSONAL_ONLY logs even if passing Admin actorId", accPersonal.status === 200 && accPersonal.data?.scopeMode === "PERSONAL_ONLY" && !accSawOthers && (accPersonal.data?.staffSummary || []).length === 1);
+
+  const teacherPersonal = await api("teacher", "GET", "/api/audit");
+  const teacherSawOthers = (teacherPersonal.data?.logs || []).some((l) => l.actorRole && l.actorRole !== "TEACHER");
+  ok("Surveillance", "Teacher sees strictly PERSONAL_ONLY logs", teacherPersonal.status === 200 && teacherPersonal.data?.scopeMode === "PERSONAL_ONLY" && !teacherSawOthers);
+
+  const libPersonal = await api("lib", "GET", "/api/audit");
+  const libSawOthers = (libPersonal.data?.logs || []).some((l) => l.actorRole && l.actorRole !== "LIBRARIAN");
+  ok("Surveillance", "Librarian sees strictly PERSONAL_ONLY logs", libPersonal.status === 200 && libPersonal.data?.scopeMode === "PERSONAL_ONLY" && !libSawOthers);
+
   for (const r of results) {
     console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.mod} | ${r.check}${r.detail ? ` (${r.detail})` : ""}`);
   }

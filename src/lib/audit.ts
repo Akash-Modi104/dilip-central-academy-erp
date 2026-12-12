@@ -1,8 +1,19 @@
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { prisma } from "./prisma";
 import type { SessionUser } from "./auth";
 
 export type AuditOperation = "CREATE" | "UPDATE" | "DELETE" | "AUTH" | "EXPORT" | "SYSTEM" | "OTHER";
+export type AuditRiskLevel = "NORMAL" | "WATCH" | "HIGH";
+
+export const DEVICE_COOKIE_NAME = "erp_device";
+
+export interface ClientSystemMeta {
+  terminalId?: string;
+  label?: string;
+  screen?: string;
+  platform?: string;
+  tz?: string;
+}
 
 export interface RecordAuditOptions {
   operation?: AuditOperation;
@@ -12,6 +23,8 @@ export interface RecordAuditOptions {
   path?: string | null;
   ipAddress?: string | null;
   userAgent?: string | null;
+  systemName?: string | null;
+  riskLevel?: AuditRiskLevel;
   ignoreKeys?: string[];
 }
 
@@ -105,12 +118,78 @@ export function computeDiff(
   };
 }
 
+export function buildSystemName(
+  uaRaw: string | null | undefined,
+  secPlatform?: string | null,
+  client?: ClientSystemMeta | null
+): string {
+  const ua = String(uaRaw || "");
+  const platHeader = String(secPlatform || "").replace(/"/g, "").trim();
+  let os = platHeader && platHeader !== "Unknown" ? platHeader : "";
+  if (!os) {
+    if (/Windows NT 10\.0|Win64|Windows/i.test(ua)) os = "Windows";
+    else if (/Android/i.test(ua)) os = "Android";
+    else if (/iPhone|iPad|iOS/i.test(ua)) os = /iPad/i.test(ua) ? "iPadOS" : "iOS";
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = "macOS";
+    else if (/CrOS/i.test(ua)) os = "ChromeOS";
+    else if (/Linux/i.test(ua)) os = "Linux";
+    else if (client?.platform) os = String(client.platform).replace(/[^A-Za-z0-9 _.-]/g, "").slice(0, 24);
+    else os = "Unknown OS";
+  }
+
+  let browser = "Browser";
+  if (/Edg\//i.test(ua)) browser = "Edge";
+  else if (/OPR\/|Opera/i.test(ua)) browser = "Opera";
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = "Chrome";
+  else if (/Firefox\//i.test(ua)) browser = "Firefox";
+  else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = "Safari";
+  else if (/curl|node|undici|fetch/i.test(ua) || !ua) browser = ua ? ua.split(/[ /\s]/)[0].slice(0, 20) : "API Client";
+
+  const isMobile = /Mobile|Android|iPhone/i.test(ua);
+  const parts = [`${os}${isMobile ? " Mobile" : ""}`, browser];
+  const screen = String(client?.screen || "").replace(/[^0-9x]/g, "").slice(0, 12);
+  if (screen) parts.push(screen);
+  const term = String(client?.terminalId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+  if (term) parts.push(`Term:${term}`);
+  const label = String(client?.label || "").replace(/[^A-Za-z0-9 _#()-]/g, "").trim().slice(0, 32);
+  if (label) parts.push(`(${label})`);
+  return parts.join(" · ").slice(0, 160);
+}
+
+export function classifyRiskLevel(action: string, operation: AuditOperation): AuditRiskLevel {
+  const a = String(action || "").toUpperCase();
+  if (
+    operation === "DELETE" ||
+    /REVERS|VOID|BOUNC|DELETE|REMOV|WAIV|DISCOUNT|CREDIT_NOTE|WALLET_REFUND|FEE_STRUCTURE|BULK_GRADE_FEES|FEE_RULES|DEMO_DATA_RESET|BACKUP_RESTORE|DATA_EXPORT_ALL|ACCOUNT_LOCKED|PASSWORD_RESET|TC_REVOK|STUDENT_CONCESSION/.test(
+      a
+    )
+  ) {
+    return "HIGH";
+  }
+  if (
+    /LOGIN_FAILED|LOGIN_BLOCKED|APPROV|DISBURS|PAYROLL|CAUTION_REFUND|EXPENSE_RECORDED|PROMOT|LOGOUT_ALL/.test(a)
+  ) {
+    return "WATCH";
+  }
+  // Flag outside-school-hours sensitive activity (9 PM - 6 AM IST) as WATCH
+  const istHour = (new Date().getUTCHours() + 5 + (new Date().getUTCMinutes() + 30 >= 60 ? 1 : 0)) % 24;
+  if ((istHour >= 21 || istHour < 6) && (operation === "UPDATE" || operation === "CREATE" || operation === "EXPORT")) {
+    return "WATCH";
+  }
+  return "NORMAL";
+}
+
 async function readRequestContext() {
   try {
-    const h = await headers();
+    const [h, c] = await Promise.all([headers(), cookies()]);
     const xff = h.get("x-forwarded-for");
     const ipAddress = xff ? xff.split(",")[0]?.trim() || null : h.get("x-real-ip") || null;
     const userAgent = (h.get("user-agent") || "").slice(0, 180) || null;
+    const secPlatform = h.get("sec-ch-ua-platform");
+    const cookieDevice = c.get(DEVICE_COOKIE_NAME)?.value?.slice(0, 160) || null;
+    const headerTerm = h.get("x-client-terminal")?.replace(/[^A-Za-z0-9 _#():.-]/g, "").slice(0, 60) || "";
+    const parsed = buildSystemName(userAgent, secPlatform, headerTerm ? { terminalId: headerTerm } : undefined);
+    const systemName = cookieDevice || parsed;
     const ref = h.get("referer");
     let path = h.get("x-invoke-path") || null;
     if (!path && ref) {
@@ -120,10 +199,16 @@ async function readRequestContext() {
         path = null;
       }
     }
-    return { ipAddress, userAgent, path };
+    return { ipAddress, userAgent, systemName, path };
   } catch {
-    return { ipAddress: null, userAgent: null, path: null };
+    return { ipAddress: null, userAgent: null, systemName: null, path: null };
   }
+}
+
+function todayStartUtcForIst(): Date {
+  const istNow = new Date(Date.now() + 5.5 * 3600e3);
+  const istDate = istNow.toISOString().slice(0, 10);
+  return new Date(`${istDate}T00:00:00.000+05:30`);
 }
 
 export async function recordAudit(
@@ -136,26 +221,54 @@ export async function recordAudit(
 ) {
   try {
     const reqCtx = await readRequestContext();
+    const operation = options.operation || inferOperation(action);
+    const ipAddress = options.ipAddress ?? reqCtx.ipAddress;
+    const systemName = options.systemName ?? reqCtx.systemName;
+    let riskLevel: AuditRiskLevel = options.riskLevel || classifyRiskLevel(action, operation);
     const diff =
       options.before !== undefined || options.after !== undefined
         ? computeDiff(options.before, options.after, options.ignoreKeys)
         : { beforeJson: null, afterJson: null, changesSummary: options.changesSummary || null };
+    let changesSummary = options.changesSummary ?? diff.changesSummary;
+
+    // Surveillance check: detect same staff user operating from a new IP or system within the same IST day
+    if (session?.id && (action === "LOGIN" || riskLevel === "HIGH" || entity === "Payment" || entity === "Invoice")) {
+      const priorToday = await prisma.auditLog.findFirst({
+        where: {
+          actorId: session.id,
+          createdAt: { gte: todayStartUtcForIst() },
+          OR: [
+            ...(ipAddress ? [{ ipAddress: { not: ipAddress }, NOT: { ipAddress: null } }] : []),
+            ...(systemName ? [{ systemName: { not: systemName }, NOT: { systemName: null } }] : []),
+          ],
+        },
+        select: { ipAddress: true, systemName: true },
+        orderBy: { createdAt: "desc" },
+      });
+      if (priorToday) {
+        riskLevel = "HIGH";
+        const alertNote = `[ALERT: Switched IP/System today from ${priorToday.ipAddress || "?"} (${priorToday.systemName || "?"})]`;
+        changesSummary = changesSummary ? `${changesSummary} · ${alertNote}`.slice(0, 1200) : alertNote;
+      }
+    }
 
     await prisma.auditLog.create({
       data: {
         actorId: session?.id ?? null,
         actorName: session?.name ?? "System / Public",
         actorRole: session?.role ?? "PUBLIC",
-        operation: options.operation || inferOperation(action),
+        operation,
         action,
         entity,
         entityId,
         details,
         beforeData: diff.beforeJson,
         afterData: diff.afterJson,
-        changesSummary: options.changesSummary ?? diff.changesSummary,
-        ipAddress: options.ipAddress ?? reqCtx.ipAddress,
+        changesSummary,
+        ipAddress,
         userAgent: options.userAgent ?? reqCtx.userAgent,
+        systemName,
+        riskLevel,
         path: options.path ?? reqCtx.path,
       },
     });

@@ -121,6 +121,8 @@ const alterations = [
   ["AuditLog", "changesSummary", `TEXT`],
   ["AuditLog", "ipAddress", `TEXT`],
   ["AuditLog", "userAgent", `TEXT`],
+  ["AuditLog", "systemName", `TEXT`],
+  ["AuditLog", "riskLevel", `TEXT NOT NULL DEFAULT 'NORMAL'`],
   ["AuditLog", "path", `TEXT`],
 ];
 
@@ -129,6 +131,8 @@ for (const [table, col, def] of alterations) {
 }
 
 sql(`CREATE INDEX IF NOT EXISTS "AuditLog_createdAt_idx" ON "AuditLog"("createdAt");`);
+sql(`CREATE INDEX IF NOT EXISTS "AuditLog_actorId_createdAt_idx" ON "AuditLog"("actorId", "createdAt");`);
+sql(`CREATE INDEX IF NOT EXISTS "AuditLog_riskLevel_createdAt_idx" ON "AuditLog"("riskLevel", "createdAt");`);
 sql(`CREATE INDEX IF NOT EXISTS "AuditLog_entity_createdAt_idx" ON "AuditLog"("entity", "createdAt");`);
 sql(`CREATE INDEX IF NOT EXISTS "AuditLog_operation_createdAt_idx" ON "AuditLog"("operation", "createdAt");`);
 console.log("Database schema updates verified.");

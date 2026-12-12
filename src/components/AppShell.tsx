@@ -144,9 +144,9 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     href: "/audit",
-    label: "Audit & Security Logs",
+    label: "Activity & Audit Logs",
     icon: ScrollText,
-    roles: ["PRINCIPAL", "ADMIN"],
+    roles: ["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER", "LIBRARIAN"],
   },
   {
     href: "/migration",

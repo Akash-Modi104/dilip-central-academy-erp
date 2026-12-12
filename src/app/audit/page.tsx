@@ -5,8 +5,8 @@ import { AuditClient } from "@/components/AuditClient";
 export default async function AuditPage() {
   const session = await getPageSession();
   if (!session) redirect("/login");
-  if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
-    redirect("/settings");
+  if (!["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER", "LIBRARIAN"].includes(session.role)) {
+    redirect("/");
   }
   return <AuditClient user={session} />;
 }

@@ -144,7 +144,7 @@ async function main() {
     ["/api/front-office", ["admin", "principal", "acc", "teacher", "lib"]],
     ["/api/hr", ["admin", "principal", "acc", "teacher"]],
     ["/api/announcements", ["admin", "principal", "acc", "teacher", "lib"]],
-    ["/api/audit", ["admin", "principal"]],
+    ["/api/audit", ["admin", "principal", "acc", "teacher", "lib"]],
     ["/api/backups", ["admin"]],
     ["/api/migration", ["admin", "principal", "acc"]],
   ];

@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, setSessionCookie, UserRole, verifyPassword } from "@/lib/auth";
 import { assertSameOrigin, jsonError, jsonNoStore, parseJsonBody } from "@/lib/api-utils";
-import { recordAudit } from "@/lib/audit";
+import { buildSystemName, ClientSystemMeta, DEVICE_COOKIE_NAME, recordAudit } from "@/lib/audit";
 import {
   ACCOUNT_MAX_FAILS,
   IP_EMAIL_MAX_FAILS,
@@ -67,6 +68,15 @@ export async function POST(request: NextRequest) {
     }
 
     const ip = clientIp(request.headers);
+    const clientSystem =
+      body.clientSystem && typeof body.clientSystem === "object"
+        ? (body.clientSystem as ClientSystemMeta)
+        : null;
+    const systemName = buildSystemName(
+      request.headers.get("user-agent"),
+      request.headers.get("sec-ch-ua-platform"),
+      clientSystem
+    );
     const ipKey = `${ip}|${email}`;
     if (mapBlocked(ipGlobalFails, ip, IP_GLOBAL_MAX_FAILS) || mapBlocked(ipFails, ipKey, IP_EMAIL_MAX_FAILS)) {
       return jsonError(`Too many failed attempts from this network. Try again in ${LOCK_MINUTES} minutes, or use "Forgot password".`, 429);
@@ -96,10 +106,10 @@ export async function POST(request: NextRequest) {
           },
         });
         if (lock) {
-          await recordAudit(null, "ACCOUNT_LOCKED", "User", user.id, `Account ${email} locked for ${LOCK_MINUTES} min after ${ACCOUNT_MAX_FAILS} failed sign-ins.`);
+          await recordAudit(null, "ACCOUNT_LOCKED", "User", user.id, `Account ${email} locked for ${LOCK_MINUTES} min after ${ACCOUNT_MAX_FAILS} failed sign-ins.`, { systemName, riskLevel: "HIGH" });
         }
       }
-      await recordAudit(null, "LOGIN_FAILED", "User", user?.id ?? null, `Failed sign-in for ${email} from ${ip}.`);
+      await recordAudit(null, "LOGIN_FAILED", "User", user?.id ?? null, `Failed sign-in for ${email} from ${ip} (${systemName}).`, { systemName, riskLevel: "WATCH" });
       return jsonError(GENERIC, 401);
     }
 
@@ -124,12 +134,25 @@ export async function POST(request: NextRequest) {
       rememberMe,
       headers: request.headers,
     });
+    const cookieStore = await cookies();
+    const isSecure =
+      process.env.NODE_ENV === "production" &&
+      process.env.COOKIE_INSECURE !== "1" &&
+      request.headers.get("x-forwarded-proto") !== "http";
+    cookieStore.set(DEVICE_COOKIE_NAME, systemName, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isSecure,
+      path: "/",
+      maxAge: rememberMe ? 14 * 86400 : 12 * 3600,
+    });
     await recordAudit(
       { id: user.id, name: user.name, role: user.role } as never,
       "LOGIN",
       "User",
       user.id,
-      `${user.email} signed in from ${ip} (${rememberMe ? "14d" : "12h"} session).`
+      `${user.email} signed in from ${ip} · System: ${systemName} (${rememberMe ? "14d" : "12h"} session).`,
+      { systemName }
     );
 
     return jsonNoStore({
