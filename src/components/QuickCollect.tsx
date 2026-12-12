@@ -65,6 +65,7 @@ export function QuickCollect({
   const [chequeNo, setChequeNo] = useState("");
   const [bankName, setBankName] = useState("");
   const [pdcDate, setPdcDate] = useState("");
+  const [quickMonths, setQuickMonths] = useState<string[]>([today().slice(0, 7)]);
   const [keepExtra, setKeepExtra] = useState(true);
   const [qr, setQr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -179,6 +180,50 @@ export function QuickCollect({
     setError("");
     setQ("");
     setTimeout(() => searchRef.current?.focus(), 50);
+  }
+
+  async function collectDirectMonths() {
+    if (!student || quickMonths.length === 0) return;
+    if (mode !== "CASH" && mode !== "CHEQUE" && reference.trim().length < 4) {
+      return setError("Enter UPI / bank transaction reference first.");
+    }
+    if (mode === "CHEQUE" && chequeNo.trim().length < 3) {
+      return setError("Enter Cheque / DD number first.");
+    }
+    setBusy(true);
+    setError("");
+    const res = await fetch("/api/payments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "collect_multi_month",
+        studentId: student.id,
+        months: quickMonths,
+        method: mode,
+        reference: reference.trim() || undefined,
+        chequeNo: mode === "CHEQUE" ? chequeNo.trim() : undefined,
+        bankName: mode === "CHEQUE" ? bankName.trim() || undefined : undefined,
+        pdcDate: mode === "CHEQUE" && pdcDate ? pdcDate : undefined,
+        includeTransport: true,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) return setError(d.error || "Could not cut monthly fee receipt.");
+    await openStudent(student.id);
+    setDone({
+      receipts: (d.settled || []).map((s: any, i: number) => ({
+        id: s.paymentId || `m-${i}`,
+        receiptNo: s.receiptNo,
+        invoiceId: s.invoiceId || "",
+        amount: s.amount,
+      })),
+      total: d.totalPaid || 0,
+      method: mode,
+      extra: 0,
+      at: new Date().toISOString(),
+    });
+    onCollected?.();
   }
 
   // Step 1: check and show the review screen (nothing saved yet)
@@ -632,7 +677,7 @@ export function QuickCollect({
 
             <label className="mt-3 block text-xs font-semibold text-slate-700">2. Dues to collect</label>
             {activeDues.length === 0 ? (
-              <div className="mt-2 rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-800">No dues — all fees are paid.</div>
+              <div className="mt-2 rounded-xl bg-emerald-50 p-3 text-xs font-medium text-emerald-800">No pending dues yet — you can cut any monthly fee directly below.</div>
             ) : (
               <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
                 {activeDues.map((d) => (
@@ -655,6 +700,43 @@ export function QuickCollect({
                 ))}
               </div>
             )}
+
+            {/* Quick Cut Monthly Fee Shortcut (works even before monthly invoices are raised) */}
+            <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-indigo-950">Or Cut Monthly Fee Directly (Auto Tuition + Bus)</span>
+                <button
+                  type="button"
+                  disabled={busy || quickMonths.length === 0}
+                  onClick={() => void collectDirectMonths()}
+                  className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+                >
+                  Cut {quickMonths.length} Month{quickMonths.length === 1 ? "" : "s"} Receipt Now
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {["2026-04","2026-05","2026-06","2026-07","2026-08","2026-09","2026-10","2026-11","2026-12","2027-01","2027-02","2027-03"].map((ym) => {
+                  const sel = quickMonths.includes(ym);
+                  const lbl = new Date(`${ym}-01T00:00:00Z`).toLocaleString("en-IN", { month: "short", timeZone: "UTC" });
+                  return (
+                    <button
+                      key={ym}
+                      type="button"
+                      onClick={() =>
+                        setQuickMonths((prev) =>
+                          prev.includes(ym) ? prev.filter((x) => x !== ym) : [...prev, ym].sort()
+                        )
+                      }
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                        sel ? "bg-indigo-600 text-white" : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </div>

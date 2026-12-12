@@ -612,23 +612,12 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-[11px] font-medium text-slate-700 sm:col-span-2">
                 School UPI ID
                 <input
                   value={config.upiId || ""}
                   onChange={(e) =>
                     setConfig({ ...config, upiId: e.target.value })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-              </label>
-              <label className="text-[11px] font-medium text-slate-700">
-                Late Fine / Day (₹)
-                <input
-                  type="number"
-                  value={config.lateFinePerDay}
-                  onChange={(e) =>
-                    setConfig({ ...config, lateFinePerDay: Number(e.target.value) })
                   }
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />

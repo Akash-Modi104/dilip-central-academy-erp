@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { QuickCollect } from "./QuickCollect";
+import { QuickSetupWizard } from "./QuickSetupWizard";
 import { EnterpriseFeeSuite } from "./EnterpriseFeeSuite";
 import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
@@ -200,6 +201,7 @@ const ACADEMIC_MONTHS = [
 
 type TabKey =
   | "quick"
+  | "setup"
   | "counter"
   | "invoices"
   | "monthly_card"
@@ -1044,6 +1046,13 @@ export function FeesClient({ user }: { user: SessionUser }) {
         <div data-tour="fees-actions" className="no-print flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setTab("setup")}
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            Easy 4-Step Setup
+          </button>
+          <button
+            type="button"
             data-tour="fees-btn-tour"
             onClick={() =>
               window.dispatchEvent(
@@ -1192,7 +1201,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
         {(
           [
             ...(user.role === "ADMIN" || user.role === "ACCOUNTANT"
-              ? [{ id: "quick" as TabKey, label: "Collect Fees" }]
+              ? [{ id: "quick" as TabKey, label: "Collect Fees" }, { id: "setup" as TabKey, label: "Easy 4-Step Setup" }]
               : []),
             { id: "counter", label: "Advance & Concessions Counter" },
             { id: "invoices", label: "Invoices & Receipts" },
@@ -1229,6 +1238,16 @@ export function FeesClient({ user }: { user: SessionUser }) {
             upiPayeeName: schoolConfig.upiPayeeName,
           }}
           onCollected={() => void load()}
+        />
+      )}
+
+      {tab === "setup" && (
+        <QuickSetupWizard
+          userRole={user.role}
+          onStartCollecting={() => {
+            void load();
+            setTab("quick");
+          }}
         />
       )}
 
@@ -1689,10 +1708,11 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 type="button"
                 data-tour="fees-inv-fines"
                 onClick={() => void syncLateFines()}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-500 hover:bg-slate-50"
+                title="Optional: apply late fines only if enabled in Fee Rules"
               >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Sync Late Fines
+                <AlertTriangle className="h-3 w-3" />
+                Late Fines (Optional)
               </button>
               <button
                 type="button"
@@ -2747,10 +2767,10 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 </div>
               </div>
 
-              <div className="rounded-lg border border-slate-200 p-3">
-                <label className="font-semibold text-slate-700">
-                  Late Fine (Current: {formatCurrency(adjustTarget.lateFine)})
-                </label>
+              <details open={adjustTarget.lateFine > 0} className="rounded-lg border border-slate-200 p-3">
+                <summary className="cursor-pointer font-semibold text-slate-600">
+                  Optional: Late Fine ({formatCurrency(adjustTarget.lateFine)}) — Click if needed
+                </summary>
                 <div className="mt-2 flex gap-2">
                   <input
                     aria-label="Late fine amount"
@@ -2786,7 +2806,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                     </button>
                   )}
                 </div>
-              </div>
+              </details>
 
               <div className="flex flex-wrap gap-2 rounded-lg border border-slate-200 p-3">
                 {adjustTarget.paidAmount === 0 && (

@@ -105,122 +105,81 @@ export function FeeRulesCard() {
         {msg && <span className="text-xs font-medium text-emerald-700">{msg}</span>}
       </div>
 
-      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-slate-800">Late Fine Calculation Mode</span>
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              onClick={() => set({ lateFineMode: "FLAT" })}
-              className={`rounded-md px-2.5 py-1 font-semibold ${rules.lateFineMode === "FLAT" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 border border-slate-200"}`}
-            >
-              Flat ₹/Day
-            </button>
-            <button
-              type="button"
-              onClick={() => set({ lateFineMode: "SLAB" })}
-              className={`rounded-md px-2.5 py-1 font-semibold ${rules.lateFineMode === "SLAB" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 border border-slate-200"}`}
-            >
-              Day-Bracket Slabs
-            </button>
-          </div>
-        </div>
-        {rules.lateFineMode === "SLAB" && (
-          <div className="space-y-1.5">
-            {rules.lateFineSlabs.map((slab, idx) => (
-              <div key={idx} className="grid grid-cols-5 items-center gap-1.5">
-                <input
-                  type="number"
-                  min={1}
-                  value={slab.fromDay}
-                  onChange={(e) => {
-                    const next = [...rules.lateFineSlabs];
-                    next[idx] = { ...next[idx], fromDay: Number(e.target.value) };
-                    set({ lateFineSlabs: next });
-                  }}
-                  title="From Day"
-                  placeholder="From Day"
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  value={slab.toDay}
-                  onChange={(e) => {
-                    const next = [...rules.lateFineSlabs];
-                    next[idx] = { ...next[idx], toDay: Number(e.target.value) };
-                    set({ lateFineSlabs: next });
-                  }}
-                  title="To Day"
-                  placeholder="To Day"
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <select
-                  value={slab.type}
-                  onChange={(e) => {
-                    const next = [...rules.lateFineSlabs];
-                    next[idx] = { ...next[idx], type: e.target.value === "PER_DAY" ? "PER_DAY" : "FIXED" };
-                    set({ lateFineSlabs: next });
-                  }}
-                  className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs"
-                >
-                  <option value="FIXED">Fixed ₹</option>
-                  <option value="PER_DAY">₹ / Day</option>
-                </select>
-                <input
-                  type="number"
-                  min={0}
-                  value={slab.amount}
-                  onChange={(e) => {
-                    const next = [...rules.lateFineSlabs];
-                    next[idx] = { ...next[idx], amount: Number(e.target.value) };
-                    set({ lateFineSlabs: next });
-                  }}
-                  placeholder="₹"
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => set({ lateFineSlabs: rules.lateFineSlabs.filter((_, i) => i !== idx) })}
-                  className="text-[11px] font-semibold text-rose-600 hover:underline"
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              onClick={() => set({ lateFineSlabs: [...rules.lateFineSlabs, { fromDay: 31, toDay: 90, type: "FIXED", amount: 300 }] })}
-              className="text-[11px] font-semibold text-indigo-600 hover:underline"
-            >
-              + Add Late Fine Slab
-            </button>
-          </div>
-        )}
-      </div>
-
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs text-slate-600">
-          Late fine per day (₹)
-          <input type="number" min={0} value={rules.lateFinePerDay} onChange={(e) => set({ lateFinePerDay: Number(e.target.value) })} className={inputCls} />
-        </label>
-        <label className="text-xs text-slate-600">
-          Maximum late fine per invoice (₹)
-          <input type="number" min={0} value={rules.lateFineCap} onChange={(e) => set({ lateFineCap: Number(e.target.value) })} className={inputCls} />
-        </label>
-        <label className="text-xs text-slate-600">
-          Grace days after due date
-          <input type="number" min={0} max={60} value={rules.graceDays} onChange={(e) => set({ graceDays: Number(e.target.value) })} className={inputCls} />
-        </label>
         <label className="text-xs text-slate-600">
           Accountant concessions &amp; refunds limit (₹)
           <input type="number" min={0} value={rules.concessionApprovalLimit} onChange={(e) => set({ concessionApprovalLimit: Number(e.target.value) })} className={inputCls} />
         </label>
-        <label className="text-xs text-slate-600 sm:col-span-2">
-          Accountant expense / receipt reversal / void invoice limit (₹) — above this requires Principal/Admin
+        <label className="text-xs text-slate-600">
+          Accountant expense / reversal / void limit (₹)
           <input type="number" min={0} value={rules.accountantExpenseLimit} onChange={(e) => set({ accountantExpenseLimit: Number(e.target.value) })} className={inputCls} />
         </label>
       </div>
+
+      <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+        <summary className="cursor-pointer font-semibold text-slate-700">
+          Optional: Late Fine Settings (Keep collapsed / ₹0 if school does not charge late fine)
+        </summary>
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-800">Late Fine Calculation Mode</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => set({ lateFineMode: "FLAT" })}
+                className={`rounded-md px-2.5 py-1 font-semibold ${rules.lateFineMode === "FLAT" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 border border-slate-200"}`}
+              >
+                Flat ₹/Day
+              </button>
+              <button
+                type="button"
+                onClick={() => set({ lateFineMode: "SLAB" })}
+                className={`rounded-md px-2.5 py-1 font-semibold ${rules.lateFineMode === "SLAB" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 border border-slate-200"}`}
+              >
+                Day-Bracket Slabs
+              </button>
+            </div>
+          </div>
+          {rules.lateFineMode === "SLAB" && (
+            <div className="space-y-1.5">
+              {rules.lateFineSlabs.map((slab, idx) => (
+                <div key={idx} className="grid grid-cols-5 items-center gap-1.5">
+                  <input type="number" min={1} value={slab.fromDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], fromDay: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="From Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                  <input type="number" min={1} value={slab.toDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], toDay: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="To Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                  <select value={slab.type} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], type: e.target.value === "PER_DAY" ? "PER_DAY" : "FIXED" }; set({ lateFineSlabs: next }); }} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs">
+                    <option value="FIXED">Fixed ₹</option>
+                    <option value="PER_DAY">₹ / Day</option>
+                  </select>
+                  <input type="number" min={0} value={slab.amount} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], amount: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="₹" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                  <button type="button" onClick={() => set({ lateFineSlabs: rules.lateFineSlabs.filter((_, i) => i !== idx) })} className="text-[11px] font-semibold text-rose-600 hover:underline">Remove</button>
+                </div>
+              ))}
+              <button type="button" onClick={() => set({ lateFineSlabs: [...rules.lateFineSlabs, { fromDay: 31, toDay: 90, type: "FIXED", amount: 300 }] })} className="text-[11px] font-semibold text-indigo-600 hover:underline">+ Add Late Fine Slab</button>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-xs text-slate-600">
+              Late fine per day (₹)
+              <input type="number" min={0} value={rules.lateFinePerDay} onChange={(e) => set({ lateFinePerDay: Number(e.target.value) })} className={inputCls} />
+            </label>
+            <label className="text-xs text-slate-600">
+              Max fine per invoice (₹)
+              <input type="number" min={0} value={rules.lateFineCap} onChange={(e) => set({ lateFineCap: Number(e.target.value) })} className={inputCls} />
+            </label>
+            <label className="text-xs text-slate-600">
+              Grace days after due date
+              <input type="number" min={0} max={60} value={rules.graceDays} onChange={(e) => set({ graceDays: Number(e.target.value) })} className={inputCls} />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-2.5">
+            <div className="text-xs">
+              <div className="font-semibold text-slate-900">Add late fines automatically every night</div>
+              <div className="text-slate-500">Leave OFF if your school does not charge automatic late fines.</div>
+            </div>
+            <Switch label="Automatic late fines" on={rules.autoLateFineEnabled} onChange={(v) => void save({ ...rules, autoLateFineEnabled: v })} />
+          </div>
+        </div>
+      </details>
 
       <div className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-200">
         <div className="flex items-center justify-between gap-3 p-3">
@@ -232,13 +191,6 @@ export function FeeRulesCard() {
             </div>
           </div>
           <Switch label="Automatic monthly invoices" on={rules.autoInvoiceEnabled} onChange={(v) => void save({ ...rules, autoInvoiceEnabled: v })} />
-        </div>
-        <div className="flex items-center justify-between gap-3 p-3">
-          <div className="text-xs">
-            <div className="font-semibold text-slate-900">Add late fines automatically every night</div>
-            <div className="text-slate-500">Uses the fine, cap and grace days above. Waived fines are never added back.</div>
-          </div>
-          <Switch label="Automatic late fines" on={rules.autoLateFineEnabled} onChange={(v) => void save({ ...rules, autoLateFineEnabled: v })} />
         </div>
         <div className="flex items-center justify-between gap-3 p-3">
           <div className="text-xs">
