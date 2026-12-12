@@ -16,6 +16,11 @@ import {
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
+import {
+  StudentCreateDocumentsPicker,
+  StudentDocumentsSection,
+  type PendingStudentDocument,
+} from "./StudentDocumentsSection";
 import { formatDate, formatDateTime, todayISO } from "@/lib/format";
 import { getSessionMonthOptions } from "@/lib/money";
 import { downloadPdfTable, downloadStudentIdCardsPdf } from "@/lib/download";
@@ -208,6 +213,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     feeStartMonth: "",
   };
   const [form, setForm] = useState(emptyCreateForm);
+  const [pendingDocs, setPendingDocs] = useState<PendingStudentDocument[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -245,9 +251,27 @@ export function StudentsClient({ user }: { user: SessionUser }) {
       setError(data.error || "Failed to enroll student.");
       return;
     }
+    let uploadedCount = 0;
+    for (const pd of pendingDocs) {
+      const fd = new FormData();
+      fd.set("scope", "STUDENT");
+      fd.set("templateCode", pd.templateCode);
+      fd.set("studentId", data.student.id);
+      if (pd.title) fd.set("title", pd.title);
+      if (pd.documentNo) fd.set("documentNo", pd.documentNo);
+      if (pd.issuedBy) fd.set("issuedBy", pd.issuedBy);
+      fd.set("file", pd.file);
+      const upRes = await fetch("/api/documents", { method: "POST", body: fd });
+      if (upRes.ok) uploadedCount++;
+    }
     setShowCreate(false);
     setForm(emptyCreateForm);
-    setBanner(`Enrolled ${data.student.user.name} (${data.student.admissionNo}).`);
+    setPendingDocs([]);
+    setBanner(
+      `Enrolled ${data.student.user.name} (${data.student.admissionNo})${
+        uploadedCount > 0 ? ` with ${uploadedCount} uploaded document(s)` : ""
+      }.`
+    );
     void load();
   }
 
@@ -1188,6 +1212,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                   {selected.address || "—"}
                 </dd>
               </div>
+              <StudentDocumentsSection studentId={selected.id} userRole={user.role} />
             </dl>
           </div>
         </div>
@@ -1298,6 +1323,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                   </div>
                 </div>
               </div>
+              <StudentCreateDocumentsPicker pendingDocs={pendingDocs} setPendingDocs={setPendingDocs} />
               <div className="mt-2 flex justify-end gap-2 sm:col-span-2">
                 <button
                   type="button"
@@ -1406,6 +1432,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                 </button>
               </div>
             </form>
+            <StudentDocumentsSection studentId={editTarget.id} userRole={user.role} />
           </div>
         </div>
       )}

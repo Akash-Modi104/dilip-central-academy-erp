@@ -31,6 +31,8 @@ interface DocumentUploadModalProps {
   targets?: DocumentTargets;
 }
 
+const EMPTY_TARGETS: DocumentTargets = { students: [], teachers: [], principals: [] };
+
 export function DocumentUploadModal({
   open,
   onClose,
@@ -42,7 +44,7 @@ export function DocumentUploadModal({
   defaultTeacherId,
   defaultPrincipalUserId,
   lockedScopeAndTarget = false,
-  targets = { students: [], teachers: [], principals: [] },
+  targets = EMPTY_TARGETS,
 }: DocumentUploadModalProps) {
   const [scope, setScope] = useState<DocumentScope>(defaultScope);
   const [templateCode, setTemplateCode] = useState<string>(defaultTemplateCode || CUSTOM_DOCUMENT_CODE);
@@ -62,14 +64,18 @@ export function DocumentUploadModal({
   const templates: DocumentTemplate[] = getTemplatesForScope(scope);
   const activeTemplate = templates.find((t) => t.code === templateCode) || templates[templates.length - 1];
 
+  const targetsRef = React.useRef(targets);
+  targetsRef.current = targets;
+
   useEffect(() => {
     if (!open) return;
+    const curTargets = targetsRef.current;
     setScope(defaultScope);
     setTemplateCode(defaultTemplateCode || getTemplatesForScope(defaultScope)[0]?.code || CUSTOM_DOCUMENT_CODE);
-    setStudentId(defaultStudentId || targets.students[0]?.id || "");
-    const selfTeacher = targets.teachers.find((t) => t.isSelf)?.id;
-    setTeacherId(defaultTeacherId || selfTeacher || targets.teachers[0]?.id || "");
-    setPrincipalUserId(defaultPrincipalUserId || targets.principals[0]?.id || "");
+    setStudentId(defaultStudentId || curTargets.students[0]?.id || "");
+    const selfTeacher = curTargets.teachers.find((t) => t.isSelf)?.id;
+    setTeacherId(defaultTeacherId || selfTeacher || curTargets.teachers[0]?.id || "");
+    setPrincipalUserId(defaultPrincipalUserId || curTargets.principals[0]?.id || "");
     setTitle("");
     setDocumentNo("");
     setIssuedBy("");
@@ -78,7 +84,7 @@ export function DocumentUploadModal({
     setNotes("");
     setFile(null);
     setError("");
-  }, [open, defaultScope, defaultTemplateCode, defaultStudentId, defaultTeacherId, defaultPrincipalUserId, targets]);
+  }, [open, defaultScope, defaultTemplateCode, defaultStudentId, defaultTeacherId, defaultPrincipalUserId]);
 
   if (!open) return null;
 
@@ -99,6 +105,7 @@ export function DocumentUploadModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    e.stopPropagation();
     setError("");
     if (!file) {
       setError("Please select a PDF, JPG, PNG, or WebP document file to upload.");
@@ -145,7 +152,7 @@ export function DocumentUploadModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 sm:p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-2.5 sm:p-4">
       <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6">
         <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
           <div>

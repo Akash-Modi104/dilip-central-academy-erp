@@ -751,12 +751,29 @@ async function main() {
 
       await browser.clickButton("View");
       await browser.waitUntil(`Boolean(document.querySelector('div.fixed.z-50'))`, 5000);
+      await browser.waitForText("Student Documents — Indian / Jharkhand & CBSE", 6000);
+      await browser.clickButton("Optional Checklist");
+      await browser.waitForText("Birth Certificate (Janam Praman Patra)", 6000);
       await browser.clickSelector('div.fixed.z-50 button');
       await browser.waitUntil(`!document.querySelector('div.fixed.z-50')`, 5000);
       await sleep(200);
 
       await browser.clickButton("Edit");
       await browser.waitForText("Edit Student Profile");
+      await browser.waitForText("Student Documents — Indian / Jharkhand & CBSE", 6000);
+      await browser.clickButton("Upload / Extra Doc");
+      await browser.waitForText("Upload Indian / Jharkhand / CBSE Document", 6000);
+      await browser.fillInput('input[placeholder*="Karate"]', "Student Inline Transfer Cert");
+      await browser.eval(`
+        const inp = document.querySelector('div.fixed[class*="z-[60]"] input[type="file"]');
+        if (!inp) throw new Error("Inline modal file input missing");
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0x45, 0x4f, 0x46])], "inline_tc.pdf", { type: "application/pdf" }));
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+      `);
+      await browser.clickButton("Upload Document", { within: 'div.fixed[class*="z-[60]"]' });
+      await browser.waitForText("Student Inline Transfer Cert", 8000);
       await browser.fillInput('input[placeholder*="Asthma"]', "UI Note Verified");
       await browser.clickButton("Save Changes");
       await browser.waitForText("updated", 8000);
@@ -836,14 +853,14 @@ async function main() {
       await browser.fillInput('input[placeholder*="Karate"]', "CBSE SARAS Building Sanction Plan");
       await browser.fillInput('input[placeholder*="JHRC"]', "CBSE-UI-2026-09");
       await browser.eval(`
-        const inp = document.querySelector('div.fixed.z-50 input[type="file"]');
+        const inp = document.querySelector('div.fixed[class*="z-[60]"] input[type="file"]');
         if (!inp) throw new Error("Document file input missing");
         const dt = new DataTransfer();
         dt.items.add(new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0x45, 0x4f, 0x46])], "saras_plan.pdf", { type: "application/pdf" }));
         inp.files = dt.files;
         inp.dispatchEvent(new Event("change", { bubbles: true }));
       `);
-      await browser.clickButton("Upload Document");
+      await browser.clickButton("Upload Document", { within: 'div.fixed[class*="z-[60]"]' });
       await browser.waitForText("CBSE SARAS Building Sanction Plan", 8000);
       await browser.clickButton("Verify");
       await browser.waitForText("VERIFIED", 8000);
