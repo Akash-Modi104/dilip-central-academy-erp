@@ -221,11 +221,11 @@ export function SettingsClient({ user }: { user: SessionUser }) {
   }
 
   async function restoreServerBackup(tier: string, file: string) {
-    if (
-      !window.confirm(
-        `Restore database from ${tier}/${file}?\n\nA pre-restore safety snapshot of current data will be saved first.`
-      )
-    ) {
+    const typed = window.prompt(
+      `Restore database from ${tier}/${file}?\n\nA safety snapshot of current data will be saved first.\nType RESTORE to confirm:`,
+      ""
+    );
+    if ((typed || "").trim().toUpperCase() !== "RESTORE") {
       return;
     }
     setRunningBackup(true);

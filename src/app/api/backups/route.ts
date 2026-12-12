@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -702,6 +703,14 @@ export async function POST(request: NextRequest) {
           fs.rmSync(tmpVerify, { force: true });
           return jsonError("Backup failed SQLite integrity_check; restore aborted.", 400);
         }
+        // Automatically sync older backup schema to current schema.prisma BEFORE swapping over active DB
+        const prismaCli = path.join(process.cwd(), "node_modules/prisma/build/index.js");
+        if (fs.existsSync(prismaCli)) {
+          execFileSync(process.execPath, [prismaCli, "db", "push", "--skip-generate"], {
+            env: { ...process.env, DATABASE_URL: `file:${tmpVerify}` },
+            stdio: "pipe",
+          });
+        }
       } catch (e) {
         fs.rmSync(tmpVerify, { force: true });
         throw e;
@@ -715,8 +724,12 @@ export async function POST(request: NextRequest) {
 
       const targetDb = resolveDbFilePath();
       await prisma.$disconnect();
+      for (const sidecar of [`${targetDb}-wal`, `${targetDb}-shm`, `${targetDb}-journal`]) {
+        fs.rmSync(sidecar, { force: true });
+      }
       fs.copyFileSync(tmpVerify, targetDb);
       fs.rmSync(tmpVerify, { force: true });
+      await prisma.$connect();
 
       await recordAudit(
         session,

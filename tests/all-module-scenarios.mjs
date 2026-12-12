@@ -215,6 +215,14 @@ async function main() {
   ok("Backups", "Accountant blocked from full DB/ZIP backup (403)", zipAcc.status === 403);
   const audAdmin = await api("admin", "GET", "/api/audit?operation=EXPORT&search=DATA_EXPORT_ALL");
   ok("Audit", "backup ZIP export is logged in Audit trail", (audAdmin.data?.logs || []).length >= 1);
+  const runBkp = await api("admin", "POST", "/api/backups", { action: "run_now" });
+  ok("Backups", "Admin creates verified compressed server backup", runBkp.status === 201 && Boolean(runBkp.data?.dbFile));
+  const restAcc = await api("acc", "POST", "/api/backups", { action: "restore_server", tier: "daily", file: runBkp.data?.dbFile });
+  ok("Backups", "Accountant blocked from restoring DB (403)", restAcc.status === 403);
+  const restAdmin = await api("admin", "POST", "/api/backups", { action: "restore_server", tier: "daily", file: runBkp.data?.dbFile });
+  ok("Backups", "Admin restore syncs schema cleanly & creates safetyCopy", restAdmin.status === 200 && Boolean(restAdmin.data?.safetyCopy));
+  const postRestDash = await api("admin", "GET", "/api/dashboard");
+  ok("Backups", "Dashboard serves 200 immediately after DB restore", postRestDash.status === 200);
 
   // 11) HR LEAVE + PAYROLL LOP SCENARIOS
   const lopStart = "2027-03-10";
