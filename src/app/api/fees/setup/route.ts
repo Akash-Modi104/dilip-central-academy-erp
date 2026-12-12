@@ -114,13 +114,15 @@ async function POST_(request: NextRequest) {
     }
 
     if (action === "save_grade_tuitions") {
-      if (session.role === "PRINCIPAL") {
-        return jsonError("Only Owner / Admin or Accountant can save class fee rates.", 403);
+      if (session.role !== "ADMIN") {
+        return jsonError("Only Owner / Admin can set or change class fee rates.", 403);
       }
       const rawGrades = Array.isArray(body.grades) ? body.grades : [];
       if (rawGrades.length === 0) return jsonError("Provide at least one class fee.", 400);
 
       let updatedCount = 0;
+      const beforeChanges: Array<{ gradeLevel: string; amount: number; includeTransport: boolean; dueDay: number }> = [];
+      const afterChanges: Array<{ gradeLevel: string; amount: number; includeTransport: boolean; dueDay: number }> = [];
       await prisma.$transaction(async (tx) => {
         for (const row of rawGrades as Array<{ gradeLevel?: unknown; amount?: unknown; includeTransport?: unknown; dueDay?: unknown }>) {
           const gradeLevel = String(row.gradeLevel || "").trim().slice(0, 60);
@@ -136,6 +138,13 @@ async function POST_(request: NextRequest) {
           if (amt === 0) {
             continue;
           }
+          beforeChanges.push({
+            gradeLevel,
+            amount: existing ? existing.amount : 0,
+            includeTransport: existing ? existing.includeTransport : true,
+            dueDay: existing ? existing.dueDay : 10,
+          });
+          afterChanges.push({ gradeLevel, amount: amt, includeTransport, dueDay });
           if (existing) {
             await tx.feeStructure.update({
               where: { id: existing.id },
@@ -165,7 +174,7 @@ async function POST_(request: NextRequest) {
         "FeeStructure",
         null,
         `Saved monthly tuition rates for ${updatedCount} class grade(s) via Setup Wizard.`,
-        { operation: "UPDATE" }
+        { operation: "UPDATE", before: { grades: beforeChanges }, after: { grades: afterChanges } }
       );
       return jsonOk({ updatedCount });
     }

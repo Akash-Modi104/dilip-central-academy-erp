@@ -846,6 +846,12 @@ export function FeesClient({ user }: { user: SessionUser }) {
 
   async function handleSaveStructure(e: React.FormEvent) {
     e.preventDefault();
+    const prev = editingStructureId ? feeStructures.find((f) => f.id === editingStructureId) : null;
+    const summary = prev
+      ? `Confirm Fee Structure Update:\n${structureForm.title} (${structureForm.gradeLevel}, ${structureForm.frequency})\nAmount: ₹${prev.amount} -> ₹${structureForm.amount}\n\nNote: Existing issued invoices & receipts remain unchanged; future billing will use the new rate and this change is logged in Audit.`
+      : `Confirm New Fee Structure:\n${structureForm.title} (${structureForm.gradeLevel}, ${structureForm.frequency})\nAmount: ₹${structureForm.amount} · Applies to: ${structureForm.applicableTo}\n\nThis will be logged in Audit.`;
+    if (!window.confirm(summary)) return;
+
     const res = await fetch("/api/fees", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -855,11 +861,15 @@ export function FeesClient({ user }: { user: SessionUser }) {
         ...structureForm,
       }),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       setShowStructureModal(false);
       setEditingStructureId(null);
       setStructureForm({ ...structureForm, title: "" });
+      setBanner({ text: prev ? "Fee structure updated and audited." : "Fee structure created and audited." });
       void load();
+    } else {
+      setBanner({ text: d.error || "Failed to save fee structure.", isError: true });
     }
   }
 
@@ -2128,28 +2138,34 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 Structures with &ldquo;Auto-add Tagged Bus Route&rdquo; automatically append each student&apos;s bus route fee.
               </p>
             </div>
-            <button
-              type="button"
-              data-tour="fees-struct-add"
-              onClick={() => {
-                setEditingStructureId(null);
-                setStructureForm({
-                  title: "",
-                  gradeLevel: "Class X",
-                  category: "TUITION",
-                  amount: 1500,
-                  frequency: "MONTHLY",
-                  includeTransport: true,
-                  dueDay: 10,
-                  applicableTo: "ALL",
-                  gstRate: 0,
-                });
-                setShowStructureModal(true);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Fee Structure
-            </button>
+            {user.role === "ADMIN" ? (
+              <button
+                type="button"
+                data-tour="fees-struct-add"
+                onClick={() => {
+                  setEditingStructureId(null);
+                  setStructureForm({
+                    title: "",
+                    gradeLevel: "Class X",
+                    category: "TUITION",
+                    amount: 1500,
+                    frequency: "MONTHLY",
+                    includeTransport: true,
+                    dueDay: 10,
+                    applicableTo: "ALL",
+                    gstRate: 0,
+                  });
+                  setShowStructureModal(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Fee Structure
+              </button>
+            ) : (
+              <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
+                Read-only: Only Owner / Admin can modify master fee rates
+              </span>
+            )}
           </div>
           <div data-tour="fees-struct-grid" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {paginateSlice(feeStructures, structPage, 9).rows.map((fs) => (
@@ -2162,46 +2178,56 @@ export function FeesClient({ user }: { user: SessionUser }) {
                     <Badge variant="indigo">{fs.gradeLevel}</Badge>
                     <div className="flex items-center gap-1.5">
                       <Badge>{fs.frequency}</Badge>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingStructureId(fs.id);
-                          setStructureForm({
-                            title: fs.title,
-                            gradeLevel: fs.gradeLevel,
-                            category: fs.category,
-                            amount: fs.amount,
-                            frequency: fs.frequency,
-                            includeTransport: fs.includeTransport,
-                            dueDay: fs.dueDay,
-                            applicableTo: fs.applicableTo || "ALL",
-                            gstRate: fs.gstRate || 0,
-                          });
-                          setShowStructureModal(true);
-                        }}
-                        className="text-slate-400 hover:text-indigo-600"
-                        title="Edit structure"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await fetch("/api/fees", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              action: "delete_structure",
-                              id: fs.id,
-                            }),
-                          });
-                          void load();
-                        }}
-                        className="text-slate-400 hover:text-rose-600"
-                        title="Delete structure"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {user.role === "ADMIN" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStructureId(fs.id);
+                              setStructureForm({
+                                title: fs.title,
+                                gradeLevel: fs.gradeLevel,
+                                category: fs.category,
+                                amount: fs.amount,
+                                frequency: fs.frequency,
+                                includeTransport: fs.includeTransport,
+                                dueDay: fs.dueDay,
+                                applicableTo: fs.applicableTo || "ALL",
+                                gstRate: fs.gstRate || 0,
+                              });
+                              setShowStructureModal(true);
+                            }}
+                            className="text-slate-400 hover:text-indigo-600"
+                            title="Edit structure"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`Delete fee structure "${fs.title}" (${fs.gradeLevel}, ₹${fs.amount})? Existing issued invoices are not affected.`)) return;
+                              const r = await fetch("/api/fees", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: "delete_structure",
+                                  id: fs.id,
+                                }),
+                              });
+                              const d = await r.json().catch(() => ({}));
+                              if (!r.ok) {
+                                setBanner({ text: d.error || "Failed to delete fee structure.", isError: true });
+                                return;
+                              }
+                              void load();
+                            }}
+                            className="text-slate-400 hover:text-rose-600"
+                            title="Delete structure"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                   <h3 className="mt-2 text-sm font-semibold text-slate-900">

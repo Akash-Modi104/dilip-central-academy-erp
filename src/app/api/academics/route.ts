@@ -173,6 +173,10 @@ export async function POST(request: NextRequest) {
       if (!classroomId || !subjectId || !teacherId || !dayOfWeek || !startTime || !endTime) {
         return jsonError("All timetable slot fields are required.", 400);
       }
+      const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+      if (!HHMM.test(startTime) || !HHMM.test(endTime)) {
+        return jsonError("Start and end time must be valid HH:MM (00:00-23:59).", 400);
+      }
       if (startTime >= endTime) {
         return jsonError("End time must be after start time.", 400);
       }

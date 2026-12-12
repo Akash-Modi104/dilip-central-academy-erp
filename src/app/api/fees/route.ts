@@ -324,6 +324,9 @@ async function POST_(request: NextRequest) {
     }
 
     if (action === "create_structure") {
+      if (session.role !== "ADMIN") {
+        return jsonError("Only Owner / Admin can create master fee structures.", 403);
+      }
       const title = String(body.title || "").trim().slice(0, 120);
       const gradeLevel = String(body.gradeLevel || "All").trim();
       const category = String(body.category || "TUITION").toUpperCase();
@@ -373,6 +376,9 @@ async function POST_(request: NextRequest) {
     }
 
     if (action === "update_structure") {
+      if (session.role !== "ADMIN") {
+        return jsonError("Only Owner / Admin can modify master fee structures.", 403);
+      }
       const id = String(body.id || "");
       const title = String(body.title || "").trim().slice(0, 120);
       const category = String(body.category || "TUITION").toUpperCase();
@@ -424,8 +430,8 @@ async function POST_(request: NextRequest) {
     }
 
     if (action === "delete_structure") {
-      if (session.role === "ACCOUNTANT") {
-        return jsonError("Only the Owner / Admin can delete fee structures.", 403);
+      if (session.role !== "ADMIN") {
+        return jsonError("Only Owner / Admin can delete master fee structures.", 403);
       }
       const id = String(body.id || "");
       if (!id) return jsonError("Structure ID is required.", 400);

@@ -336,7 +336,7 @@ export async function POST(request: NextRequest) {
         return jsonError("Payroll generation is restricted to Owner / Admin and Accountant.", 403);
       }
       const month = String(body.month || new Date().toISOString().slice(0, 7));
-      if (!/^\d{4}-\d{2}$/.test(month)) return jsonError("Month must be YYYY-MM.", 400);
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonError("Month must be valid YYYY-MM (01-12).", 400);
       const activeTeachers = await prisma.teacherProfile.findMany({ where: { status: "ACTIVE" } });
       const existing = await prisma.payrollRecord.findMany({ where: { month }, select: { teacherId: true, status: true } });
       const paidIds = new Set(existing.filter((e) => e.status === "PAID").map((e) => e.teacherId));

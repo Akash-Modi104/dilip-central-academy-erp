@@ -33,6 +33,7 @@ export function QuickSetupWizard({
     upiPayeeName: "",
   });
   const [grades, setGrades] = useState<Array<{ gradeLevel: string; amount: number; includeTransport: boolean; dueDay: number }>>([]);
+  const [initialGrades, setInitialGrades] = useState<Record<string, number>>({});
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string }>>([]);
   const [routes, setRoutes] = useState<Array<{ id: string; routeCode: string; routeName: string; monthlyFee: number }>>([]);
   const [stuForm, setStuForm] = useState({
@@ -61,6 +62,9 @@ export function QuickSetupWizard({
         });
       }
       setGrades(d.gradeTuitions || []);
+      const baseline: Record<string, number> = {};
+      for (const g of d.gradeTuitions || []) baseline[g.gradeLevel] = g.amount;
+      setInitialGrades(baseline);
       setClassrooms(d.classrooms || []);
       setRoutes(d.transportRoutes || []);
       if (d.readiness) setReadiness(d.readiness);
@@ -93,6 +97,17 @@ export function QuickSetupWizard({
   }
 
   async function saveGrades() {
+    if (userRole !== "ADMIN") {
+      setMsg({ text: "Only Owner / Admin can modify master class fee rates.", error: true });
+      return;
+    }
+    const changed = grades.filter((g) => (initialGrades[g.gradeLevel] ?? 0) !== g.amount && g.amount > 0);
+    const diffPreview = changed.length
+      ? changed.map((g) => `${g.gradeLevel}: ₹${initialGrades[g.gradeLevel] ?? 0} -> ₹${g.amount}`).join("\n")
+      : `Confirm saving class monthly tuition rates (${grades.filter((g) => g.amount > 0).length} classes)?`;
+    if (!window.confirm(`Confirm Class Tuition Changes (Audit Logged):\n${diffPreview}\n\nNote: Applies to future invoices only.`)) {
+      return;
+    }
     setSaving(true);
     setMsg(null);
     const res = await fetch("/api/fees/setup", {
@@ -105,7 +120,7 @@ export function QuickSetupWizard({
     if (!res.ok) return setMsg({ text: d.error || "Could not save class fees.", error: true });
     setMsg({ text: `Saved monthly tuition for ${d.updatedCount} class(es)!` });
     await load();
-    setStep(userRole === "ACCOUNTANT" ? 4 : 3);
+    setStep(3);
   }
 
   async function addQuickStudent(e: React.FormEvent) {
@@ -242,13 +257,14 @@ export function QuickSetupWizard({
                       <input
                         type="number"
                         min={0}
+                        disabled={userRole !== "ADMIN"}
                         value={g.amount}
                         onChange={(e) => {
                           const next = [...grades];
                           next[idx] = { ...next[idx], amount: Number(e.target.value) };
                           setGrades(next);
                         }}
-                        className="w-28 rounded border border-slate-300 px-2.5 py-1 text-xs font-bold"
+                        className="w-28 rounded border border-slate-300 px-2.5 py-1 text-xs font-bold disabled:bg-slate-100"
                       />
                     </td>
                     <td className="px-3 py-1.5">
@@ -284,9 +300,15 @@ export function QuickSetupWizard({
               </tbody>
             </table>
           </div>
-          <button type="button" disabled={saving} onClick={() => void saveGrades()} className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
-            Save All Class Fees &amp; Continue <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          {userRole === "ADMIN" ? (
+            <button type="button" disabled={saving} onClick={() => void saveGrades()} className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+              Save All Class Fees &amp; Continue <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              Read-only view: Only Owner / Admin can change master class fees. Ask Admin if a grade fee needs updating.
+            </div>
+          )}
         </div>
       )}
 
