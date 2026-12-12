@@ -9,6 +9,8 @@ node_modules/
 /backups/
 /_backup*/
 /desktop/dist/
+/.port
+/.lock.sha256
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
