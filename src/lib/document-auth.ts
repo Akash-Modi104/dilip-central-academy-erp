@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import type { SessionUser } from "@/lib/auth";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
-import { CUSTOM_DOCUMENT_CODE, MAX_DOCUMENT_BYTES, type DocumentScope } from "@/lib/documents";
+import {
+  ACCOUNTANT_STUDENT_CODES,
+  ACCOUNTANT_TEACHER_CODES,
+  CUSTOM_DOCUMENT_CODE,
+  MAX_DOCUMENT_BYTES,
+  TEACHER_ALLOWED_STUDENT_CODES,
+  type DocumentScope,
+} from "@/lib/documents";
 import { prisma } from "@/lib/prisma";
 
 /** Strict magic-byte validation so disguised HTML/scripts cannot be uploaded as PDF or images. */
@@ -81,43 +88,6 @@ export function validateAndInspectUpload(
 
   return { ok: true, mimeType: detectedMime, ext, sha256, safeFileName };
 }
-
-const ACCOUNTANT_TEACHER_CODES = new Set([
-  "STAFF_AADHAAR",
-  "STAFF_PAN",
-  "STAFF_BANK_CANCELLED_CHEQUE",
-  "EPF_UAN_ESIC",
-  "APPOINTMENT_LETTER",
-  CUSTOM_DOCUMENT_CODE,
-]);
-
-const ACCOUNTANT_STUDENT_CODES = new Set([
-  "AADHAAR_STUDENT",
-  "PARENT_ID_PROOF",
-  "JH_INCOME_CERT",
-  "JH_CASTE_CERT",
-  "EKALYAN_PASSBOOK",
-  "BPL_RATION_CARD",
-  "EWS_RTE_CERT",
-  "CBSE_LOC_REG_SLIP",
-  CUSTOM_DOCUMENT_CODE,
-]);
-
-const TEACHER_ALLOWED_STUDENT_CODES = new Set([
-  "BIRTH_CERT",
-  "AADHAAR_STUDENT",
-  "APAAR_ABC",
-  "UDISE_PEN_SLIP",
-  "TRANSFER_CERT",
-  "CBSE_COUNTERSIGNED_TC",
-  "PREV_MARKSHEET",
-  "MIGRATION_CERT",
-  "CBSE_LOC_REG_SLIP",
-  "PARENT_ID_PROOF",
-  "DIVYANG_CERT",
-  "MEDICAL_IMMUNIZATION",
-  CUSTOM_DOCUMENT_CODE,
-]);
 
 export interface DocumentContext {
   assignedClassIds: string[];

@@ -26,6 +26,7 @@ import { DocumentUploadModal, type DocumentTargets } from "./DocumentUploadModal
 import {
   CUSTOM_DOCUMENT_CODE,
   computeChecklistSummary,
+  getAllowedTemplatesForRole,
   type DocumentContextTag,
   type DocumentScope,
   type DocumentTemplate,
@@ -134,9 +135,10 @@ export function DocumentsClient({ user }: { user: SessionUser }) {
   }, [loadDocuments]);
 
   const templates = templatesByScope[scope] || [];
-  const filteredTemplates = templates.filter(
-    (t) => contextFilter === "ALL" || t.contextTag === contextFilter
-  );
+  const allowedCodes = new Set(getAllowedTemplatesForRole(user.role, scope).map((t) => t.code));
+  const filteredTemplates = templates
+    .filter((t) => user.role === "ADMIN" || user.role === "PRINCIPAL" || allowedCodes.has(t.code))
+    .filter((t) => contextFilter === "ALL" || t.contextTag === contextFilter);
 
   // Documents shown in Checklist (scoped to chosen person if selected) and Vault table
   const filteredDocs = documents.filter((d) => matchesSearch(d, search));

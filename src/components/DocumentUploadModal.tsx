@@ -5,6 +5,7 @@ import { Upload, X, FileCheck2, Info } from "lucide-react";
 import {
   CUSTOM_DOCUMENT_CODE,
   MAX_DOCUMENT_BYTES,
+  getAllowedTemplatesForRole,
   getTemplatesForScope,
   type DocumentScope,
   type DocumentTemplate,
@@ -61,7 +62,7 @@ export function DocumentUploadModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const templates: DocumentTemplate[] = getTemplatesForScope(scope);
+  const templates: DocumentTemplate[] = getAllowedTemplatesForRole(userRole, scope);
   const activeTemplate = templates.find((t) => t.code === templateCode) || templates[templates.length - 1];
 
   const targetsRef = React.useRef(targets);
@@ -70,8 +71,13 @@ export function DocumentUploadModal({
   useEffect(() => {
     if (!open) return;
     const curTargets = targetsRef.current;
+    const roleAllowed = getAllowedTemplatesForRole(userRole, defaultScope);
+    const preferred =
+      roleAllowed.find((t) => t.code === defaultTemplateCode)?.code ||
+      roleAllowed[0]?.code ||
+      CUSTOM_DOCUMENT_CODE;
     setScope(defaultScope);
-    setTemplateCode(defaultTemplateCode || getTemplatesForScope(defaultScope)[0]?.code || CUSTOM_DOCUMENT_CODE);
+    setTemplateCode(preferred);
     setStudentId(defaultStudentId || curTargets.students[0]?.id || "");
     const selfTeacher = curTargets.teachers.find((t) => t.isSelf)?.id;
     setTeacherId(defaultTeacherId || selfTeacher || curTargets.teachers[0]?.id || "");
@@ -84,7 +90,7 @@ export function DocumentUploadModal({
     setNotes("");
     setFile(null);
     setError("");
-  }, [open, defaultScope, defaultTemplateCode, defaultStudentId, defaultTeacherId, defaultPrincipalUserId]);
+  }, [open, userRole, defaultScope, defaultTemplateCode, defaultStudentId, defaultTeacherId, defaultPrincipalUserId]);
 
   if (!open) return null;
 
@@ -97,8 +103,8 @@ export function DocumentUploadModal({
 
   function handleScopeChange(nextScope: DocumentScope) {
     setScope(nextScope);
-    const list = getTemplatesForScope(nextScope);
-    setTemplateCode(list[0]?.code || CUSTOM_DOCUMENT_CODE);
+    const list = getAllowedTemplatesForRole(userRole, nextScope);
+    setTemplateCode(list[0]?.code || getTemplatesForScope(nextScope)[0]?.code || CUSTOM_DOCUMENT_CODE);
     setTitle("");
     setError("");
   }

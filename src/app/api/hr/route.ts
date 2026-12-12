@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
         await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Security", null, `Blocked PRINCIPAL from exporting NEFT salary CSV.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError("Salary & NEFT payroll data is restricted to Owner / Admin and Accountant.", 403);
       }
-      const [schoolConfig, teachers, leaves] = await Promise.all([
+      const [schoolConfig, teachers, leaves, staffUsers] = await Promise.all([
         prisma.schoolConfig.findUnique({
           where: { id: "default" },
           select: { schoolName: true, academicSession: true, principalName: true },
@@ -75,7 +75,7 @@ export async function GET(request: NextRequest) {
             slBalance: true,
             elBalance: true,
             status: true,
-            user: { select: { name: true, email: true, phone: true } },
+            user: { select: { name: true, email: true, phone: true, isActive: true } },
           },
           orderBy: { employeeId: "asc" },
         }),
@@ -86,14 +86,19 @@ export async function GET(request: NextRequest) {
           },
           orderBy: { createdAt: "desc" },
         }),
+        prisma.user.findMany({
+          where: { role: { in: ["PRINCIPAL", "ACCOUNTANT", "LIBRARIAN", "ADMIN"] } },
+          select: { id: true, name: true, email: true, phone: true, role: true, isActive: true, lastLoginAt: true },
+          orderBy: [{ role: "asc" }, { name: "asc" }],
+        }),
       ]);
-      return jsonOk({ schoolConfig, teachers, leaves, payrolls: [], salaryHidden: true });
+      return jsonOk({ schoolConfig, teachers, leaves, payrolls: [], staffUsers, salaryHidden: true });
     }
 
-    const [schoolConfig, teachers, leaves, payrolls] = await Promise.all([
+    const [schoolConfig, teachers, leaves, payrolls, staffUsers] = await Promise.all([
       prisma.schoolConfig.findUnique({ where: { id: "default" } }),
       prisma.teacherProfile.findMany({
-        include: { user: { select: { name: true, email: true, phone: true } } },
+        include: { user: { select: { name: true, email: true, phone: true, isActive: true } } },
         orderBy: { employeeId: "asc" },
       }),
       prisma.staffLeave.findMany({
@@ -109,6 +114,13 @@ export async function GET(request: NextRequest) {
         },
         orderBy: [{ month: "desc" }, { teacherId: "asc" }],
       }),
+      session.role === "ADMIN"
+        ? prisma.user.findMany({
+            where: { role: { in: ["PRINCIPAL", "ACCOUNTANT", "LIBRARIAN", "ADMIN"] } },
+            select: { id: true, name: true, email: true, phone: true, role: true, isActive: true, lastLoginAt: true },
+            orderBy: [{ role: "asc" }, { name: "asc" }],
+          })
+        : Promise.resolve([]),
     ]);
 
     if (format === "neft_csv") {
@@ -163,7 +175,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return jsonOk({ schoolConfig, teachers, leaves, payrolls });
+    return jsonOk({ schoolConfig, teachers, leaves, payrolls, staffUsers });
   } catch (err) {
     console.error("GET /api/hr error:", err);
     return jsonError("Failed to fetch HR & payroll data.", 500);
@@ -341,6 +353,45 @@ export async function POST(request: NextRequest) {
       return jsonOk({ teacher, tempPassword }, 201);
     }
 
+    if (action === "create_office_user") {
+      if (session.role !== "ADMIN") {
+        return jsonError("Only Owner / Admin can create non-teaching staff accounts.", 403);
+      }
+      const name = String(body.name || "").trim().slice(0, 100);
+      const email = String(body.email || "").trim().toLowerCase();
+      const role = String(body.role || "ACCOUNTANT").toUpperCase();
+      if (!["PRINCIPAL", "ACCOUNTANT", "LIBRARIAN", "ADMIN"].includes(role)) {
+        return jsonError("Role must be PRINCIPAL, ACCOUNTANT, LIBRARIAN, or ADMIN.", 400);
+      }
+      if (!name || !isValidEmail(email)) {
+        return jsonError("Valid name and email are required.", 400);
+      }
+      const existing = await prisma.user.findUnique({ where: { email } });
+      if (existing) return jsonError("A user with this email already exists.", 409);
+
+      const tempPassword = generateTempPassword();
+      const createdUser = await prisma.user.create({
+        data: {
+          name,
+          email,
+          phone: body.phone ? String(body.phone).trim().slice(0, 24) : null,
+          role,
+          passwordHash: hashPassword(tempPassword),
+          mustChangePassword: true,
+        },
+        select: { id: true, name: true, email: true, phone: true, role: true, isActive: true, lastLoginAt: true },
+      });
+      await recordAudit(
+        session,
+        "STAFF_USER_CREATED",
+        "User",
+        createdUser.id,
+        `Created ${role} account for ${name} (${email}).`,
+        { operation: "CREATE", after: { name, email, role } }
+      );
+      return jsonOk({ staffUser: createdUser, tempPassword }, 201);
+    }
+
     if (action === "generate_payroll") {
       if (session.role !== "ADMIN" && session.role !== "ACCOUNTANT") {
         return jsonError("Payroll generation is restricted to Owner / Admin and Accountant.", 403);
@@ -427,6 +478,7 @@ export async function PATCH(request: NextRequest) {
     "PRINCIPAL",
     "ADMIN",
     "ACCOUNTANT",
+    "TEACHER",
   ]);
   if (errorResponse) return errorResponse;
 
@@ -434,6 +486,207 @@ export async function PATCH(request: NextRequest) {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
     if (bodyErr) return bodyErr;
     const action = String(body.action || "");
+
+    if (action === "edit_staff") {
+      if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
+        await recordAudit(session, "PERMISSION_LIMIT_DENIED", "TeacherProfile", String(body.id || ""), `Blocked ${session.role} from editing staff profile.`, { operation: "AUTH", riskLevel: "HIGH" });
+        return jsonError("Only Owner / Admin or Principal can edit staff and teacher details.", 403);
+      }
+      const id = String(body.id || "").trim();
+      if (!id) return jsonError("Teacher ID is required.", 400);
+
+      const existing = await prisma.teacherProfile.findUnique({
+        where: { id },
+        include: { user: { select: { id: true, name: true, email: true, phone: true, isActive: true } } },
+      });
+      if (!existing) return jsonError("Faculty / teacher profile not found.", 404);
+
+      const touchesFinancial =
+        body.baseSalary !== undefined ||
+        body.daAllowance !== undefined ||
+        body.hraAllowance !== undefined ||
+        body.bankAccount !== undefined ||
+        body.ifscCode !== undefined ||
+        body.panNumber !== undefined;
+
+      if (session.role === "PRINCIPAL" && touchesFinancial) {
+        await recordAudit(session, "PERMISSION_LIMIT_DENIED", "TeacherProfile", id, `Blocked Principal from editing salary/bank/PAN for ${existing.user.name}.`, { operation: "AUTH", riskLevel: "HIGH" });
+        return jsonError("Salary, allowance, bank account & PAN details can only be edited by Owner / Admin.", 403);
+      }
+
+      const nextName = body.name !== undefined ? String(body.name || "").trim().slice(0, 100) : existing.user.name;
+      if (!nextName || nextName.length < 2) {
+        return jsonError("Staff name must be at least 2 characters.", 400);
+      }
+      const nextPhone = body.phone !== undefined ? (String(body.phone || "").trim().slice(0, 24) || null) : existing.user.phone;
+      const nextDept = body.department !== undefined ? (String(body.department || "").trim().slice(0, 80) || existing.department) : existing.department;
+      const nextDesig = body.designation !== undefined ? (String(body.designation || "").trim().slice(0, 60) || existing.designation) : existing.designation;
+      const nextQual = body.qualification !== undefined ? (String(body.qualification || "").trim().slice(0, 120) || existing.qualification) : existing.qualification;
+      const nextStatus = body.status !== undefined ? String(body.status || "").toUpperCase() : existing.status;
+      if (!["ACTIVE", "ON_LEAVE", "INACTIVE"].includes(nextStatus)) {
+        return jsonError("Invalid staff status (use ACTIVE, ON_LEAVE, or INACTIVE).", 400);
+      }
+
+      const parseBal = (v: unknown, fallback: number) => {
+        if (v === undefined || v === null || v === "") return fallback;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 && n <= 90 ? Math.round(n) : NaN;
+      };
+      const nextCl = parseBal(body.clBalance, existing.clBalance);
+      const nextSl = parseBal(body.slBalance, existing.slBalance);
+      const nextEl = parseBal(body.elBalance, existing.elBalance);
+      if (Number.isNaN(nextCl) || Number.isNaN(nextSl) || Number.isNaN(nextEl)) {
+        return jsonError("Leave balances (CL/SL/EL) must be between 0 and 90.", 400);
+      }
+
+      let nextBase = existing.baseSalary;
+      let nextDa = existing.daAllowance;
+      let nextHra = existing.hraAllowance;
+      let nextBank = existing.bankAccount;
+      let nextIfsc = existing.ifscCode;
+      let nextPan = existing.panNumber;
+      let nextActive = existing.user.isActive;
+
+      if (session.role === "ADMIN") {
+        if (body.baseSalary !== undefined) {
+          const parsed = parseMoney(body.baseSalary);
+          if (parsed === null) return jsonError("Base salary must be a positive amount.", 400);
+          nextBase = parsed;
+        }
+        if (body.daAllowance !== undefined) {
+          const parsed = parseMoney(body.daAllowance, { allowZero: true });
+          if (parsed === null) return jsonError("DA allowance cannot be negative.", 400);
+          nextDa = parsed;
+        }
+        if (body.hraAllowance !== undefined) {
+          const parsed = parseMoney(body.hraAllowance, { allowZero: true });
+          if (parsed === null) return jsonError("HRA allowance cannot be negative.", 400);
+          nextHra = parsed;
+        }
+        if (body.bankAccount !== undefined) {
+          nextBank = String(body.bankAccount || "").trim().slice(0, 32) || null;
+        }
+        if (body.ifscCode !== undefined) {
+          nextIfsc = String(body.ifscCode || "").trim().toUpperCase().slice(0, 16) || null;
+        }
+        if (body.panNumber !== undefined) {
+          nextPan = String(body.panNumber || "").trim().toUpperCase().slice(0, 16) || null;
+        }
+        if (body.isActive !== undefined && existing.user.id !== session.id) {
+          nextActive = Boolean(body.isActive);
+        }
+      }
+
+      const compOrBankChanged =
+        nextBase !== existing.baseSalary ||
+        nextDa !== existing.daAllowance ||
+        nextHra !== existing.hraAllowance ||
+        nextBank !== existing.bankAccount ||
+        nextIfsc !== existing.ifscCode;
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: existing.user.id },
+          data: { name: nextName, phone: nextPhone, isActive: nextActive },
+        });
+        return tx.teacherProfile.update({
+          where: { id },
+          data: {
+            department: nextDept,
+            designation: nextDesig,
+            qualification: nextQual,
+            status: nextStatus,
+            clBalance: nextCl,
+            slBalance: nextSl,
+            elBalance: nextEl,
+            baseSalary: nextBase,
+            daAllowance: nextDa,
+            hraAllowance: nextHra,
+            bankAccount: nextBank,
+            ifscCode: nextIfsc,
+            panNumber: nextPan,
+          },
+          include: { user: { select: { name: true, email: true, phone: true, isActive: true } } },
+        });
+      });
+
+      await recordAudit(
+        session,
+        "STAFF_UPDATED",
+        "TeacherProfile",
+        id,
+        `Updated faculty details for ${updated.user.name} (${existing.employeeId}).`,
+        {
+          operation: "UPDATE",
+          riskLevel: compOrBankChanged ? "HIGH" : "NORMAL",
+          before: {
+            name: existing.user.name,
+            department: existing.department,
+            designation: existing.designation,
+            qualification: existing.qualification,
+            status: existing.status,
+            baseSalary: existing.baseSalary,
+          },
+          after: {
+            name: nextName,
+            department: nextDept,
+            designation: nextDesig,
+            qualification: nextQual,
+            status: nextStatus,
+            baseSalary: nextBase,
+          },
+        }
+      );
+
+      if (session.role === "PRINCIPAL") {
+        const { baseSalary: _b, daAllowance: _d, hraAllowance: _h, bankAccount: _bk, ifscCode: _i, panNumber: _p, ...safeTeacher } = updated;
+        void _b; void _d; void _h; void _bk; void _i; void _p;
+        return jsonOk({ teacher: safeTeacher });
+      }
+      return jsonOk({ teacher: updated });
+    }
+
+    if (action === "edit_office_user") {
+      if (session.role !== "ADMIN") {
+        await recordAudit(session, "PERMISSION_LIMIT_DENIED", "User", String(body.userId || ""), `Blocked ${session.role} from editing school staff account.`, { operation: "AUTH", riskLevel: "HIGH" });
+        return jsonError("Only Owner / Admin can edit leadership and office staff accounts.", 403);
+      }
+      const userId = String(body.userId || "").trim();
+      if (!userId) return jsonError("Staff user ID is required.", 400);
+      const target = await prisma.user.findUnique({ where: { id: userId } });
+      if (!target || ["STUDENT", "PARENT", "TEACHER"].includes(target.role)) {
+        return jsonError("Non-teaching staff account not found.", 404);
+      }
+      const nextName = body.name !== undefined ? String(body.name || "").trim().slice(0, 100) : target.name;
+      const nextPhone = body.phone !== undefined ? (String(body.phone || "").trim().slice(0, 24) || null) : target.phone;
+      const nextRole = body.role !== undefined ? String(body.role || "").toUpperCase() : target.role;
+      if (!["PRINCIPAL", "ACCOUNTANT", "LIBRARIAN", "ADMIN"].includes(nextRole)) {
+        return jsonError("Invalid staff role.", 400);
+      }
+      if (userId === session.id && (nextRole !== target.role || body.isActive === false)) {
+        return jsonError("Cannot demote or disable your own active Admin account.", 400);
+      }
+      const nextActive = body.isActive !== undefined && userId !== session.id ? Boolean(body.isActive) : target.isActive;
+      const updatedUser = await prisma.user.update({
+        where: { id: userId },
+        data: { name: nextName, phone: nextPhone, role: nextRole, isActive: nextActive },
+        select: { id: true, name: true, email: true, phone: true, role: true, isActive: true, lastLoginAt: true },
+      });
+      await recordAudit(
+        session,
+        "STAFF_USER_UPDATED",
+        "User",
+        userId,
+        `Updated staff account ${updatedUser.email} (Role: ${nextRole}, Active: ${nextActive}).`,
+        {
+          operation: "UPDATE",
+          riskLevel: nextRole !== target.role || nextActive !== target.isActive ? "HIGH" : "NORMAL",
+          before: { name: target.name, phone: target.phone, role: target.role, isActive: target.isActive },
+          after: { name: nextName, phone: nextPhone, role: nextRole, isActive: nextActive },
+        }
+      );
+      return jsonOk({ staffUser: updatedUser });
+    }
 
     if (action === "review_leave") {
       if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {

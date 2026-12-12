@@ -582,6 +582,61 @@ export function findDocumentTemplate(scope: DocumentScope, code: string): Docume
   return getTemplatesForScope(scope).find((t) => t.code === code);
 }
 
+export const ACCOUNTANT_TEACHER_CODES = new Set([
+  "STAFF_AADHAAR",
+  "STAFF_PAN",
+  "STAFF_BANK_CANCELLED_CHEQUE",
+  "EPF_UAN_ESIC",
+  "APPOINTMENT_LETTER",
+  CUSTOM_DOCUMENT_CODE,
+]);
+
+export const ACCOUNTANT_STUDENT_CODES = new Set([
+  "AADHAAR_STUDENT",
+  "PARENT_ID_PROOF",
+  "JH_INCOME_CERT",
+  "JH_CASTE_CERT",
+  "EKALYAN_PASSBOOK",
+  "BPL_RATION_CARD",
+  "EWS_RTE_CERT",
+  "CBSE_LOC_REG_SLIP",
+  CUSTOM_DOCUMENT_CODE,
+]);
+
+export const TEACHER_ALLOWED_STUDENT_CODES = new Set([
+  "BIRTH_CERT",
+  "AADHAAR_STUDENT",
+  "APAAR_ABC",
+  "UDISE_PEN_SLIP",
+  "TRANSFER_CERT",
+  "CBSE_COUNTERSIGNED_TC",
+  "PREV_MARKSHEET",
+  "MIGRATION_CERT",
+  "CBSE_LOC_REG_SLIP",
+  "PARENT_ID_PROOF",
+  "DIVYANG_CERT",
+  "MEDICAL_IMMUNIZATION",
+  CUSTOM_DOCUMENT_CODE,
+]);
+
+/** Single source of truth used by both UI upload pickers and server RBAC checks. */
+export function getAllowedTemplatesForRole(role: string, scope: DocumentScope): DocumentTemplate[] {
+  const all = getTemplatesForScope(scope);
+  if (role === "ADMIN" || role === "PRINCIPAL") return all;
+  if (role === "ACCOUNTANT") {
+    if (scope === "SCHOOL") return all;
+    if (scope === "TEACHER") return all.filter((t) => ACCOUNTANT_TEACHER_CODES.has(t.code));
+    if (scope === "STUDENT") return all.filter((t) => ACCOUNTANT_STUDENT_CODES.has(t.code));
+    return [];
+  }
+  if (role === "TEACHER") {
+    if (scope === "TEACHER") return all;
+    if (scope === "STUDENT") return all.filter((t) => TEACHER_ALLOWED_STUDENT_CODES.has(t.code));
+    return [];
+  }
+  return [];
+}
+
 export function computeChecklistSummary(
   scope: DocumentScope,
   docs: Array<{ templateCode: string; verificationStatus: string }>
