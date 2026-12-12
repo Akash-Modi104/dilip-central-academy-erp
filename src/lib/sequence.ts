@@ -36,8 +36,15 @@ export async function nextAdmissionNos(count: number, prefix = `DCA-${docYear()}
     where: { admissionNo: { startsWith: prefix } },
     select: { admissionNo: true },
   });
-  const start = maxSuffix(rows.map((r) => r.admissionNo), prefix) + 1;
-  return Array.from({ length: count }, (_, i) => `${prefix}${String(start + i).padStart(3, "0")}`);
+  // Schools can import existing admission numbers whose suffix exceeds Number precision.
+  let max = BigInt(0);
+  for (const { admissionNo } of rows) {
+    const digits = admissionNo.slice(prefix.length).match(/^\s*\+?(\d+)/)?.[1];
+    if (!digits) continue;
+    const value = BigInt(digits);
+    if (value > max) max = value;
+  }
+  return Array.from({ length: count }, (_, i) => `${prefix}${String(max + BigInt(i + 1)).padStart(3, "0")}`);
 }
 
 /** Highest invoice sequence used so far for INV-<year>- (min 1000). Increment before use. */

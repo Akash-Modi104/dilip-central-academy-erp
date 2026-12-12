@@ -134,6 +134,7 @@ interface FeeReminder {
   id: string;
   recipient: string;
   phone: string | null;
+  deliveryStatus: string;
   language: string;
   templateType: string;
   message: string;
@@ -2451,7 +2452,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {rem.phone && (
+                  {rem.phone && rem.deliveryStatus === "TO_SEND" && (
                     <a
                       href={`https://wa.me/${rem.phone}?text=${encodeURIComponent(
                         rem.message

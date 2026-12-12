@@ -16,6 +16,7 @@ import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { formatDate } from "@/lib/format";
 import { downloadPdfTable, downloadStudentIdCardsPdf } from "@/lib/download";
+import { parseStudentImportCsv } from "@/lib/student-import";
 import type { SessionUser } from "@/lib/auth";
 
 interface StudentRow {
@@ -151,7 +152,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [csvText, setCsvText] = useState(
-    "name,email,phone,rollNumber,fatherName,category,udisePen\nVikram Singh,vikram@school.edu.in,+91 98351-11223,10A-04,Dinesh Singh,GENERAL,20241204507010"
+    "Name,Email,AdmissionNo,Gender"
   );
   const [importClassroomId, setImportClassroomId] = useState("");
   const [banner, setBanner] = useState("");
@@ -239,20 +240,14 @@ export function StudentsClient({ user }: { user: SessionUser }) {
 
   async function handleBulkImport(e: React.FormEvent) {
     e.preventDefault();
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length < 2) return;
-    const headers = lines[0].split(",").map((h) => h.trim());
-    const rows = lines.slice(1).map((line) => {
-      const cols = line.split(",").map((c) => c.trim());
-      const obj: Record<string, string> = {};
-      headers.forEach((h, idx) => {
-        obj[h] = cols[idx] || "";
-      });
-      return obj;
-    });
+    setError("");
+    let rows;
+    try {
+      rows = parseStudentImportCsv(csvText);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Check the CSV and try again.");
+      return;
+    }
 
     const res = await fetch("/api/students", {
       method: "POST",
@@ -264,13 +259,15 @@ export function StudentsClient({ user }: { user: SessionUser }) {
       }),
     });
     const data = await res.json();
-    if (res.ok) {
-      setShowImport(false);
-      setBanner(
-        `Bulk import complete: ${data.createdCount} enrolled, ${data.skippedCount} skipped.`
-      );
-      void load();
+    if (!res.ok) {
+      setError(data.error || "Failed to import students.");
+      return;
     }
+    setShowImport(false);
+    setBanner(
+      `Bulk import complete: ${data.createdCount} enrolled, ${data.skippedCount} skipped.`
+    );
+    void load();
   }
 
   async function handleAssignClassroom(studentId: string, classroomId: string) {
@@ -794,7 +791,10 @@ export function StudentsClient({ user }: { user: SessionUser }) {
             </button>
             <button
               type="button"
-              onClick={() => setShowImport(true)}
+              onClick={() => {
+                setError("");
+                setShowImport(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Upload className="h-3.5 w-3.5" />
@@ -1322,6 +1322,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
               </button>
             </div>
             <form onSubmit={handleBulkImport} className="mt-4 space-y-3">
+              {error && <p role="alert" className="text-xs text-rose-700">{error}</p>}
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Target Classroom *</label>
                 <select
@@ -1337,13 +1338,16 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">CSV Rows (Name,Email,AdmissionNo,Gender) *</label>
+                <label htmlFor="student-import-csv" className="mb-1 block text-xs font-medium text-slate-700">CSV Rows *</label>
                 <textarea
+                  id="student-import-csv"
                   rows={6}
+                  required
                   value={csvText}
                   onChange={(e) => setCsvText(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
                 />
+                <p className="mt-1 text-xs text-slate-500">Name and Email are required. Leave AdmissionNo blank to assign it automatically.</p>
               </div>
               <button
                 type="submit"

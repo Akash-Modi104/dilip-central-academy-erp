@@ -4,6 +4,7 @@ import { busCapacityError, classCapacityError } from "@/lib/capacity";
 import {
   BLOOD_GROUP_OPTIONS,
   CATEGORY_OPTIONS,
+  GENDER_OPTIONS,
   isNonStringValue,
   isValidEmail,
   normalizeIndianMobile,
@@ -17,6 +18,7 @@ import { nextAdmissionNos } from "@/lib/sequence";
 import { hashPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { normalizeStudentImportRow } from "@/lib/student-import";
 
 export async function GET(request: NextRequest) {
   const { session, errorResponse } = await requireSession();
@@ -159,63 +161,92 @@ export async function POST(request: NextRequest) {
 
     // Bulk CSV import support
     if (body.action === "bulk_import" && Array.isArray(body.rows)) {
-      if (body.classroomId) {
-        const room = await prisma.classroom.findUnique({
-          where: { id: String(body.classroomId) },
-          include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
-        });
-        if (!room) return jsonError("Target classroom not found.", 404);
-        if (room._count.students + body.rows.length > room.capacity) {
-          return jsonError(
-            `${room.name} only has ${Math.max(0, room.capacity - room._count.students)} open seat(s) left for ${body.rows.length} imported student(s).`,
-            409
-          );
-        }
-      }
-      let createdCount = 0;
-      let skippedCount = 0;
-      const seenEmails = new Set<string>();
-      const admissionPool = await nextAdmissionNos(body.rows.length);
-      const pwHash = hashPassword(generateTempPassword()); // portal access is enabled later via a reset link
+      const rows = (body.rows as unknown[]).map(normalizeStudentImportRow);
+      const classroomId = optStr(body.classroomId, 64);
+      const passwordHash = hashPassword(generateTempPassword());
 
-      for (let i = 0; i < body.rows.length; i++) {
-        const row = body.rows[i];
-        const name = String(row.name || "").trim();
-        const email = String(row.email || "").trim().toLowerCase();
-        if (!name || !email || !isValidEmail(email) || seenEmails.has(email)) {
-          skippedCount++;
-          continue;
-        }
-        seenEmails.add(email);
-        const exists = await prisma.user.findUnique({ where: { email } });
-        if (exists) {
-          skippedCount++;
-          continue;
-        }
-        const admissionNo = admissionPool[createdCount];
-        await prisma.$transaction(async (tx) => {
-          const user = await tx.user.create({
-            data: { name, email, phone: optStr(row.phone, 30), passwordHash: pwHash, role: "STUDENT" },
+      const result = await prisma.$transaction(async (tx) => {
+        const [users, students] = await Promise.all([
+          tx.user.findMany({
+            where: { email: { in: rows.flatMap((row) => row.email ? [row.email.toLowerCase()] : []) } },
+            select: { email: true },
+          }),
+          tx.studentProfile.findMany({
+            where: { admissionNo: { in: rows.flatMap((row) => row.admissionNo ? [row.admissionNo] : []) } },
+            select: { admissionNo: true },
+          }),
+        ]);
+        const usedEmails = new Set(users.map((user) => user.email));
+        const usedAdmissionNos = new Set(students.map((student) => student.admissionNo));
+        const pendingRows = rows.flatMap((row) => {
+          const { name, admissionNo } = row;
+          const email = row.email?.toLowerCase();
+          const gender = GENDER_OPTIONS.find((value) => value.toLowerCase() === row.gender?.toLowerCase());
+          if (!name || !email || !isValidEmail(email) || usedEmails.has(email)) return [];
+          if (row.gender && !gender) return [];
+          if (admissionNo && (admissionNo.length > 64 || /[\x00-\x1f\x7f]/.test(admissionNo) || usedAdmissionNos.has(admissionNo))) {
+            return [];
+          }
+          usedEmails.add(email);
+          if (admissionNo) usedAdmissionNos.add(admissionNo);
+          return [{ ...row, name, email, gender }];
+        });
+
+        if (classroomId) {
+          const room = await tx.classroom.findUnique({
+            where: { id: classroomId },
+            include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
           });
-          await tx.studentProfile.create({
+          if (!room) return { ok: false, error: "Target classroom not found.", status: 404 } as const;
+          const seats = Math.max(0, room.capacity - room._count.students);
+          if (pendingRows.length > seats) {
+            return { ok: false, error: `${room.name} only has ${seats} open seat(s) left for ${pendingRows.length} imported student(s).`, status: 409 } as const;
+          }
+        }
+
+        async function createStudent(row: (typeof pendingRows)[number], admissionNo: string) {
+          await tx.user.create({
             data: {
-              userId: user.id,
-              admissionNo,
-              rollNumber: optStr(row.rollNumber, 30),
-              classroomId: optStr(body.classroomId, 64) || optStr(row.classroomId, 64),
-              fatherName: optStr(row.fatherName, 100),
-              motherName: optStr(row.motherName, 100),
-              guardianName: optStr(row.guardianName, 100) || optStr(row.fatherName, 100),
-              guardianPhone: optStr(row.guardianPhone, 30) || optStr(row.phone, 30),
-              category: optStr(row.category, 20) || "GENERAL",
-              udisePen: optStr(row.udisePen, 40),
-              enrollmentStatus: "ACTIVE",
+              name: row.name,
+              email: row.email,
+              phone: optStr(row.phone, 30),
+              passwordHash,
+              role: "STUDENT",
+              studentProfile: {
+                create: {
+                  admissionNo,
+                  gender: row.gender,
+                  rollNumber: optStr(row.rollNumber, 30),
+                  classroomId: classroomId || optStr(row.classroomId, 64),
+                  fatherName: optStr(row.fatherName, 100),
+                  motherName: optStr(row.motherName, 100),
+                  guardianName: optStr(row.guardianName, 100) || optStr(row.fatherName, 100),
+                  guardianPhone: optStr(row.guardianPhone, 30) || optStr(row.phone, 30),
+                  category: optStr(row.category, 20) || "GENERAL",
+                  udisePen: optStr(row.udisePen, 40),
+                  enrollmentStatus: "ACTIVE",
+                },
+              },
             },
           });
-        });
-        createdCount++;
-      }
+        }
+        // Allocate automatic numbers after inserting any numbers supplied by the school.
+        const automaticRows = [];
+        for (const row of pendingRows) {
+          if (row.admissionNo) await createStudent(row, row.admissionNo);
+          else automaticRows.push(row);
+        }
+        if (automaticRows.length) {
+          const generated = await nextAdmissionNos(automaticRows.length, undefined, tx);
+          for (const [index, row] of automaticRows.entries()) {
+            await createStudent(row, generated[index]);
+          }
+        }
+        return { ok: true, createdCount: pendingRows.length, skippedCount: rows.length - pendingRows.length } as const;
+      }, { timeout: 15000 });
+      if (!result.ok) return jsonError(result.error, result.status);
 
+      const { createdCount, skippedCount } = result;
       await recordAudit(
         session,
         "BULK_STUDENT_IMPORT",

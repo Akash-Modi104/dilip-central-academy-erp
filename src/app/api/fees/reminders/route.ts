@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { formatCurrency, formatDate, invoiceNetPayable } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 function buildMessage(opts: {
   schoolName: string;
@@ -19,21 +20,21 @@ function buildMessage(opts: {
 
   if (opts.language === "HI") {
     if (opts.templateType === "FINAL_NOTICE") {
-      return `अंतिम शुल्क सूचना (${opts.schoolName}): विद्यार्थी ${opts.studentName} का चालान ${opts.invoiceNo} (${opts.title}) की बकाया राशि ${amt} (देय तिथि ${dt}) लंबित है। कृपया शीघ्र UPI या विद्यालय पोर्टल से भुगतान करें।`;
+      return `अंतिम शुल्क सूचना (${opts.schoolName}): विद्यार्थी ${opts.studentName} के चालान ${opts.invoiceNo} (${opts.title}) की बकाया राशि ${amt} (देय तिथि ${dt}) है। कृपया विद्यालय के शुल्क काउंटर पर शीघ्र भुगतान करें।`;
     }
     if (opts.templateType === "OVERDUE_1") {
-      return `शुल्क अनुस्मारक (${opts.schoolName}): ${opts.studentName} के चालान ${opts.invoiceNo} की राशि ${amt} देय तिथि ${dt} के बाद लंबित है। कृपया शीघ्र भुगतान करें।`;
+      return `शुल्क अनुस्मारक (${opts.schoolName}): ${opts.studentName} के चालान ${opts.invoiceNo} की राशि ${amt} देय तिथि ${dt} के बाद लंबित है। कृपया विद्यालय के शुल्क काउंटर पर शीघ्र भुगतान करें।`;
     }
-    return `नमस्ते अभिभावक, ${opts.schoolName} से सूचना: ${opts.studentName} का शुल्क ${opts.invoiceNo} (${opts.title}) राशि ${amt} की अंतिम तिथि ${dt} है। कृपया समय पर भुगतान करें।`;
+    return `नमस्ते अभिभावक, ${opts.schoolName} से सूचना: ${opts.studentName} के चालान ${opts.invoiceNo} (${opts.title}) की राशि ${amt} है। भुगतान की अंतिम तिथि ${dt} है। कृपया समय रहते विद्यालय के शुल्क काउंटर पर भुगतान करें।`;
   }
 
   if (opts.templateType === "FINAL_NOTICE") {
-    return `FINAL FEE NOTICE from ${opts.schoolName}: Invoice ${opts.invoiceNo} (${opts.title}) for ${opts.studentName} has an overdue balance of ${amt} (due ${dt}). Please settle immediately via UPI or the School Fees Portal to avoid late fine escalation.`;
+    return `FINAL FEE NOTICE from ${opts.schoolName}: Invoice ${opts.invoiceNo} (${opts.title}) for ${opts.studentName} has an overdue balance of ${amt} (due ${dt}). Please pay at the school fee counter as soon as possible to avoid further late fees.`;
   }
   if (opts.templateType === "OVERDUE_1") {
-    return `Overdue Fee Reminder from ${opts.schoolName}: Invoice ${opts.invoiceNo} (${opts.title}) for ${opts.studentName} has a pending balance of ${amt} (was due ${dt}). Please clear dues via UPI or the Fees Portal.`;
+    return `Overdue Fee Reminder from ${opts.schoolName}: Invoice ${opts.invoiceNo} (${opts.title}) for ${opts.studentName} has a pending balance of ${amt} (was due ${dt}). Please pay at the school fee counter.`;
   }
-  return `Dear Parent, Fee Reminder from ${opts.schoolName}: Invoice ${opts.invoiceNo} (${opts.title}) for ${opts.studentName} has a balance due of ${amt} (due ${dt}). Pay conveniently via UPI or the Fees Portal.`;
+  return `Dear Parent, Fee Reminder from ${opts.schoolName}: Invoice ${opts.invoiceNo} (${opts.title}) for ${opts.studentName} has a balance due of ${amt} (due ${dt}). Please pay at the school fee counter by the due date.`;
 }
 
 function normalizeIndianPhone(raw: string): string {
@@ -69,7 +70,7 @@ export async function GET() {
       take: 30,
     });
 
-    return jsonOk({ reminders });
+    return jsonOk({ reminders: reminders.map(withCurrentFeeReminderMessage) });
   } catch (err) {
     console.error("GET /api/fees/reminders error:", err);
     return jsonError("Failed to fetch fee reminders.", 500);
@@ -228,11 +229,20 @@ export async function PATCH(request: NextRequest) {
   if (errorResponse) return errorResponse;
   const body = await request.json().catch(() => ({}));
   const id = String(body.id || "");
-  const r = await prisma.feeReminder.findUnique({ where: { id } });
-  if (!r) return jsonError("Reminder not found.", 404);
-  await prisma.feeReminder.update({
+  const reminder = await prisma.feeReminder.findUnique({
     where: { id },
-    data: { deliveryStatus: "SENT_WHATSAPP", deliveryNote: `Sent on WhatsApp by ${session.name}` },
+    select: { deliveryStatus: true, message: true },
   });
+  if (!reminder) return jsonError("Reminder not found.", 404);
+  if (reminder.deliveryStatus === "TO_SEND") {
+    await prisma.feeReminder.updateMany({
+      where: { id, deliveryStatus: "TO_SEND" },
+      data: {
+        deliveryStatus: "SENT_WHATSAPP",
+        deliveryNote: `Sent on WhatsApp by ${session.name}`,
+        message: withCurrentFeeReminderMessage(reminder).message,
+      },
+    });
+  }
   return jsonOk({ ok: true });
 }

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 const INCLUDE = {
   student: {
@@ -15,6 +16,10 @@ const INCLUDE = {
   payments: { orderBy: { paidAt: "desc" as const } },
   reminders: { orderBy: { sentAt: "desc" as const }, take: 1 },
 } satisfies Prisma.InvoiceInclude;
+
+function withCurrentInvoiceReminders(invoice: Prisma.InvoiceGetPayload<{ include: typeof INCLUDE }>) {
+  return { ...invoice, reminders: invoice.reminders.map(withCurrentFeeReminderMessage) };
+}
 
 // Server-side search + paging for invoices (never sends the whole table).
 //   ?q=<name | admission no | invoice no | receipt no | phone>&status=&classroomId=&month=YYYY-MM&page=1&pageSize=25
@@ -45,7 +50,7 @@ export async function GET(request: NextRequest) {
         prisma.invoice.findMany({ where: { studentId }, include: INCLUDE, orderBy: [{ dueDate: "desc" }, { createdAt: "desc" }] }),
       ]);
       if (!student) return jsonError("Student not found.", 404);
-      return jsonOk({ student, invoices });
+      return jsonOk({ student, invoices: invoices.map(withCurrentInvoiceReminders) });
     }
 
     const page = Math.max(1, Number(sp.get("page")) || 1);
@@ -88,7 +93,7 @@ export async function GET(request: NextRequest) {
         take: pageSize,
       }),
     ]);
-    return jsonOk({ invoices: rows, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) });
+    return jsonOk({ invoices: rows.map(withCurrentInvoiceReminders), total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) });
   } catch (err) {
     console.error("GET /api/fees/invoices error:", err);
     return jsonError("Failed to load invoices.", 500);

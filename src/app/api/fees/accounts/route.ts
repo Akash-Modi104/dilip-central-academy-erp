@@ -9,6 +9,7 @@ import { docYear } from "@/lib/sequence";
 import { isISODate, parseMoney } from "@/lib/money";
 import { whatsappLink } from "@/lib/messaging";
 import { sortByClassName } from "@/lib/validation";
+import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 const IST = "+05:30";
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000${IST}`);
@@ -231,7 +232,7 @@ export async function GET(request: NextRequest) {
         reminders: reminders.map((r) => ({
           id: r.id, sentAt: r.sentAt, student: r.student.user.name, invoiceNo: r.invoice.invoiceNo, invoiceStatus: r.invoice.status,
           recipient: r.recipient, deliveryStatus: r.deliveryStatus, deliveryNote: r.deliveryNote,
-          whatsapp: r.deliveryStatus === "TO_SEND" ? whatsappLink(r.phone, r.message) : null,
+          whatsapp: r.deliveryStatus === "TO_SEND" ? whatsappLink(r.phone, withCurrentFeeReminderMessage(r).message) : null,
         })),
       });
     }

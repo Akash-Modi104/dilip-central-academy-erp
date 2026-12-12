@@ -8,15 +8,21 @@ import { computeJacDivision, computeLetterGrade, formatCurrency } from "@/lib/fo
 import type { SessionUser } from "@/lib/auth";
 
 export function ToolsClient({ user }: { user: SessionUser }) {
-  const [calcMarks, setCalcMarks] = useState(385);
-  const [calcMax, setCalcMax] = useState(500);
+  const [calcMarks, setCalcMarks] = useState("385");
+  const [calcMax, setCalcMax] = useState("500");
   const [calcFeeTotal, setCalcFeeTotal] = useState(18000);
   const [calcDiscPct, setCalcDiscPct] = useState(10);
   const [calcMonths, setCalcMonths] = useState(4);
 
-  const calcPct = calcMax > 0 ? Math.round((calcMarks / calcMax) * 100) : 0;
-  const calcDiv = computeJacDivision(calcMarks, calcMax, false);
-  const calcGrade = computeLetterGrade(calcMarks, calcMax, false);
+  const marks = Number(calcMarks);
+  const maximumMarks = Number(calcMax);
+  const maximumInvalid = !Number.isFinite(maximumMarks) || maximumMarks <= 0;
+  const marksInvalid = calcMarks === "" || !Number.isFinite(marks) || marks < 0 || marks > maximumMarks;
+  const marksError = maximumInvalid
+    ? "Enter maximum marks greater than zero."
+    : marksInvalid
+      ? `Enter marks obtained between 0 and ${maximumMarks}.`
+      : null;
   const netFee = Math.max(0, calcFeeTotal - (calcFeeTotal * calcDiscPct) / 100);
   const perInstallment = calcMonths > 0 ? netFee / calcMonths : netFee;
 
@@ -39,8 +45,13 @@ export function ToolsClient({ user }: { user: SessionUser }) {
               Marks Obtained
               <input
                 type="number"
+                min={0}
+                max={maximumInvalid ? undefined : maximumMarks}
+                step="any"
                 value={calcMarks}
-                onChange={(e) => setCalcMarks(Number(e.target.value))}
+                onChange={(e) => setCalcMarks(e.target.value)}
+                aria-invalid={!maximumInvalid && marksInvalid}
+                aria-describedby={!maximumInvalid && marksInvalid ? "marks-calculator-error" : undefined}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
               />
             </label>
@@ -48,17 +59,28 @@ export function ToolsClient({ user }: { user: SessionUser }) {
               Maximum Marks
               <input
                 type="number"
-                min={1}
+                min={0}
+                step="any"
                 value={calcMax}
-                onChange={(e) => setCalcMax(Number(e.target.value))}
+                onChange={(e) => setCalcMax(e.target.value)}
+                aria-invalid={maximumInvalid}
+                aria-describedby={maximumInvalid ? "marks-calculator-error" : undefined}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
               />
             </label>
           </div>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-xs">
-            <span className="text-sm font-bold text-indigo-700">{calcPct}%</span>
-            <Badge variant="indigo">{calcDiv}</Badge>
-            <Badge variant="emerald">CBSE Grade: {calcGrade}</Badge>
+          <div aria-live="polite" className="mt-4">
+            {marksError ? (
+              <p id="marks-calculator-error" className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">
+                {marksError}
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-xs">
+                <span className="text-sm font-bold text-indigo-700">{Math.round((marks / maximumMarks) * 100)}%</span>
+                <Badge variant="indigo">{computeJacDivision(marks, maximumMarks)}</Badge>
+                <Badge variant="emerald">CBSE Grade: {computeLetterGrade(marks, maximumMarks)}</Badge>
+              </div>
+            )}
           </div>
         </div>
 

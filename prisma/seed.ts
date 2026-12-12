@@ -804,7 +804,7 @@ async function main() {
       message:
         "Dear Parent, Fee Reminder from Dilip Central Academy, Mandu (Ramgarh): Invoice INV-2026-1004 for Rohan Oraon has a pending balance of ₹3,000.00 (incl. ₹100.00 late fine, due " +
         daysAgoISO(5) +
-        "). Please pay via UPI or Fees Portal.",
+        "). Please pay at the school fee counter.",
       sentById: adminUser.id,
     },
   });

@@ -9,6 +9,7 @@ import { sortByClassName } from "@/lib/validation";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
 import { runLateFines, runMonthlyInvoices, runReminders } from "@/lib/fee-jobs";
 import { StaleInvoiceError, invoiceStatus, nextSeriesNo, r2 } from "@/lib/fee-ledger";
+import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 interface LineItemInput {
   head: string;
@@ -206,7 +207,7 @@ export async function GET(request: NextRequest) {
     return jsonOk({
       schoolConfig,
       feeStructures,
-      reminders,
+      reminders: reminders.map(withCurrentFeeReminderMessage),
       expenses,
       classrooms,
       analytics: {

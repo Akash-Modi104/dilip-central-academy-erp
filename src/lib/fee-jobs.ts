@@ -139,8 +139,8 @@ export async function runReminders(sentById: string): Promise<{ emailed: number;
     const phone = toIntlPhone(inv.student.parent?.user.phone || inv.student.guardianPhone);
     const overdue = inv.dueDate < today;
     const message = overdue
-      ? `Dear ${parentName}, the fee of Rs.${balance} for ${inv.student.user.name} (${inv.title}) was due on ${inv.dueDate} and is still pending. Please pay at the earliest to avoid further late fine. - ${school}`
-      : `Dear ${parentName}, a gentle reminder: Rs.${balance} for ${inv.student.user.name} (${inv.title}) is due on ${inv.dueDate}. - ${school}`;
+      ? `Dear ${parentName}, the fee of Rs.${balance} for ${inv.student.user.name} (${inv.title}) was due on ${inv.dueDate} and is still pending. Please pay at the school fee counter as soon as possible to avoid further late fees. - ${school}`
+      : `Dear ${parentName}, a gentle reminder: Rs.${balance} for ${inv.student.user.name} (${inv.title}) is due on ${inv.dueDate}. Please pay at the school fee counter by the due date. - ${school}`;
     const d = await deliverReminder(inv.student.parent?.user.email, `${school}: fee reminder for ${inv.student.user.name}`, message);
     await prisma.feeReminder.create({
       data: {

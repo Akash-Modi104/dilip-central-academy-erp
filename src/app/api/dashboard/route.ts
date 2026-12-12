@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { compareClassNames } from "@/lib/validation";
+import { withCurrentFeeReminderMessage } from "@/lib/fee-reminders";
 
 export async function GET() {
   const { session, errorResponse } = await requireSession();
@@ -473,7 +474,7 @@ export async function GET() {
         recentGrades: grades.slice(0, 5),
         homeworks,
         invoices,
-        feeReminders,
+        feeReminders: feeReminders.map(withCurrentFeeReminderMessage),
         upcomingHolidays,
         announcements,
       });
@@ -552,7 +553,7 @@ export async function GET() {
             : 100,
       },
       children: childSummaries,
-      feeReminders,
+      feeReminders: feeReminders.map(withCurrentFeeReminderMessage),
       upcomingHolidays,
       announcements,
     });
