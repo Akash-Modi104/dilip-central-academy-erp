@@ -136,6 +136,14 @@ export async function GET(request: NextRequest) {
           inv.status,
         ].join(",");
       });
+      await recordAudit(
+        session,
+        "FEE_LEDGER_CSV_EXPORTED",
+        "Invoice",
+        null,
+        `Exported Fee Collection & Defaulters CSV (${rows.length} invoice row(s)).`,
+        { operation: "EXPORT" }
+      );
       return new NextResponse([header, ...rows].join("\n"), {
         status: 200,
         headers: {
@@ -281,6 +289,7 @@ async function POST_(request: NextRequest) {
         const cfg = await prisma.schoolConfig.findUnique({ where: { id: "default" } });
         const expLimit = cfg?.accountantExpenseLimit ?? 5000;
         if (amount > expLimit) {
+          await recordAudit(session, "PERMISSION_LIMIT_DENIED", "ExpenseRecord", null, `Blocked ACCOUNTANT expense "${title}" (Rs.${amount}) above limit Rs.${expLimit}.`, { operation: "AUTH", riskLevel: "HIGH" });
           return jsonError(`Accountant limit: expenses above ₹${expLimit} require Owner / Admin approval.`, 403);
         }
       }
@@ -300,7 +309,8 @@ async function POST_(request: NextRequest) {
         "EXPENSE_RECORDED",
         "ExpenseRecord",
         expense.id,
-        `Recorded expense "${title}" for Rs.${amount} paid to ${paidTo}.`
+        `Recorded expense "${title}" for Rs.${amount} paid to ${paidTo}.`,
+        { operation: "CREATE", after: { title, category, amount, paidTo, method, expenseDate } }
       );
       return jsonOk({ expense }, 201);
     }
@@ -318,7 +328,8 @@ async function POST_(request: NextRequest) {
         "EXPENSE_DELETED",
         "ExpenseRecord",
         id,
-        `Deleted expense "${existing.title}" (Rs.${existing.amount} to ${existing.paidTo}).`
+        `Deleted expense "${existing.title}" (Rs.${existing.amount} to ${existing.paidTo}).`,
+        { operation: "DELETE", before: { title: existing.title, category: existing.category, amount: existing.amount, paidTo: existing.paidTo, expenseDate: existing.expenseDate } }
       );
       return jsonOk({ ok: true });
     }
@@ -1016,8 +1027,18 @@ async function PATCH_(request: NextRequest) {
         where: { id: approvalId },
         data: { status: approve ? "APPROVED" : "REJECTED", decidedById: session.id, decidedBy: session.name, decidedAt: new Date() },
       });
-      await recordAudit(session, approve ? "CONCESSION_APPROVED" : "CONCESSION_REJECTED", "Invoice", req.invoiceId,
-        `${approve ? "Approved" : "Rejected"} ${req.type} of Rs.${req.amount} on ${req.invoice.invoiceNo} requested by ${req.requestedBy}: ${req.reason}`);
+      await recordAudit(
+        session,
+        approve ? "CONCESSION_APPROVED" : "CONCESSION_REJECTED",
+        "Invoice",
+        req.invoiceId,
+        `${approve ? "Approved" : "Rejected"} ${req.type} of Rs.${req.amount} on ${req.invoice.invoiceNo} requested by ${req.requestedBy}: ${req.reason}`,
+        {
+          operation: approve ? "UPDATE" : "DELETE",
+          before: { approvalStatus: "PENDING", discount: req.invoice.discount, lateFine: req.invoice.lateFine },
+          after: { approvalStatus: approve ? "APPROVED" : "REJECTED", type: req.type, amount: req.amount, reason: req.reason },
+        }
+      );
       return jsonOk({ ok: true });
     }
 
@@ -1066,8 +1087,18 @@ async function PATCH_(request: NextRequest) {
         await tx.refund.delete({ where: { id: refundId } });
       });
 
-      await recordAudit(session, "CREDIT_NOTE_REVERSED", "Invoice", targetInv.id,
-        `Reversed credit note ${cn.refundNo} (Rs.${cn.amount}) on ${targetInv.invoiceNo}: ${cnReason}`);
+      await recordAudit(
+        session,
+        "CREDIT_NOTE_REVERSED",
+        "Invoice",
+        targetInv.id,
+        `Reversed credit note ${cn.refundNo} (Rs.${cn.amount}) on ${targetInv.invoiceNo}: ${cnReason}`,
+        {
+          operation: "DELETE",
+          before: { discount: targetInv.discount, paidAmount: targetInv.paidAmount, status: targetInv.status },
+          after: { discount: newDiscount, paidAmount: restorePaid, pullFromWallet },
+        }
+      );
       return jsonOk({ ok: true, restoredPaid: restorePaid, pulledFromWallet: pullFromWallet });
     }
 
@@ -1110,8 +1141,18 @@ async function PATCH_(request: NextRequest) {
       }
       const err = await applyConcession(inv, type, amount, session.name);
       if (err) return jsonError(err, 400);
-      await recordAudit(session, type === "WAIVE_FINE" ? "FINE_WAIVED" : "DISCOUNT_APPLIED", "Invoice", invoiceId,
-        `${type === "WAIVE_FINE" ? "Waived late fine" : "Set concession to"} Rs.${amount} on ${inv.invoiceNo}: ${reason}`);
+      await recordAudit(
+        session,
+        type === "WAIVE_FINE" ? "FINE_WAIVED" : "DISCOUNT_APPLIED",
+        "Invoice",
+        invoiceId,
+        `${type === "WAIVE_FINE" ? "Waived late fine" : "Set concession to"} Rs.${amount} on ${inv.invoiceNo}: ${reason}`,
+        {
+          operation: "UPDATE",
+          before: { discount: inv.discount, lateFine: inv.lateFine, status: inv.status },
+          after: { discount: type === "DISCOUNT" ? amount : inv.discount, lateFine: type === "WAIVE_FINE" ? 0 : inv.lateFine, reason },
+        }
+      );
       return jsonOk({ invoice: await prisma.invoice.findUnique({ where: { id: invoiceId } }) });
     }
 
@@ -1130,7 +1171,18 @@ async function PATCH_(request: NextRequest) {
         where: { id: invoiceId },
         data: { lateFine, fineWaived: false, status: invoiceStatus({ ...inv, lateFine }) },
       });
-      await recordAudit(session, "FINE_APPLIED", "Invoice", invoiceId, `Added Rs.${fine} late fine to ${inv.invoiceNo}.`);
+      await recordAudit(
+        session,
+        "FINE_APPLIED",
+        "Invoice",
+        invoiceId,
+        `Added Rs.${fine} late fine to ${inv.invoiceNo}.`,
+        {
+          operation: "UPDATE",
+          before: { lateFine: inv.lateFine, status: inv.status },
+          after: { lateFine: updated.lateFine, status: updated.status, reason },
+        }
+      );
       return jsonOk({ invoice: updated });
     }
 
@@ -1142,6 +1194,7 @@ async function PATCH_(request: NextRequest) {
         );
       }
       if (session.role === "ACCOUNTANT" && invoiceNetPayable(inv) > accountantExpenseLimit) {
+        await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Invoice", invoiceId, `Blocked ACCOUNTANT void of ${inv.invoiceNo} (Rs.${invoiceNetPayable(inv)}) above limit Rs.${accountantExpenseLimit}.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError(`Accountant limit: voiding invoices above ₹${accountantExpenseLimit} requires Owner / Admin approval.`, 403);
       }
       if (reason.length < 5) return jsonError("Give a reason for cancelling this invoice (min 5 characters).", 400);
@@ -1150,7 +1203,18 @@ async function PATCH_(request: NextRequest) {
         where: { id: invoiceId },
         data: { status: "VOID", voidReason, voidedAt: new Date() },
       });
-      await recordAudit(session, "INVOICE_VOIDED", "Invoice", invoiceId, `Voided ${inv.invoiceNo}: ${voidReason}`);
+      await recordAudit(
+        session,
+        "INVOICE_VOIDED",
+        "Invoice",
+        invoiceId,
+        `Voided ${inv.invoiceNo}: ${voidReason}`,
+        {
+          operation: "DELETE",
+          before: { invoiceNo: inv.invoiceNo, amount: inv.amount, status: inv.status },
+          after: { status: "VOID", voidReason },
+        }
+      );
       return jsonOk({ invoice: updated });
     }
 
@@ -1162,8 +1226,18 @@ async function PATCH_(request: NextRequest) {
         where: { id: invoiceId },
         data: { dueDate, status: invoiceStatus({ ...inv, dueDate }) },
       });
-      await recordAudit(session, "DUE_DATE_CHANGED", "Invoice", invoiceId,
-        `Changed due date of ${inv.invoiceNo} from ${inv.dueDate} to ${dueDate}${reason ? `: ${reason}` : ""}.`);
+      await recordAudit(
+        session,
+        "DUE_DATE_CHANGED",
+        "Invoice",
+        invoiceId,
+        `Changed due date of ${inv.invoiceNo} from ${inv.dueDate} to ${dueDate}${reason ? `: ${reason}` : ""}.`,
+        {
+          operation: "UPDATE",
+          before: { dueDate: inv.dueDate, status: inv.status },
+          after: { dueDate, status: updated.status },
+        }
+      );
       return jsonOk({ invoice: updated });
     }
 
@@ -1207,7 +1281,18 @@ async function PATCH_(request: NextRequest) {
           data: { status: "VOID", voidReason: `Split into ${parts.length} instalments (${nos.join(", ")})`, voidedAt: new Date() },
         });
       });
-      await recordAudit(session, "INVOICE_SPLIT", "Invoice", invoiceId, `Split ${inv.invoiceNo} (Rs.${net}) into ${parts.length} instalments: ${nos.join(", ")}.`);
+      await recordAudit(
+        session,
+        "INVOICE_SPLIT",
+        "Invoice",
+        invoiceId,
+        `Split ${inv.invoiceNo} (Rs.${net}) into ${parts.length} instalments: ${nos.join(", ")}.`,
+        {
+          operation: "UPDATE",
+          before: { invoiceNo: inv.invoiceNo, status: inv.status, netPayable: net },
+          after: { status: "VOID", instalments: nos },
+        }
+      );
       return jsonOk({ ok: true, invoiceNos: nos });
     }
 
@@ -1226,6 +1311,7 @@ async function PATCH_(request: NextRequest) {
         });
         const cumulativeCn = r2((prevCns._sum.amount || 0) + amount);
         if (cumulativeCn > approvalLimit) {
+          await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Invoice", invoiceId, `Blocked ACCOUNTANT credit note Rs.${amount} on ${inv.invoiceNo} exceeding limit Rs.${approvalLimit}.`, { operation: "AUTH", riskLevel: "HIGH" });
           return jsonError(`Cumulative credit notes above Rs.${approvalLimit} on an invoice must be issued by the Owner / Admin.`, 403);
         }
       }
@@ -1254,8 +1340,18 @@ async function PATCH_(request: NextRequest) {
           },
         });
       });
-      await recordAudit(session, "CREDIT_NOTE_ISSUED", "Invoice", invoiceId,
-        `Credit note ${cnNo} Rs.${amount} on ${inv.invoiceNo}${overpaid > 0 ? ` (Rs.${overpaid} moved to advance wallet)` : ""}: ${reason}`);
+      await recordAudit(
+        session,
+        "CREDIT_NOTE_ISSUED",
+        "Invoice",
+        invoiceId,
+        `Credit note ${cnNo} Rs.${amount} on ${inv.invoiceNo}${overpaid > 0 ? ` (Rs.${overpaid} moved to advance wallet)` : ""}: ${reason}`,
+        {
+          operation: "UPDATE",
+          before: { discount: inv.discount, paidAmount: inv.paidAmount, status: inv.status },
+          after: { creditNoteNo: cnNo, discount: newDiscount, movedToWallet: overpaid, reason },
+        }
+      );
       return jsonOk({ ok: true, creditNoteNo: cnNo, movedToWallet: overpaid });
     }
 

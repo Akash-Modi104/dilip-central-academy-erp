@@ -10,30 +10,7 @@ import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-util
 import { todayISO } from "@/lib/format";
 import { buildZipBuffer, toCsv } from "@/lib/zip";
 import { mailConfigured, sendMail } from "@/lib/mailer";
-
-function resolveDbFilePath(): string {
-  const raw = process.env.DATABASE_URL || "file:./prisma/dev.db";
-  let cleaned = raw.startsWith("file:") ? raw.slice(5) : raw;
-  cleaned = cleaned.split("?")[0];
-  if (path.isAbsolute(cleaned)) return cleaned;
-  // Prisma relative file:./dev.db resolves inside ./prisma when under schema
-  const direct = path.resolve(process.cwd(), cleaned);
-  if (fs.existsSync(direct)) return direct;
-  return path.resolve(process.cwd(), "prisma", cleaned);
-}
-
-function resolveBackupRoot(): string {
-  const preferred = process.env.BACKUP_DIR || "/var/backups/school-erp";
-  try {
-    fs.mkdirSync(path.join(preferred, "daily"), { recursive: true });
-    fs.accessSync(preferred, fs.constants.W_OK);
-    return preferred;
-  } catch {
-    const localFallback = path.join(process.cwd(), "backups");
-    fs.mkdirSync(path.join(localFallback, "daily"), { recursive: true });
-    return localFallback;
-  }
-}
+import { resolveBackupRoot, resolveDbFilePath } from "@/lib/system-paths";
 
 interface BackupFileEntry {
   name: string;
@@ -626,6 +603,14 @@ export async function GET(request: NextRequest) {
       const contentType = file.endsWith(".zip")
         ? "application/zip"
         : "application/gzip";
+      await recordAudit(
+        session,
+        "SERVER_BACKUP_FILE_DOWNLOADED",
+        "Backup",
+        file,
+        `Downloaded archived server backup ${tier}/${file} (${bytes.length} bytes).`,
+        { operation: "EXPORT", riskLevel: "HIGH" }
+      );
       return new NextResponse(new Uint8Array(bytes), {
         status: 200,
         headers: {
@@ -681,6 +666,7 @@ export async function POST(request: NextRequest) {
         const expected = fs.readFileSync(shaFile, "utf8").trim().split(/\s+/)[0];
         const actual = crypto.createHash("sha256").update(gzBytes).digest("hex");
         if (expected && expected !== actual) {
+          await recordAudit(session, "BACKUP_RESTORE_FAILED", "Backup", file, `Aborted restore of ${tier}/${file}: SHA-256 checksum mismatch.`, { operation: "AUTH", riskLevel: "HIGH" });
           return jsonError("Backup SHA-256 checksum mismatch; restore aborted.", 400);
         }
       }
@@ -701,6 +687,7 @@ export async function POST(request: NextRequest) {
         await prisma.$executeRawUnsafe("DETACH DATABASE verify_restore");
         if (!chk.length || chk[0].integrity_check !== "ok") {
           fs.rmSync(tmpVerify, { force: true });
+          await recordAudit(session, "BACKUP_RESTORE_FAILED", "Backup", file, `Aborted restore of ${tier}/${file}: failed SQLite integrity check.`, { operation: "AUTH", riskLevel: "HIGH" });
           return jsonError("Backup failed SQLite integrity_check; restore aborted.", 400);
         }
         // Automatically sync older backup schema to current schema.prisma BEFORE swapping over active DB
@@ -715,6 +702,12 @@ export async function POST(request: NextRequest) {
         fs.rmSync(tmpVerify, { force: true });
         throw e;
       }
+
+      // Preserve recent AuditLog trail across backup restore so post-snapshot actions remain auditable
+      const preAuditRows = await prisma.auditLog.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 2500,
+      });
 
       // Take safety pre-restore snapshot before replacing active database
       const preSnap = await createAtomicDbSnapshotGzip();
@@ -731,12 +724,51 @@ export async function POST(request: NextRequest) {
       fs.rmSync(tmpVerify, { force: true });
       await prisma.$connect();
 
+      const restoredAuditIds = new Set(
+        (await prisma.auditLog.findMany({ select: { id: true } })).map((r) => r.id)
+      );
+      const missingAuditRows = preAuditRows.filter((r) => !restoredAuditIds.has(r.id));
+      if (missingAuditRows.length > 0) {
+        const validUserIds = new Set((await prisma.user.findMany({ select: { id: true } })).map((u) => u.id));
+        await prisma.$transaction(
+          missingAuditRows.map((r) =>
+            prisma.auditLog.create({
+              data: {
+                id: r.id,
+                actorId: r.actorId && validUserIds.has(r.actorId) ? r.actorId : null,
+                actorName: r.actorName,
+                actorRole: r.actorRole,
+                operation: r.operation,
+                action: r.action,
+                entity: r.entity,
+                entityId: r.entityId,
+                details: r.details,
+                beforeData: r.beforeData,
+                afterData: r.afterData,
+                changesSummary: r.changesSummary,
+                ipAddress: r.ipAddress,
+                userAgent: r.userAgent,
+                systemName: r.systemName,
+                riskLevel: r.riskLevel,
+                path: r.path,
+                createdAt: r.createdAt,
+              },
+            })
+          )
+        );
+      }
+
       await recordAudit(
         session,
         "DATABASE_RESTORED",
         "Backup",
         file,
-        `Restored SQLite database from ${tier}/${file} (pre-restore safety copy: ${preName}).`
+        `Restored SQLite database from ${tier}/${file} (pre-restore safety copy: ${preName}; preserved ${missingAuditRows.length} recent audit entries).`,
+        {
+          operation: "SYSTEM",
+          before: { preRestoreSnapshot: preName },
+          after: { restoredFrom: `${tier}/${file}`, preservedAuditRows: missingAuditRows.length },
+        }
       );
 
       return jsonOk({

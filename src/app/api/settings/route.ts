@@ -134,6 +134,7 @@ export async function POST(request: NextRequest) {
       if (policy) return jsonError(policy, 400);
       const user = await prisma.user.findUnique({ where: { id: session.id } });
       if (!user || !verifyPassword(currentPassword, user.passwordHash)) {
+        await recordAudit(session, "PASSWORD_CHANGE_FAILED", "User", session.id, `Failed password update in Settings by ${session.email}: incorrect current password.`, { operation: "AUTH", riskLevel: "WATCH" });
         return jsonError("Current password is incorrect.", 400);
       }
       await prisma.user.update({
@@ -204,7 +205,11 @@ export async function POST(request: NextRequest) {
         "DIGITAL_SIGNATURE_UPDATED",
         "SchoolConfig",
         "default",
-        `Updated digital signature (${Object.keys(dataToSave).join(", ") || "none"}).`
+        `Updated digital signature (${Object.keys(dataToSave).join(", ") || "none"}).`,
+        {
+          operation: "UPDATE",
+          after: { updatedFields: Object.keys(dataToSave), role: session.role },
+        }
       );
       return jsonOk({
         principalSignature: session.role === "ADMIN" || session.role === "PRINCIPAL" ? config.principalSignature : undefined,
@@ -270,7 +275,12 @@ export async function POST(request: NextRequest) {
         "CLASS_PROMOTION",
         "Classroom",
         fromClassroomId,
-        `Promoted ${result.count} active students (${markGraduated ? "GRADUATED" : `to ${toClassroomId}`}).`
+        `Promoted ${result.count} active students (${markGraduated ? "GRADUATED" : `to ${toClassroomId}`}).`,
+        {
+          operation: "UPDATE",
+          before: { fromClassroomId },
+          after: { count: result.count, markGraduated, toClassroomId: markGraduated ? null : toClassroomId },
+        }
       );
       return jsonOk({ count: result.count });
     }
@@ -284,10 +294,12 @@ export async function POST(request: NextRequest) {
       const confirmText = String(body.confirmText || "").trim();
       const maxGrade = String(body.maxGrade || "ALL").trim();
       if (confirmText !== "RESET DEMO DATA") {
+        await recordAudit(session, "DEMO_RESET_DENIED", "Security", "default", `Rejected Reset Demo Data attempt by ${session.email}: confirmation phrase mismatch.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError('Type "RESET DEMO DATA" exactly to confirm database cleanup.', 400);
       }
       const adminUser = await prisma.user.findUnique({ where: { id: session.id } });
       if (!adminUser || !(await verifyPassword(password, adminUser.passwordHash))) {
+        await recordAudit(session, "DEMO_RESET_DENIED", "Security", "default", `Rejected Reset Demo Data attempt by ${session.email}: invalid admin password.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError("Admin password verification failed.", 403);
       }
 
@@ -560,7 +572,8 @@ export async function POST(request: NextRequest) {
         "STAFF_USER_CREATED",
         "User",
         user.id,
-        `Created ${role} account for ${name} (${email}).`
+        `Created ${role} account for ${name} (${email}).`,
+        { operation: "CREATE", after: { name, email, role } }
       );
       // Temporary password is shown once to the admin; the user must change it at first sign-in
       return jsonOk({ user, tempPassword }, 201);
@@ -572,7 +585,7 @@ export async function POST(request: NextRequest) {
       if (userId === session.id) {
         return jsonError("Cannot disable your own active admin account.", 400);
       }
-      const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+      const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, isActive: true } });
       if (!targetUser) return jsonError("User account not found.", 404);
       await prisma.user.update({ where: { id: userId }, data: { isActive } });
       await recordAudit(
@@ -580,7 +593,12 @@ export async function POST(request: NextRequest) {
         "USER_STATUS_CHANGED",
         "User",
         userId,
-        `Set user active status to ${isActive}.`
+        `Set ${targetUser.email} active status to ${isActive}.`,
+        {
+          operation: "UPDATE",
+          before: { email: targetUser.email, role: targetUser.role, isActive: targetUser.isActive },
+          after: { email: targetUser.email, role: targetUser.role, isActive },
+        }
       );
       return jsonOk({ ok: true });
     }

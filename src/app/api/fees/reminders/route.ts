@@ -235,7 +235,7 @@ export async function PATCH(request: NextRequest) {
   });
   if (!reminder) return jsonError("Reminder not found.", 404);
   if (reminder.deliveryStatus === "TO_SEND") {
-    await prisma.feeReminder.updateMany({
+    const upd = await prisma.feeReminder.updateMany({
       where: { id, deliveryStatus: "TO_SEND" },
       data: {
         deliveryStatus: "SENT_WHATSAPP",
@@ -243,6 +243,20 @@ export async function PATCH(request: NextRequest) {
         message: withCurrentFeeReminderMessage(reminder).message,
       },
     });
+    if (upd.count > 0) {
+      await recordAudit(
+        session,
+        "FEE_REMINDER_MARKED_SENT",
+        "FeeReminder",
+        id,
+        `Confirmed WhatsApp fee reminder delivered (${id}).`,
+        {
+          operation: "UPDATE",
+          before: { deliveryStatus: "TO_SEND" },
+          after: { deliveryStatus: "SENT_WHATSAPP", sentBy: session.name },
+        }
+      );
+    }
   }
   return jsonOk({ ok: true });
 }

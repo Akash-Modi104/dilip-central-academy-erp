@@ -21,6 +21,7 @@ import {
 import { AppShell } from "./AppShell";
 import { Badge } from "./Badge";
 import { downloadPdfTable } from "@/lib/download";
+import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser } from "@/lib/auth";
 
 interface AuditRow {
@@ -53,6 +54,8 @@ interface StaffSummaryRow {
   lastLoginAt: string | null;
   loginsToday: number;
   actionsToday: number;
+  viewsToday?: number;
+  exportsToday?: number;
   highRiskToday: number;
   failedLoginsToday: number;
   firstActivityAt: string | null;
@@ -139,9 +142,12 @@ export function AuditClient({ user }: { user: SessionUser }) {
     todayCount: 0,
     securityCount: 0,
     highRiskCount: 0,
+    exportCount: 0,
+    viewCount: 0,
   });
 
   // Stream filters
+  const [activityScope, setActivityScope] = useState<"important" | "exports" | "security" | "all">("important");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [entityFilter, setEntityFilter] = useState("ALL");
@@ -176,6 +182,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
     const params = new URLSearchParams({
       page: String(page),
       pageSize: "40",
+      scope: isAdmin ? activityScope : "important",
     });
     if (debounced) params.set("search", debounced);
     if (entityFilter !== "ALL") params.set("entity", entityFilter);
@@ -219,6 +226,8 @@ export function AuditClient({ user }: { user: SessionUser }) {
     fromDate,
     toDate,
     summaryDate,
+    isAdmin,
+    activityScope,
   ]);
 
   useEffect(() => {
@@ -255,6 +264,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
   }
 
   function clearFilters() {
+    setActivityScope("important");
     setSearch("");
     setDebounced("");
     setEntityFilter("ALL");
@@ -269,7 +279,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
     setPage(1);
   }
 
-  const csvParams = new URLSearchParams({ format: "csv" });
+  const csvParams = new URLSearchParams({ format: "csv", scope: isAdmin ? activityScope : "important" });
   if (debounced) csvParams.set("search", debounced);
   if (entityFilter !== "ALL") csvParams.set("entity", entityFilter);
   if (roleFilter !== "ALL") csvParams.set("role", roleFilter);
@@ -851,7 +861,15 @@ export function AuditClient({ user }: { user: SessionUser }) {
                       <div className="text-[11px] text-slate-500">{st.role} · {st.email}</div>
                     </td>
                     <td className="px-3 py-3 text-center font-bold text-indigo-700">{st.loginsToday}</td>
-                    <td className="px-3 py-3 text-center font-semibold text-slate-800">{st.actionsToday}</td>
+                    <td className="px-3 py-3 text-center">
+                      <div className="font-semibold text-slate-800">{st.actionsToday}</div>
+                      {(st.viewsToday || st.exportsToday) ? (
+                        <div className="text-[10px] text-slate-500">
+                          {st.exportsToday ? `${st.exportsToday} print/csv · ` : ""}
+                          {st.viewsToday || 0} views
+                        </div>
+                      ) : null}
+                    </td>
                     <td className="px-3 py-3 text-center">
                       {st.highRiskToday > 0 ? (
                         <Badge variant="rose">{st.highRiskToday}</Badge>
@@ -895,17 +913,34 @@ export function AuditClient({ user }: { user: SessionUser }) {
                     </td>
                     {canFilterOthers && (
                       <td className="px-3 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActorIdFilter(st.userId);
-                            setPage(1);
-                            setTab("stream");
-                          }}
-                          className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
-                        >
-                          See Activity →
-                        </button>
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivityScope("important");
+                              setActorIdFilter(st.userId);
+                              setPage(1);
+                              setTab("stream");
+                            }}
+                            className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                          >
+                            See Activity →
+                          </button>
+                          {isAdmin && (st.viewsToday || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivityScope("all");
+                                setActorIdFilter(st.userId);
+                                setPage(1);
+                                setTab("stream");
+                              }}
+                              className="text-[10px] font-medium text-slate-500 hover:text-indigo-700 hover:underline"
+                            >
+                              Full Trail ({st.actionsToday + (st.viewsToday || 0)}) →
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -920,6 +955,54 @@ export function AuditClient({ user }: { user: SessionUser }) {
       {tab === "stream" && (
         <>
           <div data-tour="audit-filters" className="mb-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            {isAdmin && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["important", "Key Actions & Changes", stats.todayCount],
+                      ["exports", "Downloads & Prints", stats.exportCount || 0],
+                      ["security", "Security & Blocked Access", stats.securityCount || 0],
+                      ["all", "Everything (All Views & Clicks)", (stats.viewCount || 0) + (stats.todayCount || 0)],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setActivityScope(id);
+                        setOpFilter("ALL");
+                        setPage(1);
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        activityScope === id
+                          ? id === "all"
+                            ? "bg-slate-900 text-white"
+                            : id === "security"
+                            ? "bg-rose-600 text-white"
+                            : "bg-indigo-600 text-white"
+                          : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {activityScope === "important" && (stats.viewCount || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivityScope("all");
+                      setPage(1);
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-indigo-700"
+                  >
+                    Also captured <strong>{stats.viewCount}</strong> page/profile views —{" "}
+                    <span className="font-semibold underline">Show Everything</span>
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative min-w-[220px] flex-1">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
@@ -968,7 +1051,9 @@ export function AuditClient({ user }: { user: SessionUser }) {
                 <option value="CREATE">New Entries &amp; Receipts</option>
                 <option value="UPDATE">Edits &amp; Approvals</option>
                 <option value="DELETE">Reversals, Voids &amp; Deletes</option>
-                <option value="EXPORT">Downloads &amp; Backups</option>
+                <option value="EXPORT">Downloads &amp; Prints</option>
+                <option value="SYSTEM">Backups &amp; System Jobs</option>
+                {isAdmin && <option value="VIEW">Page, Profile &amp; Ledger Views</option>}
               </select>
 
               <button
@@ -1126,7 +1211,9 @@ export function AuditClient({ user }: { user: SessionUser }) {
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
                             {log.actorRole}
                           </span>
-                          <Badge variant="indigo">{log.action.replace(/_/g, " ")}</Badge>
+                          <Badge variant={log.operation === "VIEW" ? "slate" : log.operation === "DELETE" ? "rose" : log.operation === "EXPORT" ? "amber" : "indigo"}>
+                            {log.action.replace(/_/g, " ")}
+                          </Badge>
                           <Badge variant="slate">{log.entity}</Badge>
                         </div>
 
@@ -1159,7 +1246,15 @@ export function AuditClient({ user }: { user: SessionUser }) {
                         {(log.beforeData || log.afterData) && (
                           <button
                             type="button"
-                            onClick={() => setInspectLog(log)}
+                            onClick={() => {
+                              setInspectLog(log);
+                              trackClientActivity({
+                                action: "AUDIT_DIFF_INSPECTED",
+                                entity: "AuditLog",
+                                entityId: log.id,
+                                details: `Inspected change diff for ${log.action} (${log.entity})`,
+                              });
+                            }}
                             className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
                           >
                             Compare Changes

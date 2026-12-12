@@ -24,6 +24,7 @@ export async function POST(request: NextRequest) {
 
     const user = await prisma.user.findUnique({ where: { id: session.id } });
     if (!user || !verifyPassword(currentPassword, user.passwordHash)) {
+      await recordAudit(session, "PASSWORD_CHANGE_FAILED", "User", session.id, `Failed password change by ${session.email}: incorrect current password.`, { operation: "AUTH", riskLevel: "WATCH" });
       return jsonError("Current password is incorrect.", 400);
     }
     if (currentPassword === newPassword) {

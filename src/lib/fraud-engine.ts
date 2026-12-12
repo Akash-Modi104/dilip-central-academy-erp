@@ -60,7 +60,20 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
       take: 200,
     }),
     prisma.auditLog.findMany({
-      where: { action: { in: ["LOGIN_FAILED", "ACCOUNT_LOCKED"] }, createdAt: { gte: since } },
+      where: {
+        action: {
+          in: [
+            "LOGIN_FAILED",
+            "ACCOUNT_LOCKED",
+            "LOGIN_RATE_LIMITED",
+            "LOGIN_BLOCKED_LOCKED",
+            "LOGIN_BLOCKED_DISABLED",
+            "DEMO_RESET_DENIED",
+            "BACKUP_RESTORE_FAILED",
+          ],
+        },
+        createdAt: { gte: since },
+      },
       orderBy: { createdAt: "desc" },
       take: 300,
     }),
@@ -232,7 +245,7 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
     }
 
     // RULE 5 (ANTI-ILLEGAL): Destructive Academic/Data Operations (Class/Subject/Student/Certificate Deletes, Full Data Exports)
-    if (/CLASSROOM_DELETED|STUDENT_DELETED|TC_REVOKED|DATA_EXPORT_ALL|DB_BACKUP_DOWNLOAD/.test(log.action)) {
+    if (/CLASSROOM_DELETED|STUDENT_DELETED|TC_REVOKED|DATA_EXPORT_ALL|DB_BACKUP_DOWNLOAD|SERVER_BACKUP_FILE_DOWNLOADED|PAYROLL_NEFT_CSV_EXPORTED/.test(log.action)) {
       pushAlert({
         alertKey: `DESTRUCTIVE:${log.id}`,
         ruleCode: "DESTRUCTIVE_OR_EXFILTRATION",
@@ -254,6 +267,28 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
       });
     }
 
+    if (log.action.endsWith("_REPRINT")) {
+      pushAlert({
+        alertKey: `REPRINT:${log.id}`,
+        ruleCode: "DUPLICATE_RECEIPT_OR_DOC_REPRINT",
+        category: "ANTI_FRAUD",
+        severity: "MEDIUM",
+        title: `Duplicate Print / Download: ${log.entityId || log.entity}`,
+        explanation: `${log.actorName} (${log.actorRole}) generated a duplicate copy — ${log.details}`,
+        actorId: log.actorId,
+        actorName: log.actorName,
+        actorRole: log.actorRole,
+        ipAddress: log.ipAddress,
+        systemName: log.systemName,
+        entity: log.entity,
+        entityId: log.entityId,
+        action: log.action,
+        changesSummary: log.changesSummary,
+        occurredAt: log.createdAt.toISOString(),
+        auditLogId: log.id,
+      });
+    }
+
     // RULE 6 (ANTI-ILLEGAL): Outside-School-Hours Financial / Administrative Mutations (9 PM – 6 AM IST)
     const istHour = (log.createdAt.getUTCHours() + 5 + (log.createdAt.getUTCMinutes() + 30 >= 60 ? 1 : 0)) % 24;
     if (
@@ -261,7 +296,8 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
       ["Invoice", "Payment", "ExpenseRecord", "PayrollRecord", "FeeStructure", "Refund", "CautionDeposit", "StudentProfile", "SchoolConfig"].includes(
         log.entity
       ) &&
-      log.operation !== "SYSTEM"
+      log.operation !== "SYSTEM" &&
+      log.operation !== "VIEW"
     ) {
       pushAlert({
         alertKey: `AFTERHRS:${log.id}`,
@@ -293,15 +329,17 @@ export async function runFraudDetectionEngine(lookbackDays = 30): Promise<{
     failByTarget.get(key)!.push(fl);
   }
   for (const [targetKey, rows] of failByTarget) {
-    const hasLockout = rows.some((r) => r.action === "ACCOUNT_LOCKED");
-    if (hasLockout || rows.length >= 3) {
+    const hasCriticalSecurity = rows.some((r) =>
+      ["ACCOUNT_LOCKED", "DEMO_RESET_DENIED", "BACKUP_RESTORE_FAILED", "LOGIN_BLOCKED_DISABLED"].includes(r.action)
+    );
+    if (hasCriticalSecurity || rows.length >= 3) {
       const latest = rows[0];
       pushAlert({
         alertKey: `BRUTE:${targetKey}:${new Date(latest.createdAt.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10)}`,
-        ruleCode: hasLockout ? "ACCOUNT_LOCKOUT_TRIGGERED" : "REPEATED_FAILED_LOGINS",
+        ruleCode: hasCriticalSecurity ? "ACCOUNT_LOCKOUT_TRIGGERED" : "REPEATED_FAILED_LOGINS",
         category: "ANTI_ILLEGAL",
-        severity: hasLockout ? "CRITICAL" : "HIGH",
-        title: `${hasLockout ? "Account Locked" : "Repeated Failed Login Attempts"} (${rows.length}x)`,
+        severity: hasCriticalSecurity ? "CRITICAL" : "HIGH",
+        title: `${latest.action.replace(/_/g, " ")} (${rows.length}x)`,
         explanation: `${latest.details} — ${rows.length} failed/lockout event(s) in lookback window.`,
         actorId: latest.entityId,
         actorName: latest.actorName,

@@ -22,6 +22,7 @@ import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { downloadCSV, downloadPdfTable } from "@/lib/download";
 import { formatDate } from "@/lib/format";
+import { trackClientActivity } from "@/lib/client-audit";
 import {
   REGISTER_MIGRATION_PLAN,
   parseRegisterOcrText,
@@ -203,6 +204,12 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       const text = res.data?.text || "";
       setRawText(text);
       const parsed = parseRegisterOcrText(text, registerType);
+      trackClientActivity({
+        action: "OCR_SCANNED",
+        entity: "RegisterScanBatch",
+        entityId: registerType,
+        details: `Ran local browser OCR on ${registerType} image (${sourceFile?.name || "scan"}): detected ${parsed.length} row(s).`,
+      });
       if (parsed.length > 0) {
         setRows(parsed);
         setBanner({

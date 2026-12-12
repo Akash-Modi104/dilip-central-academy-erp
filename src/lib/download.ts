@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { formatDate, numberToIndianWords } from "./format";
+import { trackClientActivity } from "./client-audit";
 
 export function inrPdf(amount: number): string {
   return (
@@ -219,6 +220,12 @@ export function downloadCSV(
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  trackClientActivity({
+    action: "CSV_DOWNLOADED",
+    entity: "ExportFile",
+    entityId: filename,
+    details: `Downloaded CSV "${filename.endsWith(".csv") ? filename : `${filename}.csv`}" (${rows.length} row(s))`,
+  });
 }
 
 export async function downloadPdfTable(opts: {
@@ -368,7 +375,14 @@ export async function downloadPdfTable(opts: {
   }
 
   drawFooterPages(doc, opts.schoolName || "Dilip Central Academy");
-  doc.save(opts.filename.endsWith(".pdf") ? opts.filename : `${opts.filename}.pdf`);
+  const outName = opts.filename.endsWith(".pdf") ? opts.filename : `${opts.filename}.pdf`;
+  doc.save(outName);
+  trackClientActivity({
+    action: "PDF_DOWNLOADED",
+    entity: "Document",
+    entityId: outName,
+    details: `Downloaded PDF "${opts.title}" (${outName}, ${opts.rows.length} row(s))`,
+  });
 }
 
 export interface FeeReceiptPdfOptions {
@@ -633,6 +647,12 @@ export async function downloadFeeReceiptPdf(opts: FeeReceiptPdfOptions) {
   });
 
   doc.save(`Fee_Receipt_${opts.receiptNo}.pdf`);
+  trackClientActivity({
+    action: "FEE_RECEIPT_DOWNLOADED",
+    entity: "Payment",
+    entityId: opts.receiptNo,
+    details: `Downloaded A4 Fee Receipt PDF ${opts.receiptNo} for ${opts.studentName} (${opts.admissionNo}) — ${inrPdf(received)}`,
+  });
 }
 
 /**
@@ -812,6 +832,12 @@ export async function downloadThermalFeeReceiptPdf(
   doc.text("Thank You! · Computer Verified Receipt", cx, y, { align: "center" });
 
   doc.save(`POS_${widthMm}mm_Receipt_${opts.receiptNo}.pdf`);
+  trackClientActivity({
+    action: "FEE_RECEIPT_DOWNLOADED",
+    entity: "Payment",
+    entityId: opts.receiptNo,
+    details: `Downloaded ${widthMm}mm POS Fee Receipt PDF ${opts.receiptNo} for ${opts.studentName} (${opts.admissionNo}) — ${inrPdf(received)}`,
+  });
 }
 
 function escHtml(v: unknown): string {
@@ -952,6 +978,12 @@ export async function printThermalFeeReceipt(
 
   iframe.contentWindow.focus();
   iframe.contentWindow.print();
+  trackClientActivity({
+    action: "POS_RECEIPT_PRINTED",
+    entity: "Payment",
+    entityId: opts.receiptNo,
+    details: `Printed ${widthMm}mm Thermal POS Receipt ${opts.receiptNo} for ${opts.studentName} (${opts.admissionNo}) — ${inrPdf(received)}`,
+  });
   setTimeout(() => {
     if (iframe.parentNode) document.body.removeChild(iframe);
   }, 4000);
@@ -1294,6 +1326,12 @@ export async function downloadReportCardPdf(opts: ReportCardPdfOptions) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   renderReportCardOnDoc(doc, crest, sigs.principalSignature, opts);
   doc.save(`Report_Card_${opts.studentName.replace(/\s+/g, "_")}.pdf`);
+  trackClientActivity({
+    action: "REPORT_CARD_PDF_DOWNLOADED",
+    entity: "Grade",
+    entityId: opts.admissionNo,
+    details: `Downloaded Report Card PDF for ${opts.studentName} (${opts.admissionNo}, ${opts.className})`,
+  });
 }
 
 export async function downloadBatchReportCardsPdf(
@@ -1307,7 +1345,14 @@ export async function downloadBatchReportCardsPdf(
     if (idx > 0) doc.addPage();
     renderReportCardOnDoc(doc, crest, sigs.principalSignature, item);
   });
-  doc.save(filename.endsWith(".pdf") ? filename : `${filename}.pdf`);
+  const outName = filename.endsWith(".pdf") ? filename : `${filename}.pdf`;
+  doc.save(outName);
+  trackClientActivity({
+    action: "REPORT_CARD_PDF_DOWNLOADED",
+    entity: "Grade",
+    entityId: outName,
+    details: `Downloaded Batch Report Cards PDF "${outName}" (${items.length} student(s))`,
+  });
 }
 
 export interface AdmitCardPdfOptions {
@@ -1524,6 +1569,12 @@ export async function downloadAdmitCardPdf(opts: AdmitCardPdfOptions) {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   renderAdmitCardOnDoc(doc, crest, sigs.principalSignature, opts);
   doc.save(`Admit_Card_${opts.studentName.replace(/\s+/g, "_")}.pdf`);
+  trackClientActivity({
+    action: "ADMIT_CARD_PDF_DOWNLOADED",
+    entity: "Exam",
+    entityId: opts.admissionNo || opts.studentName,
+    details: `Downloaded Admit Card PDF for ${opts.studentName} (${opts.admissionNo || opts.className}, ${opts.session})`,
+  });
 }
 
 export async function downloadBatchAdmitCardsPdf(
@@ -1537,7 +1588,14 @@ export async function downloadBatchAdmitCardsPdf(
     if (idx > 0) doc.addPage();
     renderAdmitCardOnDoc(doc, crest, sigs.principalSignature, item);
   });
-  doc.save(filename.endsWith(".pdf") ? filename : `${filename}.pdf`);
+  const outName = filename.endsWith(".pdf") ? filename : `${filename}.pdf`;
+  doc.save(outName);
+  trackClientActivity({
+    action: "ADMIT_CARD_PDF_DOWNLOADED",
+    entity: "Exam",
+    entityId: outName,
+    details: `Downloaded Batch Admit Cards PDF "${outName}" (${items.length} student(s))`,
+  });
 }
 
 export async function downloadCertificatePdf(opts: {
@@ -1681,6 +1739,12 @@ export async function downloadCertificatePdf(opts: {
   doc.text(`Principal (${opts.issuedByName})`, 168, 266, { align: "center" });
 
   doc.save(`${opts.type}_${opts.certificateNo.replace(/\//g, "-")}.pdf`);
+  trackClientActivity({
+    action: "CERTIFICATE_PDF_DOWNLOADED",
+    entity: "Certificate",
+    entityId: opts.certificateNo,
+    details: `Downloaded ${opts.type} Certificate PDF ${opts.certificateNo} for ${opts.studentName} (${opts.admissionNo})`,
+  });
 }
 
 export async function downloadPayslipPdf(opts: {
@@ -1868,6 +1932,12 @@ export async function downloadPayslipPdf(opts: {
   );
 
   doc.save(`Payslip_${opts.employeeId}_${opts.month}.pdf`);
+  trackClientActivity({
+    action: "PAYSLIP_PDF_DOWNLOADED",
+    entity: "PayrollRecord",
+    entityId: `${opts.employeeId}_${opts.month}`,
+    details: `Downloaded Payslip PDF for ${opts.staffName} (${opts.employeeId}, ${opts.month})`,
+  });
 }
 
 /**
@@ -1968,6 +2038,12 @@ export async function downloadFeeDemandSlipsPdf(opts: {
   });
 
   doc.save(`Fee_Demand_Slips_${opts.asOfDate}.pdf`);
+  trackClientActivity({
+    action: "PDF_DOWNLOADED",
+    entity: "Invoice",
+    entityId: `demand-slips-${opts.asOfDate}`,
+    details: `Downloaded 6-Up Fee Demand Slips PDF (${opts.slips.length} slip(s) as of ${opts.asOfDate})`,
+  });
 }
 
 /**
@@ -2081,6 +2157,12 @@ export async function downloadStudentIdCardsPdf(opts: {
   });
 
   doc.save(`Student_ID_Cards_${opts.session}.pdf`);
+  trackClientActivity({
+    action: "ID_CARDS_PDF_DOWNLOADED",
+    entity: "StudentProfile",
+    entityId: opts.session,
+    details: `Downloaded Student ID Cards PDF (${opts.students.length} student(s), session ${opts.session})`,
+  });
 }
 
 /**
@@ -2178,6 +2260,12 @@ export async function downloadTabulationRegisterPdf(opts: {
 
   drawFooterPages(doc, `${opts.schoolName} · Tabulation Register`);
   doc.save(`TR_Sheet_${opts.className.replace(/\s+/g, "_")}.pdf`);
+  trackClientActivity({
+    action: "TABULATION_PDF_DOWNLOADED",
+    entity: "Exam",
+    entityId: opts.className,
+    details: `Downloaded Tabulation Register (TR) PDF for ${opts.className} (${opts.session})`,
+  });
 }
 
 /**
@@ -2252,6 +2340,12 @@ export async function downloadNoticePdf(opts: {
   doc.text("Principal / School Seal", 190, 260, { align: "right" });
 
   doc.save(`Circular_${opts.title.slice(0, 28).replace(/[^A-Za-z0-9]+/g, "_")}.pdf`);
+  trackClientActivity({
+    action: "PDF_DOWNLOADED",
+    entity: "Announcement",
+    entityId: opts.title.slice(0, 60),
+    details: `Downloaded Notice Circular PDF "${opts.title}"`,
+  });
 }
 
 export async function downloadFamilyReceiptPdf(opts: {
@@ -2363,4 +2457,10 @@ export async function downloadFamilyReceiptPdf(opts: {
   doc.text("Authorised Cashier / Accountant", pageW - 14, y + 39, { align: "right" });
 
   doc.save(`Family_Receipt_${opts.familyBatchNo}.pdf`);
+  trackClientActivity({
+    action: "FAMILY_RECEIPT_DOWNLOADED",
+    entity: "Payment",
+    entityId: opts.familyBatchNo,
+    details: `Downloaded Consolidated Family Receipt PDF ${opts.familyBatchNo} (${opts.primaryStudent}, ${inrPdf(opts.totalAmount)})`,
+  });
 }

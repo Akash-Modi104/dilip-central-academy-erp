@@ -48,7 +48,20 @@ export async function GET() {
       return { ...iss, status: "OVERDUE", fineAmount: lateDays * 10, lateDays };
     });
     if (overdueIds.length) {
-      await prisma.libraryIssue.updateMany({ where: { id: { in: overdueIds } }, data: { status: "OVERDUE" } });
+      const upd = await prisma.libraryIssue.updateMany({
+        where: { id: { in: overdueIds }, status: { not: "OVERDUE" } },
+        data: { status: "OVERDUE" },
+      });
+      if (upd.count > 0) {
+        await recordAudit(
+          session,
+          "LIBRARY_ISSUES_MARKED_OVERDUE",
+          "LibraryIssue",
+          overdueIds[0] || null,
+          `Auto-flagged ${upd.count} borrowed book issue(s) as OVERDUE (₹10/day fine accruing).`,
+          { operation: "SYSTEM", after: { updatedCount: upd.count, issueIds: overdueIds.slice(0, 20) } }
+        );
+      }
     }
 
     return jsonOk({ books, issues: issuesWithFine, students });

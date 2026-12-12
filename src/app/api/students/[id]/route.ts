@@ -284,7 +284,18 @@ export async function DELETE(
       "STUDENT_DELETED",
       "StudentProfile",
       id,
-      `Removed student ${student.user.name} (${student.admissionNo})`
+      `Removed student ${student.user.name} (${student.admissionNo})`,
+      {
+        operation: "DELETE",
+        before: {
+          admissionNo: student.admissionNo,
+          name: student.user.name,
+          fatherName: student.fatherName,
+          classroomId: student.classroomId,
+          category: student.category,
+          enrollmentStatus: student.enrollmentStatus,
+        },
+      }
     );
     return jsonOk({ ok: true });
   } catch (err) {

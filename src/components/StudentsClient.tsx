@@ -17,6 +17,7 @@ import { Badge, statusVariant } from "./Badge";
 import { formatDate } from "@/lib/format";
 import { downloadPdfTable, downloadStudentIdCardsPdf } from "@/lib/download";
 import { parseStudentImportCsv } from "@/lib/student-import";
+import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser } from "@/lib/auth";
 
 interface StudentRow {
@@ -976,7 +977,15 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setSelected(s)}
+                          onClick={() => {
+                            setSelected(s);
+                            trackClientActivity({
+                              action: "STUDENT_PROFILE_VIEWED",
+                              entity: "StudentProfile",
+                              entityId: s.id,
+                              details: `Opened profile details for ${s.user.name} (${s.admissionNo})`,
+                            });
+                          }}
                           className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                         >
                           <Eye className="h-3.5 w-3.5" />

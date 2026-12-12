@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
     const ip = clientIp(request.headers);
 
     if (!rateLimit(`forgot:${ip}`, 5, 60 * 60 * 1000) || !rateLimit(`forgot:${email}`, 3, 60 * 60 * 1000)) {
+      await recordAudit(null, "PASSWORD_RESET_RATE_LIMITED", "User", null, `Blocked rate-limited password reset request (${email || "empty"}) from ${ip}.`, { operation: "AUTH", riskLevel: "WATCH" });
       return jsonError("Too many reset requests. Please try again in an hour.", 429);
     }
 
@@ -28,10 +29,18 @@ export async function POST(request: NextRequest) {
         : "Email delivery is not set up yet. Please ask the school admin to generate a password reset link for you.",
     };
 
-    if (!email || !mailConfigured()) return jsonOk(generic);
+    if (!email || !mailConfigured()) {
+      if (email) {
+        await recordAudit(null, "PASSWORD_RESET_PROBE", "User", null, `Password reset requested for ${email} from ${ip} (mail disabled).`, { operation: "AUTH", riskLevel: "NORMAL" });
+      }
+      return jsonOk(generic);
+    }
 
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user || !user.isActive || isProtectedDemoAccount(email)) return jsonOk(generic);
+    if (!user || !user.isActive || isProtectedDemoAccount(email)) {
+      await recordAudit(null, "PASSWORD_RESET_PROBE", "User", user?.id ?? null, `Password reset ignored for ${email} from ${ip} (${!user ? "unknown email" : !user.isActive ? "inactive account" : "protected demo account"}).`, { operation: "AUTH", riskLevel: "WATCH" });
+      return jsonOk(generic);
+    }
 
     // One live link at a time
     await prisma.passwordResetToken.updateMany({

@@ -28,8 +28,10 @@ import {
   HelpCircle,
   ScrollText,
   ScanText,
+  Activity,
 } from "lucide-react";
 import { ProductTour } from "./ProductTour";
+import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser, UserRole } from "@/lib/auth";
 
 interface NavItem {
@@ -160,6 +162,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: Settings,
     roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
+  {
+    href: "/health",
+    label: "API & System Health",
+    icon: Activity,
+    roles: ["ADMIN"],
+  },
 ];
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -189,6 +197,17 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const visibleNav = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
+
+  // Record page navigation automatically for Admin complete-trail auditability
+  useEffect(() => {
+    trackClientActivity({
+      action: "PAGE_VIEW",
+      entity: "Navigation",
+      entityId: pathname,
+      details: `Viewed ${title} (${pathname})`,
+      path: pathname,
+    });
+  }, [pathname, title]);
 
   // Silent session keep-alive: renews sliding cookie during long shifts without interrupting the user
   useEffect(() => {

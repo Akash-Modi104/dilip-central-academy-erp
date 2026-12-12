@@ -23,7 +23,10 @@ export async function GET(request: NextRequest) {
   }
   const token = request.nextUrl.searchParams.get("token") || "";
   const rec = await findValidToken(token);
-  if (!rec) return jsonError("This reset link is invalid or has expired. Ask for a new one.", 400);
+  if (!rec) {
+    await recordAudit(null, "PASSWORD_RESET_INVALID_TOKEN", "User", null, `Invalid/expired password reset token checked from ${clientIp(request.headers)}.`, { operation: "AUTH", riskLevel: "WATCH" });
+    return jsonError("This reset link is invalid or has expired. Ask for a new one.", 400);
+  }
   const [local, domain] = rec.user.email.split("@");
   return jsonNoStore({ valid: true, email: `${local.slice(0, 2)}***@${domain}`, name: rec.user.name });
 }
@@ -39,7 +42,10 @@ export async function POST(request: NextRequest) {
     const newPassword = String(body.newPassword || "");
 
     const rec = await findValidToken(token);
-    if (!rec) return jsonError("This reset link is invalid or has expired. Ask for a new one.", 400);
+    if (!rec) {
+      await recordAudit(null, "PASSWORD_RESET_INVALID_TOKEN", "User", null, `Rejected password reset attempt with invalid/expired token from ${clientIp(request.headers)}.`, { operation: "AUTH", riskLevel: "WATCH" });
+      return jsonError("This reset link is invalid or has expired. Ask for a new one.", 400);
+    }
 
     const policy = passwordPolicyError(newPassword, rec.user.email);
     if (policy) return jsonError(policy, 400);

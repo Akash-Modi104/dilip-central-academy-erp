@@ -74,6 +74,7 @@ async function POST_(request: NextRequest) {
         const limit = cfg?.accountantExpenseLimit ?? 5000;
         const receiptTotal = r2(payment.amount + payment.advanceCredited);
         if (receiptTotal > limit) {
+          await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Payment", paymentId, `Blocked ACCOUNTANT receipt reversal (${payment.receiptNo}, Rs.${receiptTotal}) exceeding limit Rs.${limit}.`, { operation: "AUTH", riskLevel: "HIGH" });
           return jsonError(`Accountant limit: reversing receipts above ₹${limit} requires Owner / Admin approval.`, 403);
         }
       }
@@ -121,7 +122,12 @@ async function POST_(request: NextRequest) {
         "PAYMENT_REVERSED",
         "Payment",
         paymentId,
-        `Reversed receipt ${payment.receiptNo} (Rs.${r2(payment.amount + payment.advanceCredited)}): ${reason}`
+        `Reversed receipt ${payment.receiptNo} (Rs.${r2(payment.amount + payment.advanceCredited)}): ${reason}`,
+        {
+          operation: "DELETE",
+          before: { receiptNo: payment.receiptNo, status: payment.status, amount: payment.amount, method: payment.method },
+          after: { receiptNo: payment.receiptNo, status: "REVERSED", reverseReason: reason },
+        }
       );
       return jsonOk({ ok: true });
     }
@@ -138,7 +144,18 @@ async function POST_(request: NextRequest) {
       }
       if (body.action === "clear_cheque") {
         await prisma.payment.update({ where: { id: paymentId }, data: { chequeStatus: "CLEARED" } });
-        await recordAudit(session, "CHEQUE_CLEARED", "Payment", paymentId, `Marked cheque ${payment.chequeNo || payment.receiptNo} as CLEARED.`);
+        await recordAudit(
+          session,
+          "CHEQUE_CLEARED",
+          "Payment",
+          paymentId,
+          `Marked cheque ${payment.chequeNo || payment.receiptNo} as CLEARED.`,
+          {
+            operation: "UPDATE",
+            before: { receiptNo: payment.receiptNo, chequeNo: payment.chequeNo, chequeStatus: "PENDING" },
+            after: { receiptNo: payment.receiptNo, chequeNo: payment.chequeNo, chequeStatus: "CLEARED" },
+          }
+        );
         return jsonOk({ ok: true });
       }
       await prisma.$transaction(async (tx) => {
@@ -157,7 +174,12 @@ async function POST_(request: NextRequest) {
         "CHEQUE_BOUNCED",
         "Payment",
         paymentId,
-        `Cheque ${payment.chequeNo || ""} on ${payment.receiptNo} bounced: Rs.${payment.amount} reversed (no extra charge).`
+        `Cheque ${payment.chequeNo || ""} on ${payment.receiptNo} bounced: Rs.${payment.amount} reversed (no extra charge).`,
+        {
+          operation: "DELETE",
+          before: { receiptNo: payment.receiptNo, chequeNo: payment.chequeNo, chequeStatus: "PENDING", amount: payment.amount },
+          after: { receiptNo: payment.receiptNo, chequeNo: payment.chequeNo, chequeStatus: "BOUNCED", amount: 0 },
+        }
       );
       return jsonOk({ ok: true });
     }
@@ -201,8 +223,17 @@ async function POST_(request: NextRequest) {
         const updatedInvoice = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
         return { payment, invoice: updatedInvoice };
       });
-      await recordAudit(session, "ADVANCE_CREDIT_APPLIED", "Payment", result.payment.id,
-        `Used Rs.${usable} from advance wallet on ${invoice.invoiceNo} (${result.payment.receiptNo}).`);
+      await recordAudit(
+        session,
+        "ADVANCE_CREDIT_APPLIED",
+        "Payment",
+        result.payment.id,
+        `Used Rs.${usable} from advance wallet on ${invoice.invoiceNo} (${result.payment.receiptNo}).`,
+        {
+          operation: "CREATE",
+          after: { receiptNo: result.payment.receiptNo, invoiceNo: invoice.invoiceNo, amount: usable, method: "ADVANCE_CREDIT" },
+        }
+      );
       return jsonOk(result, 201);
     }
 
@@ -456,7 +487,11 @@ async function POST_(request: NextRequest) {
         studentId,
         `Collected Rs.${result.totalPaid} for ${result.settled.length} month(s) [${result.settled
           .map((s) => s.month)
-          .join(", ")}] for ${student.user.name}.`
+          .join(", ")}] for ${student.user.name}.`,
+        {
+          operation: "CREATE",
+          after: { studentName: student.user.name, receiptNo: result.settled[0].receiptNo, totalPaid: result.totalPaid, months: result.settled.map((s) => s.month) },
+        }
       );
 
       return jsonOk(
@@ -607,7 +642,11 @@ async function POST_(request: NextRequest) {
         "FAMILY_PAYMENT_COLLECTED",
         "Payment",
         primaryStudentId,
-        `Family checkout ${res.familyBatchNo} for ${primary.user.name}'s household: Rs.${amount} across ${res.createdPayments.length} invoice(s) via ${method}.`
+        `Family checkout ${res.familyBatchNo} for ${primary.user.name}'s household: Rs.${amount} across ${res.createdPayments.length} invoice(s) via ${method}.`,
+        {
+          operation: "CREATE",
+          after: { familyBatchNo: res.familyBatchNo, amount, method, receiptsCount: res.createdPayments.length, excessCredited: res.excessCredited },
+        }
       );
       return jsonOk(res, 201);
     }
@@ -732,7 +771,11 @@ async function POST_(request: NextRequest) {
         "MULTI_INVOICE_PAYMENT",
         "Payment",
         studentId,
-        `Collected Rs.${amount} via ${method} across ${receipts.createdPayments.length} invoice(s).`
+        `Collected Rs.${amount} via ${method} across ${receipts.createdPayments.length} invoice(s).`,
+        {
+          operation: "CREATE",
+          after: { amount, method, receiptsCount: receipts.createdPayments.length, excessCredited: receipts.excessCredited },
+        }
       );
       return jsonOk(receipts, 201);
     }
@@ -841,7 +884,12 @@ async function POST_(request: NextRequest) {
       result.payment.id,
       `Recorded Rs.${appliedAmount} via ${method} (${result.payment.receiptNo}) for ${invoice.invoiceNo}${
         excessAmount > 0 ? ` (+Rs.${excessAmount} advance credit)` : ""
-      }.`
+      }.`,
+      {
+        operation: "CREATE",
+        before: { invoiceNo: invoice.invoiceNo, paidAmount: invoice.paidAmount, status: invoice.status },
+        after: { receiptNo: result.payment.receiptNo, paidAmount: result.invoice.paidAmount, status: result.invoice.status, amount: appliedAmount, excessAmount, method },
+      }
     );
 
     return jsonOk(result, 201);

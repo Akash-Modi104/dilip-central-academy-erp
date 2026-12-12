@@ -10,7 +10,7 @@ if [[ ${1:-} == nobuild ]]; then
   shift
 fi
 if (( $# > 1 )); then
-  printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|pdfs|suite10k|suite20k|fresh20k]\n' "$0" >&2
+  printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|pdfs|suite10k|suite20k|fresh20k|ui]\n' "$0" >&2
   exit 2
 fi
 if [[ "${1:-}" == pdfs ]]; then
@@ -25,7 +25,8 @@ case "${1:-e2e}" in
   modules) suite=tests/all-module-scenarios.mjs ;;
   suite10k|suite20k) suite=tests/suite-10k.mjs ;;
   fresh20k) suite=tests/suite-fresh-20k.mjs ;;
-  *) printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|pdfs|suite10k|suite20k|fresh20k]\n' "$0" >&2; exit 2 ;;
+  ui) suite=tests/ui-e2e.mjs ;;
+  *) printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|pdfs|suite10k|suite20k|fresh20k|ui]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ $build == false && ! -f .next/BUILD_ID ]]; then
   printf 'No production build found. Run %s without nobuild first.\n' "$0" >&2

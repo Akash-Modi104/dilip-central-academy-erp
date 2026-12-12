@@ -34,9 +34,13 @@ export async function GET(request: NextRequest) {
 
     // Accountant and librarian use the student search box, not the full register (personal data).
     if (session.role === "ACCOUNTANT" || session.role === "LIBRARIAN") {
+      await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Security", null, `Blocked ${session.role} from reading full Student Register.`, { operation: "AUTH", riskLevel: "HIGH" });
       return jsonError("You don't have access to the student register.", 403);
     }
-    if (format === "csv" && session.role !== "ADMIN" && session.role !== "PRINCIPAL") return jsonError("Only the Principal or System Admin can export the register.", 403);
+    if (format === "csv" && session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
+      await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Security", null, `Blocked ${session.role} from exporting Student Register CSV.`, { operation: "AUTH", riskLevel: "HIGH" });
+      return jsonError("Only the Principal or System Admin can export the register.", 403);
+    }
 
     const where: Record<string, unknown> = {};
 
@@ -134,6 +138,14 @@ export async function GET(request: NextRequest) {
           s.rteQuota ? "YES" : "NO",
           s.enrollmentStatus,
         ])
+      );
+      await recordAudit(
+        session,
+        "STUDENT_REGISTRY_CSV_EXPORTED",
+        "StudentProfile",
+        null,
+        `Exported Student Registry CSV (${students.length} student record(s)${classroomId ? `, classroom=${classroomId}` : ""}${search ? `, search="${search}"` : ""}).`,
+        { operation: "EXPORT" }
       );
       return new NextResponse(csv, {
         status: 200,

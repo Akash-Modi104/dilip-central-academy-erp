@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession, SessionUser, UserRole } from "./auth";
+import { recordAudit } from "./audit";
 
 export function jsonOk<T>(data: T, status = 200) {
   return NextResponse.json(data, { status });
@@ -53,7 +54,17 @@ export async function parseJsonBody(
   | { body: null; errorResponse: NextResponse }
 > {
   const csrfErr = assertSameOrigin(request);
-  if (csrfErr) return { body: null, errorResponse: csrfErr };
+  if (csrfErr) {
+    void recordAudit(
+      null,
+      "CROSS_ORIGIN_BLOCKED",
+      "Security",
+      null,
+      `Blocked cross-origin request (${request.headers.get("origin") || request.headers.get("referer") || "unknown"}).`,
+      { operation: "AUTH", riskLevel: "HIGH" }
+    );
+    return { body: null, errorResponse: csrfErr };
+  }
 
   const contentLen = Number(request.headers.get("content-length") || 0);
   if (Number.isFinite(contentLen) && contentLen > MAX_JSON_BODY_BYTES) {
@@ -108,6 +119,14 @@ export async function requireSession(
     };
   }
   if (allowedRoles && !allowedRoles.includes(session.role)) {
+    await recordAudit(
+      session,
+      "UNAUTHORIZED_ACCESS",
+      "Security",
+      null,
+      `Blocked ${session.role} (${session.email}) from accessing route requiring [${allowedRoles.join(", ")}].`,
+      { operation: "AUTH", riskLevel: "HIGH" }
+    );
     return {
       session: null,
       errorResponse: jsonError("Forbidden for your role.", 403),

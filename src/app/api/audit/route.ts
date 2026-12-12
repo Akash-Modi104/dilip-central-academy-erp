@@ -41,6 +41,7 @@ export async function GET(request: NextRequest) {
     const systemFilter = (sp.get("system") || "").trim().slice(0, 80);
     const from = (sp.get("from") || "").trim();
     const to = (sp.get("to") || "").trim();
+    const scope = (sp.get("scope") || "important").trim().toLowerCase();
     const summaryDate = isISODate(sp.get("summaryDate") || "") ? String(sp.get("summaryDate")) : todayISO();
     const format = sp.get("format") || "";
     const page = Math.max(1, parseInt(sp.get("page") || "1", 10) || 1);
@@ -83,6 +84,23 @@ export async function GET(request: NextRequest) {
       if (ipFilter) andConditions.push({ ipAddress: { contains: ipFilter } });
       if (systemFilter) andConditions.push({ systemName: { contains: systemFilter } });
     }
+    if (!operation || operation === "ALL") {
+      if (session.role !== "ADMIN" || scope === "important") {
+        andConditions.push({ operation: { not: "VIEW" } });
+      } else if (scope === "exports") {
+        andConditions.push({ operation: "EXPORT" });
+      } else if (scope === "security") {
+        andConditions.push({
+          OR: [
+            { operation: "AUTH" },
+            { riskLevel: { in: ["HIGH", "WATCH"] } },
+            { action: { contains: "BACKUP" } },
+            { action: { contains: "RESTORE" } },
+          ],
+        });
+      }
+      // scope === "all" includes every action including PAGE_VIEW / record views
+    }
     if (search) {
       andConditions.push({
         OR: [
@@ -119,6 +137,8 @@ export async function GET(request: NextRequest) {
       todayCount,
       securityCount,
       highRiskCount,
+      viewCount,
+      exportCount,
       dayLogs,
       staffUsers,
       schoolConfig,
@@ -140,6 +160,7 @@ export async function GET(request: NextRequest) {
       prisma.auditLog.count({
         where: {
           ...(Object.keys(roleScopeWhere).length > 0 ? roleScopeWhere : {}),
+          operation: { not: "VIEW" },
           createdAt: { gte: new Date(`${todayISO()}T00:00:00.000+05:30`) },
         },
       }),
@@ -154,6 +175,8 @@ export async function GET(request: NextRequest) {
             { action: { contains: "BACKUP" } },
             { action: { contains: "RESTORE" } },
             { action: { contains: "SIGNATURE" } },
+            { action: { contains: "UNAUTHORIZED" } },
+            { action: { contains: "DENIED" } },
           ],
         },
       }),
@@ -161,6 +184,18 @@ export async function GET(request: NextRequest) {
         where: {
           ...(Object.keys(roleScopeWhere).length > 0 ? roleScopeWhere : {}),
           riskLevel: "HIGH",
+        },
+      }),
+      prisma.auditLog.count({
+        where: {
+          ...(Object.keys(roleScopeWhere).length > 0 ? roleScopeWhere : {}),
+          operation: "VIEW",
+        },
+      }),
+      prisma.auditLog.count({
+        where: {
+          ...(Object.keys(roleScopeWhere).length > 0 ? roleScopeWhere : {}),
+          operation: "EXPORT",
         },
       }),
       prisma.auditLog.findMany({
@@ -172,6 +207,7 @@ export async function GET(request: NextRequest) {
           actorId: true,
           actorName: true,
           actorRole: true,
+          operation: true,
           action: true,
           entityId: true,
           ipAddress: true,
@@ -226,6 +262,14 @@ export async function GET(request: NextRequest) {
               ]
         )
       );
+      await recordAudit(
+        session,
+        "AUDIT_LOG_CSV_EXPORTED",
+        "AuditLog",
+        null,
+        `Exported Activity Log CSV (${logs.length} row(s), scope=${scope}).`,
+        { operation: "EXPORT" }
+      );
       return new NextResponse(csv, {
         status: 200,
         headers: {
@@ -244,6 +288,8 @@ export async function GET(request: NextRequest) {
       lastLoginAt: string | null;
       loginsToday: number;
       actionsToday: number;
+      viewsToday: number;
+      exportsToday: number;
       highRiskToday: number;
       failedLoginsToday: number;
       firstActivityAt: string | null;
@@ -263,6 +309,8 @@ export async function GET(request: NextRequest) {
         lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
         loginsToday: 0,
         actionsToday: 0,
+        viewsToday: 0,
+        exportsToday: 0,
         highRiskToday: 0,
         failedLoginsToday: 0,
         firstActivityAt: null,
@@ -282,7 +330,12 @@ export async function GET(request: NextRequest) {
       }
       if (!dl.actorId || !byUser.has(dl.actorId)) continue;
       const s = byUser.get(dl.actorId)!;
-      s.actionsToday += 1;
+      if (dl.operation === "VIEW") {
+        s.viewsToday += 1;
+      } else {
+        s.actionsToday += 1;
+      }
+      if (dl.operation === "EXPORT") s.exportsToday += 1;
       if (dl.action === "LOGIN") s.loginsToday += 1;
       if (dl.riskLevel === "HIGH") s.highRiskToday += 1;
       const iso = dl.createdAt.toISOString();
@@ -366,7 +419,8 @@ export async function GET(request: NextRequest) {
       stats: {
         totalFiltered: total,
         todayCount,
-        ...(isAdminViewer ? { securityCount, highRiskCount } : {}),
+        exportCount,
+        ...(isAdminViewer ? { securityCount, highRiskCount, viewCount } : {}),
       },
     });
   } catch (err) {

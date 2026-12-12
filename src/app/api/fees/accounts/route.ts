@@ -58,7 +58,7 @@ async function cashInHandBefore(date: string): Promise<number> {
 }
 
 export async function GET(request: NextRequest) {
-  const { errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
+  const { session, errorResponse } = await requireSession(["ADMIN", "ACCOUNTANT"]);
   if (errorResponse) return errorResponse;
   const q = request.nextUrl.searchParams;
   const view = q.get("view") || "daybook";
@@ -273,6 +273,14 @@ export async function GET(request: NextRequest) {
         const split = splitByHead(paid, inv.items, inv.category);
         return t + (split.TUITION || 0);
       }, 0));
+      await recordAudit(
+        session,
+        "STUDENT_STATEMENT_VIEWED",
+        "Invoice",
+        studentId,
+        `Viewed Annual Ledger Statement for ${student.user.name} (${student.admissionNo}, ${from} to ${to}).`,
+        { operation: "VIEW" }
+      );
       return jsonOk({
         school: cfg ? { name: cfg.schoolName, address: cfg.address, session: cfg.academicSession } : null,
         student: { name: student.user.name, admissionNo: student.admissionNo, className: student.classroom?.name || "—", fatherName: student.fatherName },
@@ -306,6 +314,14 @@ export async function GET(request: NextRequest) {
         prisma.refund.findMany({ where: { kind: "WALLET_REFUND", createdAt: { gte: dayStart(from), lte: dayEnd(to) } } }),
       ]);
       const xml = buildTallyXml(payments, expenses, refunds);
+      await recordAudit(
+        session,
+        "TALLY_XML_EXPORTED",
+        "Invoice",
+        null,
+        `Exported Tally XML Vouchers (${from} to ${to}: ${payments.length} receipts, ${expenses.length} expenses, ${refunds.length} refunds).`,
+        { operation: "EXPORT" }
+      );
       return new NextResponse(xml, {
         headers: {
           "Content-Type": "application/xml; charset=utf-8",
@@ -683,6 +699,7 @@ async function POST_(request: NextRequest) {
           _sum: { amount: true },
         });
         if (r2((todayRefunds._sum.amount || 0) + amount) > limit) {
+          await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Refund", studentId, `Blocked ACCOUNTANT refund Rs.${amount} exceeding daily limit Rs.${limit}.`, { operation: "AUTH", riskLevel: "HIGH" });
           return jsonError(`Cumulative refunds above Rs.${limit} for a student must be approved by the Owner / Admin.`, 403);
         }
       }
@@ -703,7 +720,14 @@ async function POST_(request: NextRequest) {
         });
       });
       if (!done) return jsonError("The student's advance balance is less than this amount.", 400);
-      await recordAudit(session, "REFUND_ISSUED", "Refund", done.id, `Refund ${refundNo}: Rs.${amount} by ${method} — ${reason}`);
+      await recordAudit(
+        session,
+        "REFUND_ISSUED",
+        "Refund",
+        done.id,
+        `Refund ${refundNo}: Rs.${amount} by ${method} — ${reason}`,
+        { operation: "UPDATE", after: { refundNo, studentId, amount, method, reason } }
+      );
       return jsonOk({ refund: done }, 201);
     }
 
@@ -739,7 +763,14 @@ async function POST_(request: NextRequest) {
         return d;
       });
       if (!dep) return jsonError("No undeposited cash or cheque receipts up to that date.", 400);
-      await recordAudit(session, "BANK_DEPOSIT_CREATED", "BankDeposit", dep.id, `Deposit ${depositNo}: Cash Rs.${dep.cashAmount}${dep.chequeAmount ? `, Cheques Rs.${dep.chequeAmount}` : ""} to ${bankName}.`);
+      await recordAudit(
+        session,
+        "BANK_DEPOSIT_CREATED",
+        "BankDeposit",
+        dep.id,
+        `Deposit ${depositNo}: Cash Rs.${dep.cashAmount}${dep.chequeAmount ? `, Cheques Rs.${dep.chequeAmount}` : ""} to ${bankName}.`,
+        { operation: "CREATE", after: { depositNo, bankName, cashAmount: dep.cashAmount, chequeAmount: dep.chequeAmount, depositDate } }
+      );
       return jsonOk({ deposit: dep }, 201);
     }
 
@@ -755,7 +786,14 @@ async function POST_(request: NextRequest) {
         await tx.bankDeposit.delete({ where: { id } });
         return u.count;
       });
-      await recordAudit(session, "BANK_DEPOSIT_DELETED", "BankDeposit", id, `Cancelled deposit slip ${dep.depositNo}; released ${unlinked} receipt(s).`);
+      await recordAudit(
+        session,
+        "BANK_DEPOSIT_DELETED",
+        "BankDeposit",
+        id,
+        `Cancelled deposit slip ${dep.depositNo}; released ${unlinked} receipt(s).`,
+        { operation: "DELETE", before: { depositNo: dep.depositNo, bankName: dep.bankName, cashAmount: dep.cashAmount, chequeAmount: dep.chequeAmount }, after: { deleted: true, releasedReceipts: unlinked } }
+      );
       return jsonOk({ ok: true, releasedReceipts: unlinked });
     }
 
@@ -764,7 +802,14 @@ async function POST_(request: NextRequest) {
       const existingDep = await prisma.bankDeposit.findUnique({ where: { id } });
       if (!existingDep) return jsonError("Deposit slip not found.", 404);
       const dep = await prisma.bankDeposit.update({ where: { id }, data: { reconciled: Boolean(body.reconciled) } });
-      await recordAudit(session, "BANK_DEPOSIT_RECONCILED", "BankDeposit", id, `${dep.depositNo} marked ${dep.reconciled ? "seen in bank statement" : "not yet in bank statement"}.`);
+      await recordAudit(
+        session,
+        "BANK_DEPOSIT_RECONCILED",
+        "BankDeposit",
+        id,
+        `${dep.depositNo} marked ${dep.reconciled ? "seen in bank statement" : "not yet in bank statement"}.`,
+        { operation: "UPDATE", before: { depositNo: existingDep.depositNo, reconciled: existingDep.reconciled }, after: { depositNo: dep.depositNo, reconciled: dep.reconciled } }
+      );
       return jsonOk({ deposit: dep });
     }
 

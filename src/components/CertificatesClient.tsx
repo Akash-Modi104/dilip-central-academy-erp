@@ -9,6 +9,7 @@ import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
 import { formatDate } from "@/lib/format";
 import { downloadCertificatePdf } from "@/lib/download";
+import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser } from "@/lib/auth";
 
 interface Certificate {
@@ -295,7 +296,15 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
             <div className="no-print mb-4 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  trackClientActivity({
+                    action: "CERTIFICATE_PRINTED",
+                    entity: "Certificate",
+                    entityId: preview.certificateNo,
+                    details: `Printed ${preview.type} Certificate ${preview.certificateNo} (${preview.student.user.name})`,
+                  });
+                  window.print();
+                }}
                 className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 <Printer className="h-3.5 w-3.5" /> Print Official Copy

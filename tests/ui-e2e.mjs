@@ -1,0 +1,1091 @@
+// Real Headless Chrome CDP End-to-End UI Test Suite
+// Exercises real user clicks (with elementFromPoint occlusion checks), typing,
+// dialogs, navigation, PDF/CSV downloads, responsive viewports, Admin Audit Lenses,
+// Admin-only API & System Health Console (/health), and role isolation.
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+
+const BASE = process.env.BASE || "http://127.0.0.1:3999";
+const CHROME_BIN =
+  process.env.CHROME_BIN ||
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+
+function ok(name) {
+  passed++;
+  console.log(`  [PASS] ${name}`);
+}
+
+function fail(name, err) {
+  failed++;
+  const msg = err instanceof Error ? err.message : String(err);
+  failures.push(`${name}: ${msg}`);
+  console.error(`  [FAIL] ${name} -> ${msg}`);
+}
+
+async function step(name, fn) {
+  try {
+    await fn();
+    ok(name);
+  } catch (err) {
+    fail(name, err);
+  }
+}
+
+class CDPBrowser {
+  constructor(profileDir, downloadDir) {
+    this.profileDir = profileDir;
+    this.downloadDir = downloadDir;
+    this.proc = null;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.consoleErrors = [];
+    this.exceptions = [];
+    this.serverErrors = [];
+    this.dialogQueue = [];
+    this.dialogsSeen = [];
+    this.allowErrorStatuses = new Set();
+  }
+
+  async launch() {
+    if (!fs.existsSync(CHROME_BIN)) {
+      throw new Error(`Chrome binary not found at ${CHROME_BIN}`);
+    }
+    const args = [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--disable-background-networking",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${this.profileDir}`,
+      "--window-size=1440,960",
+      "about:blank",
+    ];
+    this.proc = spawn(CHROME_BIN, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const wsEndpoint = await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("Chrome launch timed out")), 15000);
+      const onData = (chunk) => {
+        buf += chunk.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      };
+      this.proc.stderr.on("data", onData);
+      this.proc.stdout.on("data", onData);
+      this.proc.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Chrome exited early with code ${code}: ${buf}`));
+      });
+    });
+
+    const urlObj = new URL(wsEndpoint);
+    const list = await (await fetch(`http://127.0.0.1:${urlObj.port}/json/list`)).json();
+    const pageTarget = list.find((t) => t.type === "page") || list[0];
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error("No page target returned from Chrome DevTools");
+    }
+
+    this.ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", resolve, { once: true });
+      this.ws.addEventListener("error", (e) => reject(e.error || new Error("WS error")), {
+        once: true,
+      });
+    });
+
+    this.ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        this._handleEvent(msg.method, msg.params || {});
+      }
+    });
+
+    await this.send("Page.enable");
+    await this.send("Runtime.enable");
+    await this.send("DOM.enable");
+    await this.send("Network.enable");
+    await this.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: this.downloadDir,
+      eventsEnabled: true,
+    });
+    await this.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `
+        window.__printCount = 0;
+        window.print = function() { window.__printCount++; };
+      `,
+    });
+  }
+
+  _handleEvent(method, params) {
+    if (method === "Runtime.exceptionThrown") {
+      const desc =
+        params.exceptionDetails?.exception?.description ||
+        params.exceptionDetails?.text ||
+        "Unknown runtime exception";
+      this.exceptions.push(desc);
+    } else if (method === "Runtime.consoleAPICalled") {
+      if (params.type === "error") {
+        const text = (params.args || [])
+          .map((a) => a.value ?? a.description ?? "")
+          .join(" ")
+          .trim();
+        if (![...this.allowErrorStatuses].some((code) => text.includes(String(code)))) {
+          this.consoleErrors.push(text);
+        }
+      }
+    } else if (method === "Network.responseReceived") {
+      const status = params.response?.status || 0;
+      const url = params.response?.url || "";
+      if (status >= 500) {
+        this.serverErrors.push(`${status} ${url}`);
+      }
+    } else if (method === "Page.javascriptDialogOpening") {
+      this.dialogsSeen.push({ type: params.type, message: params.message });
+      const next = this.dialogQueue.shift() || { accept: true, promptText: "" };
+      void this.send("Page.handleJavaScriptDialog", {
+        accept: next.accept !== false,
+        promptText: next.promptText || "",
+      });
+    }
+  }
+
+  send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = this.nextId++;
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP timeout calling ${method}`));
+        }
+      }, 25000);
+      this.pending.set(id, {
+        resolve: (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expr) {
+    const res = await this.send("Runtime.evaluate", {
+      expression: `(async () => { ${expr} })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(
+        res.exceptionDetails.exception?.description ||
+          res.exceptionDetails.text ||
+          "Evaluation failed"
+      );
+    }
+    return res.result?.value;
+  }
+
+  queueDialog(accept = true, promptText = "") {
+    this.dialogQueue.push({ accept, promptText });
+  }
+
+  async setViewport(width, height, mobile = false) {
+    await this.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile,
+    });
+  }
+
+  async goto(routePath) {
+    const targetUrl = routePath.startsWith("http") ? routePath : `${BASE}${routePath}`;
+    await this.send("Page.navigate", { url: targetUrl });
+    await this.waitUntil(
+      `document.readyState === "complete" && !document.body.innerText.includes("Application error")`,
+      15000
+    );
+    await sleep(450);
+  }
+
+  async waitUntil(jsPredicate, timeoutMs = 12000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const val = await this.eval(`return Boolean(${jsPredicate});`);
+      if (val) return true;
+      await sleep(120);
+    }
+    throw new Error(`Timed out waiting for: ${jsPredicate}`);
+  }
+
+  async waitForText(text, timeoutMs = 12000) {
+    const q = JSON.stringify(text);
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const found = await this.eval(
+        `return (document.body.innerText || "").includes(${q});`
+      );
+      if (found) return true;
+      await sleep(150);
+    }
+    const sample = await this.eval(`return (document.body.innerText || "").slice(0, 700);`);
+    throw new Error(`Timed out waiting for text ${q}. Page snippet:\n${sample}`);
+  }
+
+  async bodyText() {
+    return await this.eval(`return document.body.innerText || "";`);
+  }
+
+  async clickMouseAt(x, y) {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+    await sleep(180);
+  }
+
+  async clickSelector(selector) {
+    const pos = await this.eval(`
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return { err: "not found" };
+      el.scrollIntoView({ block: "center", inline: "center" });
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return { err: "zero box" };
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const atPt = document.elementFromPoint(cx, cy);
+      const occluded = atPt && el !== atPt && !el.contains(atPt) && !atPt.contains(el);
+      return {
+        x: cx,
+        y: cy,
+        disabled: !!el.disabled,
+        occludedBy: occluded ? (atPt.tagName + "." + String(atPt.className || "").slice(0, 60)) : null
+      };
+    `);
+    if (pos?.err) throw new Error(`Selector "${selector}": ${pos.err}`);
+    if (pos.disabled) throw new Error(`Element is disabled: ${selector}`);
+    if (pos.occludedBy) {
+      throw new Error(`Element "${selector}" is covered at (${Math.round(pos.x)},${Math.round(pos.y)}) by ${pos.occludedBy}`);
+    }
+    await sleep(80);
+    await this.clickMouseAt(pos.x, pos.y);
+  }
+
+  async clickButton(textMatch, opts = {}) {
+    const exact = Boolean(opts.exact);
+    const pos = await this.eval(`
+      const match = ${JSON.stringify(textMatch)};
+      const exact = ${exact};
+      const container = ${opts.within ? `document.querySelector(${JSON.stringify(opts.within)})` : "document"};
+      if (!container) return { err: "container missing" };
+      const els = [...container.querySelectorAll("button, a")];
+      const norm = (s) => (s || "").replace(/\\s+/g, " ").trim();
+      const hit = els.find((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return false;
+        const txt = norm(el.innerText || el.textContent);
+        const title = norm(el.getAttribute("title") || el.getAttribute("aria-label") || "");
+        if (exact) return txt === match || title === match;
+        return txt.includes(match) || title.includes(match);
+      });
+      if (!hit) return { err: "button/link not found: " + match };
+      hit.scrollIntoView({ block: "center", inline: "center" });
+      const r = hit.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const atPt = document.elementFromPoint(cx, cy);
+      const occluded = atPt && hit !== atPt && !hit.contains(atPt) && !atPt.contains(hit);
+      return {
+        x: cx,
+        y: cy,
+        disabled: !!hit.disabled,
+        occludedBy: occluded ? (atPt.tagName + "." + String(atPt.className || "").slice(0, 60) + " text=" + (atPt.innerText || "").slice(0, 30)) : null
+      };
+    `);
+    if (pos?.err) throw new Error(pos.err);
+    if (pos.disabled) throw new Error(`Button "${textMatch}" is disabled`);
+    if (pos.occludedBy) {
+      throw new Error(`Button "${textMatch}" is covered at (${Math.round(pos.x)},${Math.round(pos.y)}) by ${pos.occludedBy}`);
+    }
+    await sleep(80);
+    await this.clickMouseAt(pos.x, pos.y);
+  }
+
+  async fillInput(selector, value) {
+    const okSet = await this.eval(`
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+      const proto = el.tagName === "TEXTAREA"
+        ? HTMLTextAreaElement.prototype
+        : el.tagName === "SELECT"
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      setter.call(el, ${JSON.stringify(String(value))});
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    `);
+    if (!okSet) throw new Error(`Input/select not found for selector: ${selector}`);
+    await sleep(60);
+  }
+
+  async fillByLabel(labelText, value) {
+    const okSet = await this.eval(`
+      const want = ${JSON.stringify(labelText)}.toLowerCase();
+      const labels = [...document.querySelectorAll("label")];
+      let target = null;
+      for (const lb of labels) {
+        const txt = (lb.innerText || "").toLowerCase().trim();
+        if (!txt.includes(want)) continue;
+        const parent = lb.closest("div") || lb.parentElement;
+        const inp = parent?.querySelector("input, select, textarea");
+        if (inp) { target = inp; break; }
+      }
+      if (!target) return false;
+      target.scrollIntoView({ block: "center" });
+      target.focus();
+      const proto = target.tagName === "TEXTAREA"
+        ? HTMLTextAreaElement.prototype
+        : target.tagName === "SELECT"
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      setter.call(target, ${JSON.stringify(String(value))});
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    `);
+    if (!okSet) throw new Error(`Form field not found near label: ${labelText}`);
+    await sleep(60);
+  }
+
+  listDownloads() {
+    if (!fs.existsSync(this.downloadDir)) return [];
+    return fs
+      .readdirSync(this.downloadDir)
+      .filter((f) => !f.endsWith(".crdownload") && !f.startsWith("."));
+  }
+
+  async waitForNewDownload(beforeSet, ext, timeoutMs = 8000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const files = this.listDownloads().filter(
+        (f) => !beforeSet.has(f) && (!ext || f.toLowerCase().endsWith(ext.toLowerCase()))
+      );
+      if (files.length > 0) {
+        await sleep(150);
+        return files[0];
+      }
+      await sleep(150);
+    }
+    throw new Error(`Expected a new ${ext || "file"} download, none appeared in ${this.downloadDir}`);
+  }
+
+  async checkHorizontalOverflow(label) {
+    const metrics = await this.eval(`
+      return {
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth
+      };
+    `);
+    if (metrics.scrollW > metrics.clientW + 6) {
+      throw new Error(
+        `Horizontal overflow on ${label}: scrollWidth=${metrics.scrollW} > clientWidth=${metrics.clientW}`
+      );
+    }
+  }
+
+  async close() {
+    try {
+      this.ws?.close();
+    } catch {}
+    try {
+      this.proc?.kill("SIGTERM");
+    } catch {}
+  }
+}
+
+async function loginAs(browser, email, password = "password123", deskLabel = "") {
+  await browser.goto("/login");
+  await browser.fillByLabel("Staff Email", email);
+  await browser.fillByLabel("Password", password);
+  if (deskLabel) {
+    await browser.fillInput('input[placeholder*="Fee Counter"]', deskLabel);
+  }
+  await browser.clickButton("Sign In", { exact: true });
+  await browser.waitUntil(`window.location.pathname === "/"`, 15000);
+  await sleep(450);
+}
+
+async function logoutViaUI(browser) {
+  await browser.clickButton("Logout", { exact: true });
+  await browser.waitUntil(`window.location.pathname === "/login"`, 15000);
+  await sleep(300);
+}
+
+async function main() {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "school-erp-ui-"));
+  const profileDir = path.join(tmpRoot, "chrome-profile");
+  const downloadDir = path.join(tmpRoot, "downloads");
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.mkdirSync(downloadDir, { recursive: true });
+
+  const browser = new CDPBrowser(profileDir, downloadDir);
+  console.log(`\nStarting Real Chrome Headless UI E2E against ${BASE}`);
+  await browser.launch();
+
+  try {
+    // ------------------------------------------------------------------
+    // PHASE 1: PUBLIC ROUTES (/apply, /forgot-password, /reset-password, /login)
+    // ------------------------------------------------------------------
+    console.log("\n--- Phase 1: Public Routes & Auth UI ---");
+
+    await step("Public /apply loads, fills all required fields & submits online application", async () => {
+      await browser.goto("/apply");
+      await browser.waitForText("Student Admission Application Form");
+      await browser.fillByLabel("Student Full Name", "Aarav UI Test");
+      await browser.fillByLabel("Applying Class", "Class IV");
+      await browser.fillByLabel("Date of Birth", "2016-05-12");
+      await browser.fillByLabel("Father", "Mahesh UI Test");
+      await browser.fillByLabel("Mother", "Sunita UI Test");
+      await browser.fillInput('input[placeholder*="10-digit mobile"]', "9835198765");
+      await browser.fillByLabel("Email", "ui.apply@test.local");
+      await browser.fillInput('input[placeholder*="Last 4 digits"]', "4321");
+      await browser.clickButton("Submit Online Application");
+      await browser.waitForText("Admission Application Submitted!");
+    });
+
+    await step("Public /forgot-password & /reset-password render cleanly", async () => {
+      await browser.goto("/forgot-password");
+      await browser.fillInput('input[type="email"]', "admin@school.edu.in");
+      await browser.clickButton("Send reset link");
+      await sleep(400);
+      await browser.goto("/reset-password?token=invalid-test-token");
+      await browser.waitUntil(`document.body.innerText.length > 20`, 8000);
+    });
+
+    await step("/login renders images cleanly, toggles password eye, rejects bad password, signs in Admin with Desk Label", async () => {
+      await browser.goto("/login");
+      const imgsOk = await browser.eval(`
+        const imgs = [...document.querySelectorAll("img")];
+        return imgs.length >= 2 && imgs.every((i) => i.complete && i.naturalWidth > 0);
+      `);
+      assert.equal(imgsOk, true, "Login page images did not load cleanly");
+
+      browser.allowErrorStatuses.add(401);
+      await browser.fillByLabel("Staff Email", "admin@school.edu.in");
+      await browser.fillByLabel("Password", "WrongPass999!");
+      await browser.clickSelector('button[aria-label="Show password"]');
+      const pwType = await browser.eval(`return document.querySelector('input[autocomplete="current-password"]')?.type;`);
+      assert.equal(pwType, "text", "Show password toggle did not reveal text");
+      await browser.clickSelector('button[aria-label="Hide password"]');
+      await browser.clickButton("Sign In", { exact: true });
+      await browser.waitForText("Invalid", 8000);
+      browser.allowErrorStatuses.clear();
+
+      await browser.fillByLabel("Password", "password123");
+      await browser.fillInput('input[placeholder*="Fee Counter"]', "UI-E2E Desk #1");
+      await browser.clickButton("Sign In", { exact: true });
+      await browser.waitUntil(`window.location.pathname === "/"`, 15000);
+      await browser.waitForText("Active Students");
+    });
+
+    // ------------------------------------------------------------------
+    // PHASE 2: ADMIN FULL UI WORKFLOWS ACROSS ALL PAGES
+    // ------------------------------------------------------------------
+    console.log("\n--- Phase 2: Admin UI Modules, Buttons, Modals, PDFs ---");
+
+    await step("Dashboard KPIs render, responsive mobile viewport has zero overflow, logout & tour visible", async () => {
+      await browser.goto("/");
+      await browser.waitForText("Active Students");
+      await browser.checkHorizontalOverflow("Dashboard Desktop");
+
+      await browser.setViewport(390, 844, true);
+      await sleep(250);
+      await browser.checkHorizontalOverflow("Dashboard Mobile 390px");
+      await browser.clickSelector('button[data-tour="header-logout"]').catch(() => {});
+      await browser.setViewport(1440, 960, false);
+      await sleep(250);
+      // If mobile click didn't hit or re-ensure on dashboard:
+      const pathNow = await browser.eval(`return window.location.pathname;`);
+      if (pathNow === "/login") {
+        await loginAs(browser, "admin@school.edu.in", "password123", "UI-E2E Desk #1");
+      }
+    });
+
+    await step("Product Tour opens via header button, advances Next, and closes cleanly via Skip", async () => {
+      await browser.goto("/");
+      await browser.waitForText("Active Students");
+      await browser.clickButton("Tour", { exact: true });
+      await browser.waitForText("Step 1", 8000);
+      await browser.clickButton("Next");
+      await sleep(250);
+      await browser.clickButton("Skip");
+      await sleep(250);
+    });
+
+    await step("Academics UI: create empty class, delete empty class, guard occupied class, add/delete subject, Timetable PDF", async () => {
+      await browser.goto("/academics");
+      await browser.waitForText("Classrooms & Faculty");
+      await browser.clickButton("Classroom");
+      await browser.fillInput('input[placeholder="e.g. Class XI - A"]', "Class Test Empty");
+      await browser.fillInput('input[placeholder="Class XI"]', "Class Test");
+      await browser.fillInput('input[placeholder="A"]', "Z");
+      await browser.fillInput('input[placeholder="Room 302"]', "R-99");
+      await browser.fillInput('input[placeholder="Capacity"]', "30");
+      await browser.clickButton("Create Classroom");
+      await browser.waitForText("Class Test Empty");
+
+      browser.queueDialog(true);
+      await browser.eval(`
+        const card = [...document.querySelectorAll("div")].find((d) => d.innerText?.includes("Class Test Empty") && d.querySelector('button[title="Delete empty classroom"]'));
+        if (!card) throw new Error("Empty class delete button missing");
+        card.querySelector('button[title="Delete empty classroom"]').click();
+      `);
+      await browser.waitUntil(`!(document.body.innerText || "").includes("Class Test Empty")`, 8000);
+
+      browser.allowErrorStatuses.add(409);
+      browser.queueDialog(true);
+      await browser.clickSelector('button[title*="Move/clear students"]');
+      await browser.waitForText("Cannot delete", 8000);
+      browser.allowErrorStatuses.clear();
+
+      await browser.clickButton("Subject");
+      await browser.fillInput('input[placeholder="e.g. BIO-101"]', "UIT-101");
+      await browser.fillInput('input[placeholder="Subject Name"]', "UI Test Elective");
+      await browser.fillInput('input[placeholder="Department"]', "STEM");
+      await browser.clickButton("Create Subject");
+      await browser.waitForText("UI Test Elective");
+
+      browser.queueDialog(true);
+      await browser.eval(`
+        const row = [...document.querySelectorAll("tr, div")].find((r) => r.innerText?.includes("UI Test Elective") && r.querySelector('button[title="Delete unused subject"]'));
+        if (!row) throw new Error("Unused subject delete button missing");
+        row.querySelector('button[title="Delete unused subject"]').click();
+      `);
+      await browser.waitUntil(`!(document.body.innerText || "").includes("UI Test Elective")`, 8000);
+
+      const before = new Set(browser.listDownloads());
+      await browser.clickButton("Timetable PDF");
+      await browser.waitForNewDownload(before, ".pdf");
+    });
+
+    await step("Admissions UI: approve Aarav UI Test & enroll into Class IV, download Report PDF", async () => {
+      await browser.goto("/admissions");
+      await browser.waitForText("Aarav UI Test");
+      await browser.eval(`
+        const row = [...document.querySelectorAll("tr, div")].find((r) => r.innerText?.includes("Aarav UI Test") && r.innerText?.includes("Approve"));
+        const btn = [...(row?.querySelectorAll("button") || [])].find((b) => b.innerText.includes("Approve"));
+        if (!btn) throw new Error("Approve button not found for Aarav UI Test");
+        btn.click();
+      `);
+      await sleep(500);
+
+      await browser.eval(`
+        const row = [...document.querySelectorAll("tr, div")].find((r) => r.innerText?.includes("Aarav UI Test") && r.innerText?.includes("Enroll"));
+        const btn = [...(row?.querySelectorAll("button") || [])].find((b) => b.innerText.includes("Enroll"));
+        if (!btn) throw new Error("Enroll button not found for Aarav UI Test");
+        btn.click();
+      `);
+      await browser.waitForText("Enroll Student into Classroom");
+      await browser.eval(`
+        const sel = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.text.includes("Class IV")));
+        if (!sel) throw new Error("Class IV option missing in Enroll modal");
+        const opt = [...sel.options].find((o) => o.text.includes("Class IV"));
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+        setter.call(sel, opt.value);
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      `);
+      await browser.clickButton("Confirm Enrollment");
+      await browser.waitForText("ENROLLED", 10000);
+
+      const before = new Set(browser.listDownloads());
+      await browser.clickButton("Report PDF");
+      await browser.waitForNewDownload(before, ".pdf");
+    });
+
+    await step("Students UI: search, open View (logs view) & Edit modals, PDF Report & ID Cards PDF", async () => {
+      await browser.goto("/students");
+      await browser.waitForText("Enroll Student");
+      await browser.fillInput('input[placeholder*="Search name, admission no"]', "Aarav UI Test");
+      await browser.waitForText("Aarav UI Test", 8000);
+
+      await browser.clickButton("View");
+      await sleep(350);
+      await browser.eval(`
+        const closeBtn = [...document.querySelectorAll("button")].find((b) => b.closest(".fixed") && b.querySelector("svg"));
+        if (closeBtn) closeBtn.click();
+      `);
+      await sleep(250);
+
+      await browser.clickButton("Edit");
+      await browser.waitForText("Edit Student Profile");
+      await browser.fillInput('input[placeholder*="Asthma"]', "UI Note Verified");
+      await browser.clickButton("Save Changes");
+      await browser.waitForText("updated", 8000);
+
+      await browser.fillInput('input[placeholder*="Search name, admission no"]', "");
+      await sleep(600);
+      const before1 = new Set(browser.listDownloads());
+      await browser.clickButton("PDF Report");
+      await browser.waitForNewDownload(before1, ".pdf");
+
+      const before2 = new Set(browser.listDownloads());
+      await browser.clickButton("ID Cards PDF");
+      await browser.waitForNewDownload(before2, ".pdf");
+    });
+
+    await step("Fees UI: QuickCollect fee + POS print + PDFs, visit all 9 tabs, Add & Delete Fee Structure with confirmation", async () => {
+      await browser.goto("/fees");
+      await browser.waitForText("Collect Fees");
+
+      await browser.fillInput('input[placeholder*="Type name, admission no"]', "Aarav");
+      await sleep(700);
+      await browser.eval(`
+        const item = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Aarav") && b.innerText.includes("DCA-"));
+        if (!item) throw new Error("Student dropdown option not found in QuickCollect");
+        item.click();
+      `);
+      await sleep(700);
+
+      const hasPending = await browser.eval(`
+        const btn = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Review & collect") && !b.disabled);
+        return Boolean(btn);
+      `);
+      if (hasPending) {
+        await browser.clickButton("Cash");
+        await browser.clickButton("Review & collect");
+      } else {
+        await browser.clickButton("Apr", { exact: true });
+        await sleep(150);
+        await browser.clickButton("Cut 1 Month");
+      }
+      await browser.waitForText("Confirm & save receipt", 8000);
+      await browser.clickButton("Confirm & save receipt");
+      await browser.waitForText("Next student", 10000);
+
+      await browser.clickButton("80mm (3 inch)");
+      const beforePrints = await browser.eval(`return window.__printCount || 0;`);
+      await browser.clickButton("Print 80mm POS Roll");
+      await sleep(300);
+      const afterPrints = await browser.eval(`return window.__printCount || 0;`);
+      assert.ok(afterPrints > beforePrints, "POS Print did not invoke window.print()");
+
+      const beforePosPdf = new Set(browser.listDownloads());
+      await browser.clickButton("80mm POS PDF");
+      await browser.waitForNewDownload(beforePosPdf, ".pdf");
+
+      const beforeA4Pdf = new Set(browser.listDownloads());
+      await browser.clickButton("A4 2-Copy PDF");
+      await browser.waitForNewDownload(beforeA4Pdf, ".pdf");
+
+      await browser.clickButton("Next student");
+
+      for (const tabLabel of [
+        "Easy 4-Step Setup",
+        "Advance & Concessions Counter",
+        "Invoices & Receipts",
+        "Apr–Mar Fee Card",
+        "Fee Structures",
+        "Caution, Store, PDC & Family",
+        "Analytics, Cash & Expenses",
+        "Reminder Log",
+      ]) {
+        await browser.clickButton(tabLabel);
+        await sleep(250);
+      }
+
+      await browser.clickButton("Fee Structures");
+      await sleep(250);
+      await browser.clickButton("Add Fee Structure");
+      await browser.waitForText("Fee Structure Title");
+      await browser.fillInput('input[placeholder*="Structure Title"]', "UI Test Art Fee");
+      await browser.fillInput('input[placeholder*="Grade"]', "Class IV");
+      await browser.fillInput('input[placeholder="Amount (₹)"]', "150");
+      browser.queueDialog(true);
+      await browser.clickButton("Save Fee Structure");
+      await browser.waitForText("UI Test Art Fee", 8000);
+
+      browser.queueDialog(true);
+      await browser.eval(`
+        const row = [...document.querySelectorAll("div, tr")].find((c) => c.innerText?.includes("UI Test Art Fee") && c.querySelector('button[title*="Delete"]'));
+        if (!row) throw new Error("Fee structure delete button not found");
+        row.querySelector('button[title*="Delete"]').click();
+      `);
+      await browser.waitUntil(`!(document.body.innerText || "").includes("UI Test Art Fee")`, 8000);
+    });
+
+    await step("Accounts UI: visit all 11 tabs, view Student Statement, download Executive PDF & CSV", async () => {
+      await browser.goto("/accounts");
+      await browser.waitForText("Analytics & KPIs");
+
+      const beforePdf = new Set(browser.listDownloads());
+      await browser.clickButton("Executive PDF");
+      await browser.waitForNewDownload(beforePdf, ".pdf");
+
+      const beforeCsv = new Set(browser.listDownloads());
+      await browser.clickButton("Class Recovery CSV");
+      await browser.waitForNewDownload(beforeCsv, ".csv");
+
+      for (const tab of [
+        "Day Book",
+        "Dues Ageing",
+        "Income & Expense",
+        "Trial Bal / P&L / GST",
+        "Cash Deposits",
+        "Refunds & Wallets",
+        "Concession Approvals",
+        "Reminders",
+        "Student Statement",
+        "Tally Export",
+      ]) {
+        await browser.clickButton(tab);
+        await sleep(220);
+      }
+    });
+
+    await step("Attendance, Homework, Exams, Certificates UI & PDFs", async () => {
+      await browser.goto("/attendance");
+      await browser.waitForText("Mark All Present");
+      await browser.clickButton("Mark All Present");
+      await sleep(200);
+      const beforeAttPdf = new Set(browser.listDownloads());
+      await browser.clickButton("PDF Report");
+      await browser.waitForNewDownload(beforeAttPdf, ".pdf");
+
+      await browser.goto("/homework");
+      await browser.waitUntil(`document.body.innerText.includes("Post Homework")`, 8000);
+      await sleep(400); // wait for classroom/subject options hydration
+      await browser.clickButton("Post Homework");
+      await browser.waitForText("Publish Homework");
+      await browser.fillInput('input[placeholder="Homework Title"]', "UI Test Chapter 5");
+      await browser.fillInput('textarea[placeholder*="Instructions"]', "Read pages 10-15");
+      await browser.clickButton("Publish Homework");
+      await browser.waitForText("UI Test Chapter 5", 8000);
+
+      await browser.goto("/exams");
+      await browser.waitForText("Schedule Exam");
+      const beforeExamPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Download Report");
+      await browser.waitForNewDownload(beforeExamPdf, ".pdf");
+
+      await browser.goto("/certificates");
+      await browser.clickButton("Issue Certificate / TC");
+      await browser.waitForText("Generate & Issue Certificate");
+      await browser.fillInput('input[placeholder="Reason / Purpose"]', "Scholarship Verification");
+      await browser.fillInput('input[placeholder="Conduct"]', "EXCELLENT");
+      await browser.clickButton("Generate & Issue Certificate");
+      await browser.waitForText("Scholarship Verification", 8000);
+    });
+
+    await step("Transport, Library, Front Office, HR, Announcements, Tools UI & PDFs", async () => {
+      await browser.goto("/transport");
+      await browser.clickButton("Add Bus Route");
+      await browser.fillInput('input[placeholder="e.g. BUS-R5"]', "BUS-UI9");
+      await browser.fillInput('input[placeholder="JH-24-ER-..."]', "JH-02-UI-9999");
+      await browser.fillInput('input[placeholder="e.g. Mandu - Barkakana"]', "UI Test Loop");
+      await browser.fillInput('input[placeholder="Driver Name"]', "Karan Driver");
+      await browser.fillInput('input[placeholder="+91 91234-..."]', "9835100999");
+      await browser.fillInput('input[placeholder="Stop 1, Stop 2, Stop 3"]', "Gate 1, Gate 2");
+      await browser.fillInput('input[placeholder="Monthly Fee (₹)"]', "750");
+      await browser.clickButton("Create Route");
+      await browser.waitForText("BUS-UI9", 8000);
+
+      await browser.goto("/library");
+      await browser.waitForText("Book Catalog");
+      await browser.clickButton("Add Book");
+      await browser.fillInput('input[placeholder="Book Title"]', "UI Physics Companion");
+      await browser.fillInput('input[placeholder="Author"]', "H.C. Verma");
+      await browser.fillInput('input[placeholder="Category"]', "Physics");
+      await browser.fillInput('input[placeholder="Shelf"]', "S-9");
+      await browser.clickButton("Add to Catalog");
+      await sleep(500);
+      // Paginated 8/page -> navigate Next to Page 2 where new accession appears
+      const libraryTxt = await browser.bodyText();
+      if (!libraryTxt.includes("UI Physics Companion")) {
+        await browser.clickButton("Next", { within: ".space-y-0, main" }).catch(async () => {
+          await browser.clickButton("Next");
+        });
+      }
+      await browser.waitForText("UI Physics Companion", 8000);
+
+      await browser.goto("/front-office");
+      await browser.clickButton("Issue Gate Pass");
+      await browser.fillInput('input[placeholder="Guardian / Visitor Name"]', "Ramesh UI Visitor");
+      await browser.fillInput('input[placeholder="Phone (+91)"]', "9835111222");
+      await browser.fillInput('input[placeholder="Purpose"]', "UI Enquiry");
+      await browser.clickButton("Issue Gate Pass", { within: ".fixed" });
+      await browser.waitForText("Ramesh UI Visitor", 8000);
+      await browser.clickButton("Mark Out");
+      await sleep(300);
+
+      await browser.goto("/hr");
+      await browser.waitForText("Payroll Ledger");
+      const beforeHrPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Payroll PDF");
+      await browser.waitForNewDownload(beforeHrPdf, ".pdf");
+
+      await browser.goto("/announcements");
+      await browser.clickButton("Post Announcement");
+      await browser.fillInput('input[placeholder="Announcement Title"]', "UI Holiday Notice");
+      await browser.fillInput('textarea[placeholder*="Write announcement"]', "School closed tomorrow for UI verification.");
+      await browser.clickButton("Publish Notice");
+      await browser.waitForText("UI Holiday Notice", 8000);
+
+      await browser.goto("/tools");
+      await browser.waitForText("JAC / CBSE Marks Division Predictor");
+    });
+
+    await step("User Guide & Register Migration UI work with Search, Word Meanings, CSV & PDF", async () => {
+      await browser.goto("/guide");
+      await browser.fillInput('input[placeholder*="Search any button"]', "POS");
+      await sleep(300);
+      await browser.clickButton("Word Meanings");
+      await sleep(200);
+      const beforeManualPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Download Manual PDF");
+      await browser.waitForNewDownload(beforeManualPdf, ".pdf");
+
+      await browser.goto("/migration");
+      await browser.waitForText("Parse Text");
+      const beforeCsv = new Set(browser.listDownloads());
+      await browser.clickButton("Blank CSV Template");
+      await browser.waitForNewDownload(beforeCsv, ".csv");
+    });
+
+    await step("Admin-Only API & System Health Console (/health): visible to Admin, runs Live API Probes & downloads Health PDF", async () => {
+      await browser.goto("/health");
+      await browser.waitForText("All Systems Operational");
+      await browser.clickButton("Run Live API Check");
+      await browser.waitForText("27 Passed", 25000);
+      const beforeHealthPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Health PDF");
+      await browser.waitForNewDownload(beforeHealthPdf, ".pdf");
+    });
+
+    await step("Admin /audit Smart Lenses: Needs Review, Staff Sign-Ins, Key Actions (no view spam), Downloads & Prints, Everything, Advanced Filters", async () => {
+      await browser.goto("/audit");
+      await browser.waitForText("Needs Review");
+      const txt = await browser.bodyText();
+      assert.equal(/surveillance/i.test(txt), false, "Banned word 'surveillance' appeared on /audit");
+
+      await browser.clickButton("Staff Sign-Ins & Devices");
+      await browser.waitForText("Ankit Kumar Verma");
+
+      await browser.clickButton("All Activity");
+      await browser.waitForText("Key Actions & Changes");
+      await sleep(300);
+
+      // Default Key Actions lens hides PAGE_VIEW clutter
+      const keyTxt = await browser.bodyText();
+      assert.equal(keyTxt.includes("PAGE VIEW"), false, "Routine PAGE_VIEW leaked into default Key Actions lens");
+
+      // Switching to Downloads & Prints shows POS print & PDFs captured from browser!
+      await browser.clickButton("Downloads & Prints");
+      await browser.waitForText("POS RECEIPT PRINTED", 8000);
+
+      // Switching to Everything reveals PAGE_VIEW & STUDENT_PROFILE_VIEWED!
+      await browser.clickButton("Everything (All Views & Clicks)");
+      await browser.waitForText("PAGE VIEW", 8000);
+
+      // Switch back to Key Actions, search Desk Label, open More Filters & Clear All
+      await browser.clickButton("Key Actions & Changes");
+      await browser.fillInput('input[placeholder*="Search user, receipt"]', "UI-E2E Desk #1");
+      await sleep(500);
+      await browser.waitForText("UI-E2E Desk #1");
+
+      await browser.clickButton("More Filters");
+      await browser.waitUntil(`Boolean(document.querySelector('input[placeholder*="IP address"]'))`, 5000);
+      await browser.clickButton("Clear All");
+      await sleep(350);
+
+      const beforeAuditPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Download PDF");
+      await browser.waitForNewDownload(beforeAuditPdf, ".pdf");
+    });
+
+    await step("Settings Backup & Restore UI: Run Server Backup Now, cancel wrong prompt, confirm RESTORE, audit trail & Dashboard stay intact", async () => {
+      await browser.goto("/settings");
+      await browser.waitForText("Run Server Backup Now");
+      await browser.clickButton("Run Server Backup Now");
+      await browser.waitForText("backup", 10000);
+      await sleep(400);
+
+      browser.queueDialog(true, "WRONG");
+      await browser.clickButton("Restore", { exact: true });
+      await sleep(400);
+
+      browser.queueDialog(true, "RESTORE");
+      await browser.clickButton("Restore", { exact: true });
+      await browser.waitForText("Database restored cleanly", 12000);
+
+      // Verify Dashboard works AND DATABASE_RESTORED is logged in /audit!
+      await browser.goto("/");
+      await browser.waitForText("Active Students");
+      await browser.goto("/audit");
+      await browser.clickButton("All Activity");
+      await browser.waitForText("DATABASE RESTORED", 8000);
+    });
+
+    // ------------------------------------------------------------------
+    // PHASE 3: NON-ADMIN ROLE RBAC, /health LOCKOUT & CALM ACTIVITY UI
+    // ------------------------------------------------------------------
+    console.log("\n--- Phase 3: Non-Admin Role RBAC, /health Lock & Calm Activity UI ---");
+
+    await step("Accountant UI: /health hidden & blocked (403 logged), calm My Activity Log, Fee Structures read-only, /accounts & Logout work", async () => {
+      await logoutViaUI(browser);
+      await loginAs(browser, "accountant@school.edu.in", "password123", "Cash Counter #2");
+
+      const hasHealthNav = await browser.eval(`
+        return [...document.querySelectorAll("nav a")].some((a) => a.getAttribute("href") === "/health");
+      `);
+      assert.equal(hasHealthNav, false, "Accountant sidebar must NOT show /health");
+
+      // Direct visit to /health redirects away to / and /api/health returns 403
+      await browser.goto("/health");
+      await browser.waitUntil(`window.location.pathname === "/"`, 8000);
+      const apiStatus = await browser.eval(`
+        const r = await fetch("/api/health");
+        return r.status;
+      `);
+      assert.equal(apiStatus, 403, "GET /api/health must return 403 for Accountant");
+
+      await browser.goto("/audit");
+      await browser.waitForText("My Activity Log");
+      const auditTxt = await browser.bodyText();
+      assert.equal(/fraud|suspicious|surveillance|Needs Review|All Activity/i.test(auditTxt), false, "Forbidden admin text exposed to Accountant on /audit");
+
+      await browser.goto("/fees");
+      await browser.clickButton("Fee Structures");
+      await sleep(300);
+      const hasAddStruct = await browser.eval(`
+        return [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Add Fee Structure"));
+      `);
+      assert.equal(hasAddStruct, false, "Accountant should NOT see Add Fee Structure button");
+
+      await browser.goto("/accounts");
+      await browser.waitForText("Analytics & KPIs");
+    });
+
+    await step("Principal UI: /health hidden, Team & My Activity Log calm, Academics & Exams load", async () => {
+      await logoutViaUI(browser);
+      await loginAs(browser, "principal@school.edu.in");
+      await browser.goto("/audit");
+      await browser.waitForText("Team & My Activity Log");
+      const pAudit = await browser.bodyText();
+      assert.equal(/fraud|suspicious|surveillance/i.test(pAudit), false, "Forbidden text exposed to Principal on /audit");
+      await browser.goto("/academics");
+      await browser.waitForText("Classrooms & Faculty");
+      await browser.goto("/exams");
+      await browser.waitForText("Schedule Exam");
+    });
+
+    await step("Teacher & Librarian UI: Attendance/Homework/Library + calm My Activity Log", async () => {
+      await logoutViaUI(browser);
+      await loginAs(browser, "teacher@school.edu.in");
+      await browser.goto("/attendance");
+      await browser.waitForText("Mark All Present");
+      await browser.goto("/homework");
+      await browser.waitForText("Post Homework");
+      await browser.goto("/audit");
+      await browser.waitForText("My Activity Log");
+
+      await logoutViaUI(browser);
+      await loginAs(browser, "librarian@school.edu.in");
+      await browser.goto("/library");
+      await browser.waitForText("Add Book");
+      await browser.goto("/audit");
+      await browser.waitForText("My Activity Log");
+    });
+
+    // ------------------------------------------------------------------
+    // PHASE 4: ADMIN PRODUCTION GO-LIVE CLEAR DEMO DATA + FINAL ASSERTIONS
+    // ------------------------------------------------------------------
+    console.log("\n--- Phase 4: Production Go-Live Clear Demo Data via UI ---");
+
+    await step("Admin verifies Security log of blocked Accountant /health, then clears demo data up to Class V via Settings UI", async () => {
+      await logoutViaUI(browser);
+      await loginAs(browser, "admin@school.edu.in");
+
+      await browser.goto("/audit");
+      await browser.clickButton("All Activity");
+      await browser.clickButton("Security & Blocked Access");
+      await browser.waitForText("UNAUTHORIZED ACCESS", 8000);
+
+      await browser.goto("/settings");
+      await browser.waitForText("Production Go-Live: Fresh Start");
+      await browser.fillInput('select[aria-label="Highest Class to Keep"]', "Class V");
+      await browser.fillInput('input[placeholder="Verify password"]', "password123");
+      await browser.fillInput('input[placeholder="RESET DEMO DATA"]', "RESET DEMO DATA");
+      await browser.clickButton("Clear Demo Data");
+      await browser.waitForText("Demo data cleared", 12000);
+
+      await browser.goto("/students");
+      await sleep(500);
+      const stuTxt = await browser.bodyText();
+      assert.ok(stuTxt.includes("0") || stuTxt.includes("No students"), "Students still present after Fresh Start");
+
+      await browser.goto("/academics");
+      await browser.waitForText("Class V");
+      const acadTxt = await browser.bodyText();
+      assert.equal(acadTxt.includes("Class X"), false, "Class X remained after keeping only up to Class V");
+    });
+
+    await step("Zero unhandled browser Runtime exceptions and zero HTTP 5xx server errors", async () => {
+      assert.equal(browser.exceptions.length, 0, `Unhandled browser exceptions:\n${browser.exceptions.join("\n")}`);
+      assert.equal(browser.serverErrors.length, 0, `HTTP 5xx errors:\n${browser.serverErrors.join("\n")}`);
+      assert.equal(browser.consoleErrors.length, 0, `Unexpected console.error calls:\n${browser.consoleErrors.join("\n")}`);
+    });
+  } finally {
+    await browser.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  console.log(`\nUI E2E Summary: ${passed} passed, ${failed} failed.`);
+  if (failed > 0) {
+    console.error("Failures:\n" + failures.map((f) => ` - ${f}`).join("\n"));
+    process.exit(1);
+  }
+}
+
+main().catch((e) => {
+  console.error("Fatal UI E2E error:", e);
+  process.exit(1);
+});

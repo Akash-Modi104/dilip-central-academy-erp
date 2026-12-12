@@ -16,6 +16,7 @@ import {
   downloadReportCardPdf,
   downloadTabulationRegisterPdf,
 } from "@/lib/download";
+import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser } from "@/lib/auth";
 
 interface SchoolConfig {
@@ -523,7 +524,15 @@ export function ExamsClient({ user }: { user: SessionUser }) {
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                trackClientActivity({
+                  action: "MARKSHEET_PRINTED",
+                  entity: "Grade",
+                  entityId: user.id,
+                  details: `Printed Marksheet via browser print (${user.name})`,
+                });
+                window.print();
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Printer className="h-4 w-4" />
@@ -1190,7 +1199,15 @@ export function ExamsClient({ user }: { user: SessionUser }) {
             <div className="no-print mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  trackClientActivity({
+                    action: "ADMIT_CARD_PRINTED",
+                    entity: "Exam",
+                    entityId: user.id,
+                    details: `Printed Admit Card via browser print (${user.name})`,
+                  });
+                  window.print();
+                }}
                 className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
               >
                 <Printer className="h-3.5 w-3.5" />

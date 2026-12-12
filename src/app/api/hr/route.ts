@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
 
     if (session.role === "TEACHER") {
       if (format === "neft_csv") {
+        await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Security", null, `Blocked TEACHER from exporting NEFT salary CSV.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError("Salary & NEFT payroll export is restricted to Owner / Admin and Accountant.", 403);
       }
       const teacherId = session.teacherProfileId ?? "__none__";
@@ -53,6 +54,7 @@ export async function GET(request: NextRequest) {
 
     if (session.role === "PRINCIPAL") {
       if (format === "neft_csv") {
+        await recordAudit(session, "PERMISSION_LIMIT_DENIED", "Security", null, `Blocked PRINCIPAL from exporting NEFT salary CSV.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError("Salary & NEFT payroll data is restricted to Owner / Admin and Accountant.", 403);
       }
       const [schoolConfig, teachers, leaves] = await Promise.all([
@@ -143,6 +145,14 @@ export async function GET(request: NextRequest) {
           p.netPay,
           p.status,
         ])
+      );
+      await recordAudit(
+        session,
+        "PAYROLL_NEFT_CSV_EXPORTED",
+        "PayrollRecord",
+        null,
+        `Exported Staff Salary & Bank NEFT Payroll CSV (${payrolls.length} payroll row(s)).`,
+        { operation: "EXPORT", riskLevel: "HIGH" }
       );
       return new NextResponse(csv, {
         status: 200,

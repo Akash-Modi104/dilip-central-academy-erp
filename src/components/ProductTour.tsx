@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { SessionUser, UserRole } from "@/lib/auth";
+import { trackClientActivity } from "@/lib/client-audit";
 
 export interface TourStep {
   id: string;
@@ -699,6 +700,15 @@ export function ProductTour({
         setRect(null);
         router.push(targetStep.route);
       }
+      if (idx === 0) {
+        trackClientActivity({
+          action: "TOUR_EVENT",
+          entity: "UserGuide",
+          entityId: safeMode,
+          details: `Started Interactive Tour (${safeMode})`,
+          path: targetStep?.route || pathname,
+        });
+      }
     },
     [activeKey, canDoFeesTour, modeKey, pathname, router, user.role]
   );
@@ -726,6 +736,12 @@ export function ProductTour({
           localStorage.setItem(doneKey, "1");
           setHasCompletedOnce(true);
         }
+        trackClientActivity({
+          action: "TOUR_EVENT",
+          entity: "UserGuide",
+          entityId: tourMode,
+          details: `${markDone ? "Completed/Skipped" : "Paused"} Interactive Tour (${tourMode}) at step ${stepIdx + 1}/${steps.length}`,
+        });
       } catch {}
     },
     [activeKey, doneKey, modeKey, onSetMobileNav]

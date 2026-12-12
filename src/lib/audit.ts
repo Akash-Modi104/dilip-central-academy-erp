@@ -2,7 +2,7 @@ import { cookies, headers } from "next/headers";
 import { prisma } from "./prisma";
 import type { SessionUser } from "./auth";
 
-export type AuditOperation = "CREATE" | "UPDATE" | "DELETE" | "AUTH" | "EXPORT" | "SYSTEM" | "OTHER";
+export type AuditOperation = "CREATE" | "UPDATE" | "DELETE" | "AUTH" | "EXPORT" | "VIEW" | "SYSTEM" | "OTHER";
 export type AuditRiskLevel = "NORMAL" | "WATCH" | "HIGH";
 
 export const DEVICE_COOKIE_NAME = "erp_device";
@@ -42,9 +42,12 @@ const REDACTED_KEYS = new Set([
 
 function inferOperation(action: string): AuditOperation {
   const a = String(action || "").toUpperCase();
-  if (/LOGIN|LOGOUT|PASSWORD|RESET|SESSION|AUTH|LOCK/.test(a)) return "AUTH";
-  if (/EXPORT|DOWNLOAD|TALLY|CSV|BACKUP_DOWNLOAD/.test(a)) return "EXPORT";
-  if (/CRON|RESTORE|BACKUP_RUN|SYNCED|REMINDERS_RUN|MONTHLY_INVOICES_RUN|LATE_FINES/.test(a)) return "SYSTEM";
+  if (/^(PAGE_VIEW|.*_VIEWED|RECORD_VIEWED|SEARCH_PERFORMED|DASHBOARD_VIEW|CALCULATOR_USED|TOUR_EVENT|OCR_SCANNED|AUDIT_DIFF_INSPECTED)$/.test(a)) {
+    return "VIEW";
+  }
+  if (/LOGIN|LOGOUT|PASSWORD|RESET|SESSION|AUTH|LOCK|UNAUTHORIZED|PERMISSION|DENIED|BLOCKED|RATE_LIMIT|CROSS_ORIGIN/.test(a)) return "AUTH";
+  if (/EXPORT|DOWNLOAD|PRINT|REPRINT|PDF|TALLY|CSV|BACKUP_DOWNLOAD/.test(a)) return "EXPORT";
+  if (/CRON|RESTORE|BACKUP_RUN|SYNCED|REMINDERS_RUN|MONTHLY_INVOICES_RUN|LATE_FINES|MARKED_OVERDUE/.test(a)) return "SYSTEM";
   if (/DELETE|REMOV|VOID|REVOK|REVERS|REJECT|CANCEL|BOUNC/.test(a)) return "DELETE";
   if (/CREAT|ADD|ISSUE|COLLECT|ONBOARD|RAIS|APPL|SUBMIT|PROMOT_CREATE|DEPOSIT_CREAT|CATALOG_ADD|CAUTION_COLLECT/.test(a)) {
     return "CREATE";
@@ -161,17 +164,20 @@ export function buildSystemName(
 }
 
 export function classifyRiskLevel(action: string, operation: AuditOperation): AuditRiskLevel {
+  if (operation === "VIEW") return "NORMAL";
   const a = String(action || "").toUpperCase();
   if (
     operation === "DELETE" ||
-    /REVERS|VOID|BOUNC|DELETE|REMOV|WAIV|DISCOUNT|CREDIT_NOTE|WALLET_REFUND|FEE_STRUCTURE|BULK_GRADE_FEES|FEE_RULES|DEMO_DATA_RESET|BACKUP_RESTORE|DATA_EXPORT_ALL|ACCOUNT_LOCKED|PASSWORD_RESET|TC_REVOK|STUDENT_CONCESSION/.test(
+    /REVERS|VOID|BOUNC|DELETE|REMOV|WAIV|DISCOUNT|CREDIT_NOTE|WALLET_REFUND|FEE_STRUCTURE|BULK_GRADE_FEES|FEE_RULES|DEMO_DATA_RESET|DEMO_RESET_DENIED|BACKUP_RESTORE|DATA_EXPORT_ALL|DB_BACKUP_DOWNLOADED|SERVER_BACKUP_FILE_DOWNLOADED|PAYROLL_NEFT_CSV_EXPORTED|ACCOUNT_LOCKED|PASSWORD_RESET_COMPLETED|PASSWORD_RESET_LINK_ISSUED|TC_REVOK|CERTIFICATE_REVOK|STUDENT_CONCESSION|UNAUTHORIZED_ACCESS|PERMISSION_LIMIT_DENIED|BACKUP_RESTORE_FAILED|CROSS_ORIGIN_BLOCKED/.test(
       a
     )
   ) {
     return "HIGH";
   }
   if (
-    /LOGIN_FAILED|LOGIN_BLOCKED|APPROV|DISBURS|PAYROLL|CAUTION_REFUND|EXPENSE_RECORDED|PROMOT|LOGOUT_ALL/.test(a)
+    /LOGIN_FAILED|LOGIN_BLOCKED|LOGIN_RATE_LIMITED|PASSWORD_CHANGE_FAILED|PASSWORD_RESET_PROBE|PASSWORD_RESET_INVALID_TOKEN|REPRINT|AUDIT_LOG_CSV_EXPORTED|STUDENT_REGISTRY_CSV_EXPORTED|FEE_LEDGER_CSV_EXPORTED|TALLY_XML_EXPORTED|DUPLICATE_UTR|APPROV|DISBURS|PAYROLL|CAUTION_REFUND|EXPENSE_RECORDED|PROMOT|LOGOUT_ALL/.test(
+      a
+    )
   ) {
     return "WATCH";
   }
@@ -235,8 +241,12 @@ export async function recordAudit(
         : { beforeJson: null, afterJson: null, changesSummary: options.changesSummary || null };
     const changesSummary = options.changesSummary ?? diff.changesSummary;
 
-    // Internal risk escalation when a user operates from a different IP or system within the same IST day
-    if (session?.id && (action === "LOGIN" || riskLevel === "HIGH" || entity === "Payment" || entity === "Invoice")) {
+    // Internal escalation when a user operates from a different IP or system within the same IST day
+    if (
+      session?.id &&
+      operation !== "VIEW" &&
+      (action === "LOGIN" || riskLevel === "HIGH" || entity === "Payment" || entity === "Invoice")
+    ) {
       const priorToday = await prisma.auditLog.findFirst({
         where: {
           actorId: session.id,
@@ -254,26 +264,31 @@ export async function recordAudit(
       }
     }
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: session?.id ?? null,
-        actorName: session?.name ?? "System / Public",
-        actorRole: session?.role ?? "PUBLIC",
-        operation,
-        action,
-        entity,
-        entityId,
-        details,
-        beforeData: diff.beforeJson,
-        afterData: diff.afterJson,
-        changesSummary,
-        ipAddress,
-        userAgent: options.userAgent ?? reqCtx.userAgent,
-        systemName,
-        riskLevel,
-        path: options.path ?? reqCtx.path,
-      },
-    });
+    const rowData = {
+      actorId: session?.id ?? null,
+      actorName: session?.name ?? "System / Public",
+      actorRole: session?.role ?? "PUBLIC",
+      operation,
+      action,
+      entity,
+      entityId,
+      details,
+      beforeData: diff.beforeJson,
+      afterData: diff.afterJson,
+      changesSummary,
+      ipAddress,
+      userAgent: options.userAgent ?? reqCtx.userAgent,
+      systemName,
+      riskLevel,
+      path: options.path ?? reqCtx.path,
+    };
+
+    try {
+      await prisma.auditLog.create({ data: rowData });
+    } catch {
+      await new Promise((r) => setTimeout(r, 40));
+      await prisma.auditLog.create({ data: rowData });
+    }
   } catch (err) {
     console.error("Audit log failed:", err);
   }

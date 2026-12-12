@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
     );
     const ipKey = `${ip}|${email}`;
     if (mapBlocked(ipGlobalFails, ip, IP_GLOBAL_MAX_FAILS) || mapBlocked(ipFails, ipKey, IP_EMAIL_MAX_FAILS)) {
+      await recordAudit(null, "LOGIN_RATE_LIMITED", "User", null, `Blocked login for ${email} from ${ip} (rate limit exceeded).`, { operation: "AUTH", systemName, riskLevel: "HIGH" });
       return jsonError(`Too many failed attempts from this network. Try again in ${LOCK_MINUTES} minutes, or use "Forgot password".`, 429);
     }
 
@@ -86,6 +87,7 @@ export async function POST(request: NextRequest) {
 
     if (user && user.lockedUntil && user.lockedUntil > new Date() && !isProtectedDemoAccount(email)) {
       const mins = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
+      await recordAudit(null, "LOGIN_BLOCKED_LOCKED", "User", user.id, `Blocked login for temporarily locked account ${email} from ${ip}.`, { operation: "AUTH", systemName, riskLevel: "HIGH" });
       return jsonError(`This account is temporarily locked after repeated failed sign-ins. Try again in ${mins} minute(s) or reset your password.`, 423);
     }
 
@@ -114,10 +116,12 @@ export async function POST(request: NextRequest) {
     }
 
     if (!user.isActive) {
+      await recordAudit(null, "LOGIN_BLOCKED_DISABLED", "User", user.id, `Blocked login on disabled account ${email} from ${ip} (${systemName}).`, { operation: "AUTH", systemName, riskLevel: "HIGH" });
       return jsonError("This account has been disabled. Please contact the school office.", 403);
     }
 
     if (user.role === "STUDENT" || user.role === "PARENT") {
+      await recordAudit(null, "LOGIN_BLOCKED_PORTAL_ROLE", "User", user.id, `Blocked ${user.role} portal login attempt (${email}) from ${ip}.`, { operation: "AUTH", systemName, riskLevel: "WATCH" });
       return jsonError(
         "Portal login is restricted to school staff (Admin, Accountant, Teacher, Librarian).",
         403
