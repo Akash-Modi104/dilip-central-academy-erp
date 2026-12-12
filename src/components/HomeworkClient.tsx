@@ -6,7 +6,7 @@ import { Plus, Trash2, NotebookPen, X } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime, todayISO } from "@/lib/format";
 import type { SessionUser } from "@/lib/auth";
 
 interface Homework {
@@ -14,6 +14,7 @@ interface Homework {
   title: string;
   description: string;
   dueDate: string;
+  createdAt?: string;
   classroom: { name: string };
   subject: { name: string; code: string };
   teacher: { user: { name: string } };
@@ -33,7 +34,7 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
     subjectId: "",
     title: "",
     description: "",
-    dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    dueDate: todayISO(),
   });
 
   const canPost = user.role === "PRINCIPAL" || user.role === "ADMIN" || user.role === "TEACHER";
@@ -154,6 +155,7 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
             </p>
             <div className="mt-3 text-[11px] font-medium text-slate-400">
               Assigned by {hw.teacher.user.name}
+              {hw.createdAt ? ` · Posted ${formatDateTime(hw.createdAt)}` : ""}
             </div>
           </div>
         ))}

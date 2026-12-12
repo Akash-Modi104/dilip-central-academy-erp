@@ -1621,7 +1621,10 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   {paginateSlice<any>((data.deposits || []).filter((d: any) => matchesSearch(d, tableSearch)), subPage, 12).rows.map((d: any) => (
                     <tr key={d.id}>
                       <td className={td}>{d.depositNo}</td>
-                      <td className={td}>{formatDate(d.depositDate)}</td>
+                      <td className={td}>
+                        <div>{formatDate(d.depositDate)}</div>
+                        {d.createdAt ? <div className="text-[10px] text-slate-400">Logged {formatDateTime(d.createdAt)}</div> : null}
+                      </td>
                       <td className={td}>{d.bankName}</td>
                       <td className={td}>{d.reference || "—"}</td>
                       <td className={td}>{money(d.cashAmount)}</td>
@@ -2128,7 +2131,10 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                       <tr key={i.invoiceNo}>
                         <td className={td}>{i.invoiceNo}</td>
                         <td className={td}>{i.title}</td>
-                        <td className={td}>{formatDate(i.dueDate)}</td>
+                        <td className={td}>
+                          <div>Due {formatDate(i.dueDate)}</div>
+                          {i.createdAt ? <div className="text-[10px] text-slate-400">Billed {formatDateTime(i.createdAt)}</div> : null}
+                        </td>
                         <td className={td}>{money(i.net)}</td>
                         <td className={td}>{money(i.paid)}</td>
                         <td className={`${td} font-semibold`}>{money(i.balance)}</td>

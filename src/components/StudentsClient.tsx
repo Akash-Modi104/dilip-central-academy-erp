@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Search,
   Plus,
@@ -11,10 +12,11 @@ import {
   Download,
   Upload,
   CreditCard,
+  ExternalLink,
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
-import { formatDate, todayISO } from "@/lib/format";
+import { formatDate, formatDateTime, todayISO } from "@/lib/format";
 import { getSessionMonthOptions } from "@/lib/money";
 import { downloadPdfTable, downloadStudentIdCardsPdf } from "@/lib/download";
 import { parseStudentImportCsv } from "@/lib/student-import";
@@ -57,6 +59,7 @@ interface StudentRow {
   studentType?: string;
   familyGroupId?: string | null;
   enrollmentStatus: string;
+  admissionDate?: string;
   classroomId: string | null;
   transportRouteId: string | null;
   user: { id: string; name: string; email: string; phone: string | null };
@@ -1045,34 +1048,42 @@ export function StudentsClient({ user }: { user: SessionUser }) {
 
       {/* Student Profile Modal */}
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3.5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 sm:p-4">
+          <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl sm:p-6">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-4">
+              <div className="flex min-w-0 items-center gap-3.5">
                 {selected.photoDataUrl ? (
                   <img
                     src={selected.photoDataUrl}
                     alt={selected.user.name}
-                    className="h-16 w-14 rounded-lg border border-slate-200 object-cover"
+                    className="h-16 w-14 shrink-0 rounded-lg border border-slate-200 object-cover"
                   />
                 ) : (
-                  <div className="flex h-16 w-14 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-xs font-semibold text-slate-400">
+                  <div className="flex h-16 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-xs font-semibold text-slate-400">
                     No Photo
                   </div>
                 )}
-                <div>
-                  <h3 className="text-lg font-semibold text-slate-900">
+                <div className="min-w-0">
+                  <h3 className="break-words text-lg font-semibold text-slate-900">
                     {selected.user.name}
                   </h3>
                   <p className="font-mono text-xs text-slate-500">
                     {selected.admissionNo} · Roll #{selected.rollNumber || "N/A"} ·{" "}
                     {selected.classroom?.name || "Unassigned"}
                   </p>
-                  {selected.houseName && (
-                    <span className="mt-1 inline-block rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                      House: {selected.houseName}
-                    </span>
-                  )}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    {selected.houseName && (
+                      <span className="inline-block rounded bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                        House: {selected.houseName}
+                      </span>
+                    )}
+                    <Link
+                      href={`/profiles?type=STUDENT&id=${selected.id}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      360° Profile <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  </div>
                 </div>
               </div>
               <button
@@ -1107,10 +1118,11 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-slate-500">DOB · Gender · Blood Group</dt>
+                <dt className="text-xs text-slate-500">DOB · Gender · Blood · Admitted</dt>
                 <dd className="font-medium text-slate-900">
                   {selected.dateOfBirth ? formatDate(selected.dateOfBirth) : "—"} ·{" "}
-                  {selected.gender || "—"} · {selected.bloodGroup || "—"}
+                  {selected.gender || "—"} · {selected.bloodGroup || "—"} ·{" "}
+                  {selected.admissionDate ? formatDateTime(selected.admissionDate) : "—"}
                 </dd>
               </div>
               <div>

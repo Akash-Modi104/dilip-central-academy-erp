@@ -284,6 +284,121 @@ async function main() {
   });
   ok("Library", "double-returning already returned book blocked (400)", bookReReturn.status === 400);
 
+  // 12B) 360° PEOPLE PROFILES & STRICT ROLE-BASED ACCESS CONTROL
+  for (const [who, email] of [
+    ["student", "student@school.edu.in"],
+    ["parent", "parent@school.edu.in"],
+  ]) {
+    const r = await api(who, "POST", "/api/auth/login", { email, password: "password123" });
+    ok("ProfilesRBAC", `${who} blocked at staff login gate (403)`, r.status === 403);
+  }
+
+  const unauthProf = await api("pub", "GET", "/api/profiles");
+  ok("ProfilesRBAC", "unauthenticated /api/profiles blocked (401)", unauthProf.status === 401);
+
+  const adminDir = await api("admin", "GET", "/api/profiles");
+  const firstPrincipalId = adminDir.data?.principals?.[0]?.id || "";
+  const teacherDir = await api("teacher", "GET", "/api/profiles");
+  const selfTeacherId = (teacherDir.data?.teachers || []).find((t) => t.isSelf)?.id || "";
+  const peerTeacherId = (teacherDir.data?.teachers || []).find((t) => !t.isSelf)?.id || t1?.id || "";
+  const assignedStuId = teacherDir.data?.students?.[0]?.id || "";
+
+  ok(
+    "ProfilesRBAC",
+    "directories loaded and TEACHER student list strictly scoped to assigned classes",
+    adminDir.status === 200 &&
+      teacherDir.status === 200 &&
+      (adminDir.data?.students || []).length > (teacherDir.data?.students || []).length &&
+      Boolean(firstPrincipalId && selfTeacherId && peerTeacherId && stu1Id && assignedStuId)
+  );
+
+  // Admin: unrestricted 360 across Student, Teacher, Principal
+  const admStuD = await api("admin", "GET", `/api/profiles?type=STUDENT&id=${stu1Id}`);
+  const admTeaD = await api("admin", "GET", `/api/profiles?type=TEACHER&id=${peerTeacherId}`);
+  const admPriD = await api("admin", "GET", `/api/profiles?type=PRINCIPAL&id=${firstPrincipalId}`);
+  ok(
+    "ProfilesRBAC",
+    "ADMIN receives complete student money+academics+audit, teacher payroll, and principal governance+audit",
+    admStuD.status === 200 &&
+      admStuD.data?.profile?.feeSummary !== null &&
+      admStuD.data?.permissions?.canSeeMoney === true &&
+      admStuD.data?.permissions?.canSeeAudit === true &&
+      admTeaD.status === 200 &&
+      admTeaD.data?.profile?.compensation !== null &&
+      admPriD.status === 200 &&
+      admPriD.data?.profile?.governanceStats !== null
+  );
+
+  // Principal: academics + governance + leaves allowed; feeSummary, fineAmount & teacher compensation MUST be null
+  const priStuD = await api("principal", "GET", `/api/profiles?type=STUDENT&id=${stu1Id}`);
+  const priTeaD = await api("principal", "GET", `/api/profiles?type=TEACHER&id=${peerTeacherId}`);
+  const priPriD = await api("principal", "GET", `/api/profiles?type=PRINCIPAL&id=${firstPrincipalId}`);
+  const priFineHidden = (priStuD.data?.profile?.libraryIssues || []).every((li) => li.fineAmount === null);
+  ok(
+    "ProfilesRBAC",
+    "PRINCIPAL sees academics/leaves/governance but feeSummary, library fines & teacher salary are stripped server-side",
+    priStuD.status === 200 &&
+      priStuD.data?.profile?.feeSummary === null &&
+      priFineHidden &&
+      priStuD.data?.permissions?.canSeeAcademics === true &&
+      priTeaD.status === 200 &&
+      priTeaD.data?.profile?.compensation === null &&
+      priTeaD.data?.profile?.leaveBalances !== null &&
+      priPriD.status === 200 &&
+      priPriD.data?.profile?.governanceStats !== null
+  );
+
+  // Accountant: student fees & teacher compensation allowed; exam grades & principal audit logs stripped
+  const accStuD = await api("acc", "GET", `/api/profiles?type=STUDENT&id=${stu1Id}`);
+  const accTeaD = await api("acc", "GET", `/api/profiles?type=TEACHER&id=${peerTeacherId}`);
+  const accPriD = await api("acc", "GET", `/api/profiles?type=PRINCIPAL&id=${firstPrincipalId}`);
+  ok(
+    "ProfilesRBAC",
+    "ACCOUNTANT sees student fees & teacher salaries while exam grades and Principal governance/audit are stripped",
+    accStuD.status === 200 &&
+      accStuD.data?.profile?.feeSummary !== null &&
+      (accStuD.data?.profile?.grades || []).length === 0 &&
+      accTeaD.status === 200 &&
+      accTeaD.data?.profile?.compensation !== null &&
+      accPriD.status === 200 &&
+      accPriD.data?.profile?.governanceStats === null &&
+      (accPriD.data?.profile?.auditLogs || []).length === 0
+  );
+
+  // Teacher: unassigned student blocked (403); assigned student OK w/o fees; self payroll OK; peer salary/leaves stripped
+  const teaUnassigned = await api("teacher", "GET", `/api/profiles?type=STUDENT&id=${stu1Id}`);
+  const teaAssigned = await api("teacher", "GET", `/api/profiles?type=STUDENT&id=${assignedStuId}`);
+  const teaSelf = await api("teacher", "GET", `/api/profiles?type=TEACHER&id=${selfTeacherId}`);
+  const teaPeer = await api("teacher", "GET", `/api/profiles?type=TEACHER&id=${peerTeacherId}`);
+  ok(
+    "ProfilesRBAC",
+    "TEACHER blocked from unassigned students (403), sees assigned student w/o money, sees own salary but NOT peer salary/leaves",
+    teaUnassigned.status === 403 &&
+      teaAssigned.status === 200 &&
+      teaAssigned.data?.profile?.feeSummary === null &&
+      teaSelf.status === 200 &&
+      teaSelf.data?.profile?.compensation !== null &&
+      teaPeer.status === 200 &&
+      teaPeer.data?.profile?.compensation === null &&
+      teaPeer.data?.profile?.leaveBalances === null &&
+      (teaPeer.data?.profile?.leaves || []).length === 0
+  );
+
+  // Librarian: library circulation OK (incl. fines), no fee ledgers / exam grades / teacher leaves / teacher salary
+  const libStuD = await api("lib", "GET", `/api/profiles?type=STUDENT&id=${stu1Id}`);
+  const libTeaD = await api("lib", "GET", `/api/profiles?type=TEACHER&id=${peerTeacherId}`);
+  ok(
+    "ProfilesRBAC",
+    "LIBRARIAN sees student library loans w/o fees or grades, and teacher directory w/o salary or leaves",
+    libStuD.status === 200 &&
+      Array.isArray(libStuD.data?.profile?.libraryIssues) &&
+      libStuD.data?.profile?.feeSummary === null &&
+      (libStuD.data?.profile?.grades || []).length === 0 &&
+      libTeaD.status === 200 &&
+      libTeaD.data?.profile?.compensation === null &&
+      (libTeaD.data?.profile?.leaves || []).length === 0
+  );
+
   // 13) PRODUCTION GO-LIVE SCENARIOS (Safe Delete Class/Subject + Fresh Start Reset)
   const delOccupiedCls = await api("admin", "DELETE", `/api/academics?type=classroom&id=${clsBId}`);
   ok("GoLive", "deleting classroom with student blocked (409)", delOccupiedCls.status === 409);

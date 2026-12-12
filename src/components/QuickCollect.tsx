@@ -1276,7 +1276,7 @@ function PaperRegister({ card, onSaved, onClose }: { card: Card; onSaved: (c: Ca
         {markable.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">No months to mark (nothing billed yet up to this month, or all already paid).</p>
         ) : (
-          <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-6">
+          <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
             {markable.map((m) => {
               const on = paid.has(m.ym);
               return (

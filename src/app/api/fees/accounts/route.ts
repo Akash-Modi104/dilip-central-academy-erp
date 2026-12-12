@@ -1,7 +1,7 @@
 import { withLock } from "@/lib/lock";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { invoiceNetPayable, todayISO } from "@/lib/format";
+import { formatDateTime, invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
 import { COUNTED_PAYMENT, nextSeriesNo, r2 } from "@/lib/fee-ledger";
@@ -286,9 +286,9 @@ export async function GET(request: NextRequest) {
         student: { name: student.user.name, admissionNo: student.admissionNo, className: student.classroom?.name || "—", fatherName: student.fatherName },
         from, to,
         invoices: invoices.map((inv) => ({
-          invoiceNo: inv.invoiceNo, title: inv.title, dueDate: inv.dueDate, net: invoiceNetPayable(inv), paid: inv.paidAmount,
+          invoiceNo: inv.invoiceNo, title: inv.title, dueDate: inv.dueDate, createdAt: inv.createdAt, net: invoiceNetPayable(inv), paid: inv.paidAmount,
           balance: r2(invoiceNetPayable(inv) - inv.paidAmount),
-          receipts: inv.payments.map((p) => `${p.receiptNo} (${istDate(p.paidAt)}, ${p.method}, Rs.${p.amount})`).join("; "),
+          receipts: inv.payments.map((p) => `${p.receiptNo} (${formatDateTime(p.paidAt)}, ${p.method}, Rs.${p.amount})`).join("; "),
         })),
         refunds,
         totals: {

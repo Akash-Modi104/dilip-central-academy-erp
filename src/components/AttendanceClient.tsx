@@ -6,7 +6,7 @@ import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { ListSearch, matchesSearch } from "./ListSearch";
 import { SearchableSelect } from "./SearchableSelect";
-import { formatDate, todayISO } from "@/lib/format";
+import { formatDate, formatDateTime, todayISO } from "@/lib/format";
 import { downloadCSV, downloadPdfTable } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 
@@ -28,6 +28,7 @@ interface HistoryRow {
   date: string;
   status: string;
   remarks: string | null;
+  createdAt?: string;
   classroom: { name: string };
   student?: { user: { name: string } };
 }
@@ -445,7 +446,12 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
               {history.filter((rec) => matchesSearch(rec, q)).map((rec) => (
                 <tr key={rec.id}>
                   <td className="px-4 py-3 font-medium text-slate-900">
-                    {formatDate(rec.date)}
+                    <div>{formatDate(rec.date)}</div>
+                    {rec.createdAt && (
+                      <div className="text-[11px] font-normal text-slate-400">
+                        Marked {formatDateTime(rec.createdAt)}
+                      </div>
+                    )}
                   </td>
                   {user.role === "PARENT" && (
                     <td className="px-4 py-3 text-slate-700">

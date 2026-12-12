@@ -1,0 +1,918 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { invoiceNetPayable } from "@/lib/format";
+import { r2 } from "@/lib/fee-ledger";
+import { recordAudit } from "@/lib/audit";
+import { compareClassNames } from "@/lib/validation";
+
+async function getTeacherAllowedClassIds(teacherProfileId: string | null): Promise<string[]> {
+  if (!teacherProfileId) return [];
+  const [homerooms, subjects, slots] = await Promise.all([
+    prisma.classroom.findMany({ where: { classTeacherId: teacherProfileId }, select: { id: true } }),
+    prisma.classSubject.findMany({ where: { teacherId: teacherProfileId }, select: { classroomId: true } }),
+    prisma.timetableSlot.findMany({ where: { teacherId: teacherProfileId }, select: { classroomId: true } }),
+  ]);
+  return Array.from(
+    new Set([
+      ...homerooms.map((c) => c.id),
+      ...subjects.map((s) => s.classroomId),
+      ...slots.map((t) => t.classroomId),
+    ])
+  );
+}
+
+export async function GET(request: NextRequest) {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const sp = request.nextUrl.searchParams;
+    const type = (sp.get("type") || "").toUpperCase();
+    const id = (sp.get("id") || "").trim();
+    const q = (sp.get("q") || "").trim();
+    const role = session.role;
+
+    const canSeeStudentMoney = role === "ADMIN" || role === "ACCOUNTANT";
+    const canSeeStudentAcademics = role !== "LIBRARIAN" && role !== "ACCOUNTANT";
+    const canSeeAttendanceDetail = role !== "LIBRARIAN";
+    const canSeeStudentSensitiveIds = role === "ADMIN" || role === "PRINCIPAL";
+    const isSelfTeacher = (userId: string) => role === "TEACHER" && userId === session.id;
+
+    // -----------------------------------------------------------------
+    // SINGLE PROFILE 360° DOSSIER MODE (?type=STUDENT|TEACHER|PRINCIPAL&id=...)
+    // -----------------------------------------------------------------
+    if (type && id) {
+      if (type === "STUDENT") {
+        // Strict row-level access checks
+        if (role === "STUDENT" && id !== session.studentProfileId) {
+          return jsonError("Students can only view their own 360° profile.", 403);
+        }
+        if (role === "PARENT" && !session.childIds.includes(id)) {
+          return jsonError("Parents can only view their linked children's profiles.", 403);
+        }
+        const stu = await prisma.studentProfile.findUnique({
+          where: { id },
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                isActive: true,
+                lastLoginAt: true,
+                createdAt: true,
+              },
+            },
+            classroom: {
+              include: {
+                classTeacher: { include: { user: { select: { name: true } } } },
+              },
+            },
+            transportRoute: true,
+            parent: { include: { user: { select: { name: true, email: true, phone: true } } } },
+          },
+        });
+        if (!stu) return jsonError("Student profile not found.", 404);
+
+        if (role === "TEACHER") {
+          const allowedClasses = await getTeacherAllowedClassIds(session.teacherProfileId);
+          if (!stu.classroomId || !allowedClasses.includes(stu.classroomId)) {
+            return jsonError("Teachers can only view 360° profiles for students in their assigned classes.", 403);
+          }
+        }
+
+        const isOwnOrChildFinancial = (role === "STUDENT" && stu.id === session.studentProfileId) || (role === "PARENT" && session.childIds.includes(stu.id));
+        const includeMoney = canSeeStudentMoney || isOwnOrChildFinancial;
+
+        const [
+          attendances,
+          grades,
+          homeworks,
+          certificates,
+          libraryIssues,
+          gatePasses,
+          invoices,
+          cautionDeposits,
+          auditLogs,
+        ] = await Promise.all([
+          canSeeAttendanceDetail
+            ? prisma.attendance.findMany({
+                where: { studentId: stu.id },
+                include: { classroom: { select: { name: true } } },
+                orderBy: { date: "desc" },
+                take: 30,
+              })
+            : Promise.resolve([]),
+          canSeeStudentAcademics
+            ? prisma.grade.findMany({
+                where: { studentId: stu.id },
+                include: {
+                  exam: {
+                    include: {
+                      subject: { select: { name: true, code: true } },
+                      classroom: { select: { name: true } },
+                    },
+                  },
+                },
+                orderBy: { updatedAt: "desc" },
+              })
+            : Promise.resolve([]),
+          canSeeStudentAcademics && stu.classroomId
+            ? prisma.homework.findMany({
+                where: { classroomId: stu.classroomId },
+                include: {
+                  subject: { select: { name: true } },
+                  teacher: { include: { user: { select: { name: true } } } },
+                },
+                orderBy: { dueDate: "desc" },
+                take: 10,
+              })
+            : Promise.resolve([]),
+          role === "ADMIN" || role === "PRINCIPAL" || isOwnOrChildFinancial
+            ? prisma.certificate.findMany({
+                where: { studentId: stu.id },
+                orderBy: { issuedAt: "desc" },
+              })
+            : Promise.resolve([]),
+          prisma.libraryIssue.findMany({
+            where: { studentId: stu.id },
+            include: { book: { select: { title: true, accessionNo: true, author: true } } },
+            orderBy: { issuedDate: "desc" },
+            take: 20,
+          }),
+          role === "ADMIN" || role === "PRINCIPAL" || role === "TEACHER"
+            ? prisma.gatePass.findMany({
+                where: { studentId: stu.id },
+                orderBy: { createdAt: "desc" },
+                take: 15,
+              })
+            : Promise.resolve([]),
+          includeMoney
+            ? prisma.invoice.findMany({
+                where: { studentId: stu.id, status: { not: "VOID" } },
+                include: {
+                  payments: { orderBy: { paidAt: "desc" } },
+                  items: true,
+                },
+                orderBy: { dueDate: "desc" },
+              })
+            : Promise.resolve([]),
+          includeMoney
+            ? prisma.cautionDeposit.findMany({
+                where: { studentId: stu.id },
+                orderBy: { receivedAt: "desc" },
+              })
+            : Promise.resolve([]),
+          role === "ADMIN"
+            ? prisma.auditLog.findMany({
+                where: { entity: "StudentProfile", entityId: stu.id },
+                orderBy: { createdAt: "desc" },
+                take: 15,
+              })
+            : Promise.resolve([]),
+        ]);
+
+        const attTotal = attendances.length;
+        const attPresent = attendances.filter((a) => ["PRESENT", "LATE", "HALF_DAY"].includes(a.status)).length;
+        const attSummary = {
+          total: attTotal,
+          present: attendances.filter((a) => a.status === "PRESENT").length,
+          absent: attendances.filter((a) => a.status === "ABSENT").length,
+          late: attendances.filter((a) => a.status === "LATE").length,
+          halfDay: attendances.filter((a) => a.status === "HALF_DAY").length,
+          excused: attendances.filter((a) => a.status === "EXCUSED").length,
+          ratePct: attTotal > 0 ? Math.round((attPresent / attTotal) * 100) : null,
+        };
+
+        const gradedNonAbsent = grades.filter((g) => !g.isAbsent && g.exam.maxMarks > 0);
+        const avgScorePct =
+          gradedNonAbsent.length > 0
+            ? Math.round(
+                (gradedNonAbsent.reduce((s, g) => s + ((g.marksObtained + g.graceMarks) / g.exam.maxMarks) * 100, 0) /
+                  gradedNonAbsent.length) *
+                  10
+              ) / 10
+            : null;
+
+        let feeSummary: Record<string, unknown> | null = null;
+        if (includeMoney) {
+          let totalBilled = 0;
+          let systemPaid = 0;
+          let paperPaid = 0;
+          let overdueAmount = 0;
+          const todayStr = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+          const allPayments: Array<Record<string, unknown>> = [];
+          for (const inv of invoices) {
+            const net = invoiceNetPayable(inv);
+            totalBilled = r2(totalBilled + net);
+            const activePays = inv.payments.filter((p) => p.status === "ACTIVE" && p.chequeStatus !== "BOUNCED");
+            const pPaper = r2(activePays.filter((p) => p.method === "PAPER_RECORD").reduce((s, p) => s + p.amount, 0));
+            const pSys = r2(inv.paidAmount - pPaper);
+            paperPaid = r2(paperPaid + pPaper);
+            systemPaid = r2(systemPaid + Math.max(0, pSys));
+            const bal = Math.max(0, r2(net - inv.paidAmount));
+            if (bal > 0 && inv.dueDate < todayStr) {
+              overdueAmount = r2(overdueAmount + bal);
+            }
+            for (const p of inv.payments) {
+              allPayments.push({
+                id: p.id,
+                receiptNo: p.receiptNo,
+                invoiceNo: inv.invoiceNo,
+                invoiceTitle: inv.title,
+                amount: p.amount,
+                advanceCredited: p.advanceCredited,
+                method: p.method,
+                reference: p.reference,
+                status: p.status,
+                chequeStatus: p.chequeStatus,
+                paidAt: p.paidAt,
+              });
+            }
+          }
+          allPayments.sort((a, b) => new Date(String(b.paidAt)).getTime() - new Date(String(a.paidAt)).getTime());
+          const totalOutstanding = Math.max(0, r2(totalBilled - systemPaid - paperPaid));
+          feeSummary = {
+            totalBilled,
+            systemPaid,
+            paperPaid,
+            totalOutstanding,
+            overdueAmount,
+            advanceCredit: stu.advanceCredit,
+            siblingDiscount: stu.siblingDiscount,
+            feeStartMonth: stu.feeStartMonth,
+            feeSetupStatus: stu.feeSetupStatus,
+            cautionHeld: r2(cautionDeposits.filter((c) => c.status === "HELD").reduce((s, c) => s + c.amount, 0)),
+            invoices: invoices.slice(0, 20).map((inv) => ({
+              id: inv.id,
+              invoiceNo: inv.invoiceNo,
+              title: inv.title,
+              category: inv.category,
+              billingMonth: inv.billingMonth,
+              amount: inv.amount,
+              discount: inv.discount,
+              lateFine: inv.lateFine,
+              netPayable: invoiceNetPayable(inv),
+              paidAmount: inv.paidAmount,
+              balance: Math.max(0, r2(invoiceNetPayable(inv) - inv.paidAmount)),
+              dueDate: inv.dueDate,
+              status: inv.status,
+            })),
+            payments: allPayments.slice(0, 25),
+            cautionDeposits,
+          };
+        }
+
+        await recordAudit(session, "PROFILE_360_VIEWED", "StudentProfile", stu.id, `Viewed 360° profile for student ${stu.user.name} (${stu.admissionNo}).`, {
+          operation: "VIEW",
+        });
+
+        return jsonOk({
+          type: "STUDENT",
+          viewerRole: role,
+          permissions: {
+            canSeeMoney: includeMoney,
+            canSeeAcademics: canSeeStudentAcademics,
+            canSeeSensitiveIds: canSeeStudentSensitiveIds,
+            canSeeAudit: role === "ADMIN",
+          },
+          profile: {
+            id: stu.id,
+            name: stu.user.name,
+            email: stu.user.email,
+            phone: stu.user.phone,
+            isActive: stu.user.isActive,
+            lastLoginAt: role === "ADMIN" ? stu.user.lastLoginAt : null,
+            admissionNo: stu.admissionNo,
+            rollNumber: stu.rollNumber,
+            enrollmentStatus: stu.enrollmentStatus,
+            studentType: stu.studentType,
+            classroom: stu.classroom
+              ? {
+                  id: stu.classroom.id,
+                  name: stu.classroom.name,
+                  gradeLevel: stu.classroom.gradeLevel,
+                  section: stu.classroom.section,
+                  roomNumber: stu.classroom.roomNumber,
+                  classTeacherName: stu.classroom.classTeacher?.user.name || null,
+                }
+              : null,
+            dateOfBirth: stu.dateOfBirth,
+            gender: stu.gender,
+            bloodGroup: stu.bloodGroup,
+            photoDataUrl: stu.photoDataUrl,
+            nationality: stu.nationality,
+            motherTongue: canSeeStudentSensitiveIds ? stu.motherTongue : null,
+            birthPlace: canSeeStudentSensitiveIds ? stu.birthPlace : null,
+            previousSchool: stu.previousSchool,
+            houseName: stu.houseName,
+            documentsChecked: canSeeStudentSensitiveIds ? stu.documentsChecked : null,
+            address: stu.address,
+            category: canSeeStudentSensitiveIds ? stu.category : null,
+            religion: canSeeStudentSensitiveIds ? stu.religion : null,
+            rteQuota: stu.rteQuota,
+            bplStatus: canSeeStudentSensitiveIds ? stu.bplStatus : false,
+            udisePen: canSeeStudentSensitiveIds ? stu.udisePen : null,
+            apaarId: canSeeStudentSensitiveIds ? stu.apaarId : null,
+            aadhaarMasked: canSeeStudentSensitiveIds ? stu.aadhaarMasked : null,
+            ekalyanId: canSeeStudentSensitiveIds ? stu.ekalyanId : null,
+            boardRegNo: stu.boardRegNo,
+            medicalNotes: role === "LIBRARIAN" ? null : stu.medicalNotes,
+            familyGroupId: stu.familyGroupId,
+            fatherName: stu.fatherName,
+            fatherPhone: role === "LIBRARIAN" ? null : stu.fatherPhone,
+            fatherOccupation: canSeeStudentSensitiveIds ? stu.fatherOccupation : null,
+            motherName: stu.motherName,
+            motherPhone: role === "LIBRARIAN" ? null : stu.motherPhone,
+            guardianName: stu.guardianName,
+            guardianPhone: role === "LIBRARIAN" ? stu.guardianPhone : null,
+            emergencyContact: role === "LIBRARIAN" ? null : stu.emergencyContact,
+            parentAccount: stu.parent ? stu.parent.user : null,
+            admissionDate: stu.admissionDate,
+            transport: stu.transportRoute
+              ? {
+                  routeCode: stu.transportRoute.routeCode,
+                  routeName: stu.transportRoute.routeName,
+                  vehicleNumber: stu.transportRoute.vehicleNumber,
+                  driverName: stu.transportRoute.driverName,
+                  driverPhone: stu.transportRoute.driverPhone,
+                  monthlyFee: includeMoney ? stu.transportRoute.monthlyFee : null,
+                }
+              : null,
+            attSummary,
+            attendances: attendances.map((a) => ({
+              id: a.id,
+              date: a.date,
+              status: a.status,
+              remarks: a.remarks,
+              classroomName: a.classroom.name,
+              createdAt: a.createdAt,
+            })),
+            avgScorePct,
+            grades: grades.map((g) => ({
+              id: g.id,
+              examTitle: g.exam.title,
+              term: g.exam.term,
+              examDate: g.exam.examDate,
+              subjectName: g.exam.subject.name,
+              subjectCode: g.exam.subject.code,
+              maxMarks: g.exam.maxMarks,
+              marksObtained: g.marksObtained,
+              graceMarks: g.graceMarks,
+              isAbsent: g.isAbsent,
+              letterGrade: g.letterGrade,
+              division: g.division,
+              remarks: g.remarks,
+              updatedAt: g.updatedAt,
+            })),
+            homeworks: homeworks.map((h) => ({
+              id: h.id,
+              title: h.title,
+              dueDate: h.dueDate,
+              subjectName: h.subject.name,
+              teacherName: h.teacher.user.name,
+              createdAt: h.createdAt,
+            })),
+            certificates: certificates.map((c) => ({
+              id: c.id,
+              certificateNo: c.certificateNo,
+              type: c.type,
+              status: c.status,
+              issuedAt: c.issuedAt,
+              issuedByName: c.issuedByName,
+              reason: c.reason,
+              feeCleared: includeMoney ? c.feeCleared : null,
+              overrideReason: role === "ADMIN" ? c.overrideReason : null,
+            })),
+            libraryIssues: libraryIssues.map((li) => ({
+              id: li.id,
+              title: li.book.title,
+              accessionNo: li.book.accessionNo,
+              issuedDate: li.issuedDate,
+              dueDate: li.dueDate,
+              returnDate: li.returnDate,
+              status: li.status,
+              fineAmount: includeMoney || role === "LIBRARIAN" ? li.fineAmount : null,
+            })),
+            gatePasses: gatePasses.map((gp) => ({
+              id: gp.id,
+              passNo: gp.passNo,
+              passType: gp.passType,
+              visitorName: gp.visitorName,
+              purpose: gp.purpose,
+              approvedBy: gp.approvedBy,
+              inTime: gp.inTime,
+              outTime: gp.outTime,
+              createdAt: gp.createdAt,
+            })),
+            feeSummary,
+            auditLogs: auditLogs.map((l) => ({
+              id: l.id,
+              action: l.action,
+              details: l.details,
+              actorName: l.actorName,
+              createdAt: l.createdAt,
+            })),
+          },
+        });
+      }
+
+      if (type === "TEACHER") {
+        const t = await prisma.teacherProfile.findUnique({
+          where: { id },
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                isActive: true,
+                lastLoginAt: true,
+                createdAt: true,
+              },
+            },
+            homeroomClasses: {
+              include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
+            },
+            classSubjects: {
+              include: {
+                classroom: { select: { id: true, name: true } },
+                subject: { select: { id: true, name: true, code: true } },
+              },
+            },
+            timetableSlots: {
+              include: {
+                classroom: { select: { name: true } },
+                subject: { select: { name: true, code: true } },
+              },
+              orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
+            },
+            homeworks: {
+              include: {
+                classroom: { select: { name: true } },
+                subject: { select: { name: true } },
+              },
+              orderBy: { createdAt: "desc" },
+              take: 10,
+            },
+          },
+        });
+        if (!t) return jsonError("Teacher profile not found.", 404);
+
+        const canSeeSalary = role === "ADMIN" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
+        const canSeeLeaves = role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
+        const canSeeContact = role !== "STUDENT" && role !== "PARENT";
+
+        const [leaves, payrolls, auditLogs] = await Promise.all([
+          canSeeLeaves
+            ? prisma.staffLeave.findMany({
+                where: { teacherId: t.id },
+                include: { substitute: { include: { user: { select: { name: true } } } } },
+                orderBy: { createdAt: "desc" },
+                take: 15,
+              })
+            : Promise.resolve([]),
+          canSeeSalary
+            ? prisma.payrollRecord.findMany({
+                where: { teacherId: t.id },
+                orderBy: { month: "desc" },
+                take: 12,
+              })
+            : Promise.resolve([]),
+          role === "ADMIN"
+            ? prisma.auditLog.findMany({
+                where: { actorId: t.userId },
+                orderBy: { createdAt: "desc" },
+                take: 15,
+              })
+            : Promise.resolve([]),
+        ]);
+
+        await recordAudit(session, "PROFILE_360_VIEWED", "TeacherProfile", t.id, `Viewed 360° profile for faculty ${t.user.name} (${t.employeeId}).`, {
+          operation: "VIEW",
+        });
+
+        return jsonOk({
+          type: "TEACHER",
+          viewerRole: role,
+          permissions: {
+            canSeeSalary,
+            canSeeLeaves,
+            canSeeContact,
+            canSeeAudit: role === "ADMIN",
+          },
+          profile: {
+            id: t.id,
+            userId: t.userId,
+            name: t.user.name,
+            email: canSeeContact ? t.user.email : null,
+            phone: canSeeContact ? t.user.phone : null,
+            isActive: t.user.isActive,
+            lastLoginAt: role === "ADMIN" || isSelfTeacher(t.userId) ? t.user.lastLoginAt : null,
+            employeeId: t.employeeId,
+            department: t.department,
+            designation: t.designation,
+            qualification: t.qualification,
+            joiningDate: t.joiningDate,
+            status: t.status,
+            homeroomClasses: t.homeroomClasses.map((c) => ({
+              id: c.id,
+              name: c.name,
+              roomNumber: c.roomNumber,
+              studentCount: c._count.students,
+            })),
+            classSubjects: t.classSubjects.map((cs) => ({
+              id: cs.id,
+              classroomName: cs.classroom.name,
+              subjectName: cs.subject.name,
+              subjectCode: cs.subject.code,
+            })),
+            timetableSlots: t.timetableSlots.map((sl) => ({
+              id: sl.id,
+              dayOfWeek: sl.dayOfWeek,
+              startTime: sl.startTime,
+              endTime: sl.endTime,
+              room: sl.room,
+              classroomName: sl.classroom.name,
+              subjectName: sl.subject.name,
+            })),
+            homeworks: t.homeworks.map((h) => ({
+              id: h.id,
+              title: h.title,
+              dueDate: h.dueDate,
+              classroomName: h.classroom.name,
+              subjectName: h.subject.name,
+              createdAt: h.createdAt,
+            })),
+            leaveBalances: canSeeLeaves
+              ? { clBalance: t.clBalance, slBalance: t.slBalance, elBalance: t.elBalance }
+              : null,
+            leaves: leaves.map((l) => ({
+              id: l.id,
+              leaveType: l.leaveType,
+              startDate: l.startDate,
+              endDate: l.endDate,
+              reason: l.reason,
+              status: l.status,
+              substituteName: l.substitute?.user.name || null,
+              createdAt: l.createdAt,
+            })),
+            compensation: canSeeSalary
+              ? {
+                  baseSalary: t.baseSalary,
+                  daAllowance: t.daAllowance,
+                  hraAllowance: t.hraAllowance,
+                  grossMonthly: r2(t.baseSalary + t.daAllowance + t.hraAllowance),
+                  bankAccount: t.bankAccount,
+                  ifscCode: t.ifscCode,
+                  panNumber: t.panNumber,
+                  payrolls: payrolls.map((pr) => ({
+                    id: pr.id,
+                    month: pr.month,
+                    baseSalary: pr.baseSalary,
+                    allowances: r2(pr.daAllowance + pr.hraAllowance + pr.otherAllowances),
+                    deductions: r2(pr.epfDeduction + pr.esiDeduction + pr.professionalTax + pr.tdsDeduction + pr.lopDeduction),
+                    netPay: pr.netPay,
+                    status: pr.status,
+                    paidAt: pr.paidAt,
+                  })),
+                }
+              : null,
+            auditLogs: auditLogs.map((l) => ({
+              id: l.id,
+              action: l.action,
+              entity: l.entity,
+              details: l.details,
+              createdAt: l.createdAt,
+            })),
+          },
+        });
+      }
+
+      if (type === "PRINCIPAL") {
+        const principalUser = await prisma.user.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            role: true,
+            isActive: true,
+            lastLoginAt: true,
+            createdAt: true,
+          },
+        });
+        if (!principalUser || principalUser.role !== "PRINCIPAL") {
+          return jsonError("Principal profile not found.", 404);
+        }
+
+        const isSelfPrincipal = role === "PRINCIPAL" && session.id === principalUser.id;
+        const canSeeGovernance = role === "ADMIN" || role === "PRINCIPAL";
+        const canSeeAudit = role === "ADMIN" || isSelfPrincipal;
+
+        const [
+          schoolConfig,
+          announcements,
+          certificatesIssued,
+          reviewedLeavesCount,
+          schoolStats,
+          auditLogs,
+        ] = await Promise.all([
+          prisma.schoolConfig.findUnique({
+            where: { id: "default" },
+            select: {
+              schoolName: true,
+              board: true,
+              udiseCode: true,
+              affiliationNo: true,
+              academicSession: true,
+              address: true,
+              phone: true,
+              email: true,
+              principalName: true,
+              principalSignature: true,
+            },
+          }),
+          prisma.announcement.findMany({
+            where:
+              role === "ADMIN" || role === "PRINCIPAL"
+                ? { authorId: principalUser.id }
+                : { authorId: principalUser.id, audience: { in: ["ALL", `${role}S`] } },
+            orderBy: { publishedAt: "desc" },
+            take: 15,
+          }),
+          canSeeGovernance
+            ? prisma.certificate.findMany({
+                where: { issuedByName: principalUser.name },
+                include: { student: { include: { user: { select: { name: true } } } } },
+                orderBy: { issuedAt: "desc" },
+                take: 15,
+              })
+            : Promise.resolve([]),
+          canSeeGovernance
+            ? prisma.staffLeave.count({ where: { reviewedById: principalUser.id } })
+            : Promise.resolve(0),
+          canSeeGovernance
+            ? Promise.all([
+                prisma.studentProfile.count({ where: { enrollmentStatus: "ACTIVE" } }),
+                prisma.teacherProfile.count({ where: { status: "ACTIVE" } }),
+                prisma.classroom.count(),
+                prisma.exam.count({ where: { status: "SCHEDULED" } }),
+              ])
+            : Promise.resolve([0, 0, 0, 0] as [number, number, number, number]),
+          canSeeAudit
+            ? prisma.auditLog.findMany({
+                where: { actorId: principalUser.id, operation: { not: "VIEW" } },
+                orderBy: { createdAt: "desc" },
+                take: 15,
+              })
+            : Promise.resolve([]),
+        ]);
+
+        await recordAudit(session, "PROFILE_360_VIEWED", "User", principalUser.id, `Viewed 360° profile for Principal ${principalUser.name}.`, {
+          operation: "VIEW",
+        });
+
+        const isOfficialHead =
+          (schoolConfig?.principalName || "").trim().toLowerCase() === principalUser.name.trim().toLowerCase() ||
+          Boolean(schoolConfig?.principalName);
+
+        return jsonOk({
+          type: "PRINCIPAL",
+          viewerRole: role,
+          permissions: {
+            canSeeGovernance,
+            canSeeAudit,
+            canSeeSignatureStatus: canSeeGovernance,
+          },
+          profile: {
+            id: principalUser.id,
+            name: principalUser.name,
+            officialHeadName: schoolConfig?.principalName || principalUser.name,
+            isOfficialHead,
+            email: role === "STUDENT" || role === "PARENT" ? schoolConfig?.email || principalUser.email : principalUser.email,
+            phone: role === "STUDENT" || role === "PARENT" ? schoolConfig?.phone || null : principalUser.phone,
+            isActive: principalUser.isActive,
+            createdAt: principalUser.createdAt,
+            lastLoginAt: role === "ADMIN" || isSelfPrincipal ? principalUser.lastLoginAt : null,
+            signatureConfigured: canSeeGovernance ? Boolean(schoolConfig?.principalSignature) : null,
+            school: schoolConfig
+              ? {
+                  schoolName: schoolConfig.schoolName,
+                  board: schoolConfig.board,
+                  udiseCode: schoolConfig.udiseCode,
+                  affiliationNo: schoolConfig.affiliationNo,
+                  academicSession: schoolConfig.academicSession,
+                  address: schoolConfig.address,
+                  phone: schoolConfig.phone,
+                  email: schoolConfig.email,
+                }
+              : null,
+            governanceStats: canSeeGovernance
+              ? {
+                  activeStudents: schoolStats[0],
+                  activeTeachers: schoolStats[1],
+                  classrooms: schoolStats[2],
+                  scheduledExams: schoolStats[3],
+                  leavesReviewed: reviewedLeavesCount,
+                  certificatesSigned: certificatesIssued.length,
+                }
+              : null,
+            announcements: announcements.map((a) => ({
+              id: a.id,
+              title: a.title,
+              audience: a.audience,
+              priority: a.priority,
+              publishedAt: a.publishedAt,
+            })),
+            certificatesIssued: certificatesIssued.map((c) => ({
+              id: c.id,
+              certificateNo: c.certificateNo,
+              type: c.type,
+              studentName: c.student.user.name,
+              admissionNo: c.student.admissionNo,
+              status: c.status,
+              issuedAt: c.issuedAt,
+            })),
+            auditLogs: auditLogs.map((l) => ({
+              id: l.id,
+              action: l.action,
+              entity: l.entity,
+              details: l.details,
+              createdAt: l.createdAt,
+            })),
+          },
+        });
+      }
+
+      return jsonError("Unknown profile type. Use STUDENT, TEACHER, or PRINCIPAL.", 400);
+    }
+
+    // -----------------------------------------------------------------
+    // DIRECTORY LIST MODE (?tab=STUDENTS|TEACHERS|PRINCIPALS&q=...)
+    // -----------------------------------------------------------------
+    const classroomFilter = sp.get("classroomId") || "ALL";
+    const statusFilter = sp.get("status") || "ALL";
+    const deptFilter = sp.get("department") || "ALL";
+
+    let studentWhere: Record<string, unknown> = {};
+    if (role === "STUDENT") {
+      studentWhere = { id: session.studentProfileId ?? "__none__" };
+    } else if (role === "PARENT") {
+      studentWhere = { id: { in: session.childIds.length ? session.childIds : ["__none__"] } };
+    } else if (role === "TEACHER") {
+      const allowedClasses = await getTeacherAllowedClassIds(session.teacherProfileId);
+      studentWhere = { classroomId: { in: allowedClasses.length ? allowedClasses : ["__none__"] } };
+    }
+
+    const andStudent: Array<Record<string, unknown>> = [studentWhere];
+    if (classroomFilter !== "ALL") andStudent.push({ classroomId: classroomFilter });
+    if (statusFilter !== "ALL") andStudent.push({ enrollmentStatus: statusFilter });
+    if (q) {
+      andStudent.push({
+        OR: [
+          { user: { name: { contains: q } } },
+          { admissionNo: { contains: q.toUpperCase() } },
+          { rollNumber: { contains: q.toUpperCase() } },
+          { fatherName: { contains: q } },
+          { guardianPhone: { contains: q } },
+          { classroom: { name: { contains: q } } },
+        ],
+      });
+    }
+
+    const andTeacher: Array<Record<string, unknown>> = [];
+    if (deptFilter !== "ALL") andTeacher.push({ department: deptFilter });
+    if (statusFilter !== "ALL" && ["ACTIVE", "ON_LEAVE", "INACTIVE"].includes(statusFilter)) {
+      andTeacher.push({ status: statusFilter });
+    }
+    if (q) {
+      andTeacher.push({
+        OR: [
+          { user: { name: { contains: q } } },
+          { employeeId: { contains: q.toUpperCase() } },
+          { department: { contains: q } },
+          { designation: { contains: q } },
+        ],
+      });
+    }
+
+    const [
+      students,
+      teachers,
+      principals,
+      classrooms,
+      schoolConfig,
+    ] = await Promise.all([
+      prisma.studentProfile.findMany({
+        where: { AND: andStudent },
+        select: {
+          id: true,
+          admissionNo: true,
+          rollNumber: true,
+          enrollmentStatus: true,
+          studentType: true,
+          fatherName: true,
+          guardianPhone: role !== "LIBRARIAN",
+          rteQuota: true,
+          user: { select: { name: true } },
+          classroom: { select: { id: true, name: true } },
+        },
+        orderBy: { admissionNo: "asc" },
+        take: 300,
+      }),
+      prisma.teacherProfile.findMany({
+        where: andTeacher.length ? { AND: andTeacher } : undefined,
+        select: {
+          id: true,
+          userId: true,
+          employeeId: true,
+          department: true,
+          designation: true,
+          qualification: true,
+          status: true,
+          user: {
+            select: {
+              name: true,
+              email: role !== "STUDENT" && role !== "PARENT",
+              phone: role !== "STUDENT" && role !== "PARENT",
+            },
+          },
+          homeroomClasses: { select: { id: true, name: true } },
+          _count: { select: { classSubjects: true } },
+        },
+        orderBy: { employeeId: "asc" },
+      }),
+      prisma.user.findMany({
+        where: {
+          role: "PRINCIPAL",
+          ...(q ? { OR: [{ name: { contains: q } }, { email: { contains: q } }] } : {}),
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: role !== "STUDENT" && role !== "PARENT",
+          isActive: true,
+          lastLoginAt: role === "ADMIN",
+        },
+        orderBy: { name: "asc" },
+      }),
+      prisma.classroom.findMany({ select: { id: true, name: true } }),
+      prisma.schoolConfig.findUnique({
+        where: { id: "default" },
+        select: { schoolName: true, principalName: true, academicSession: true },
+      }),
+    ]);
+
+    classrooms.sort((a, b) => compareClassNames(a.name, b.name));
+    const departments = Array.from(new Set(teachers.map((t) => t.department))).sort();
+
+    return jsonOk({
+      viewerRole: role,
+      schoolConfig,
+      classrooms,
+      departments,
+      counts: {
+        students: students.length,
+        teachers: teachers.length,
+        principals: principals.length,
+      },
+      students: students.map((s) => ({
+        id: s.id,
+        name: s.user.name,
+        admissionNo: s.admissionNo,
+        rollNumber: s.rollNumber,
+        className: s.classroom?.name || "Unassigned",
+        classroomId: s.classroom?.id || null,
+        enrollmentStatus: s.enrollmentStatus,
+        studentType: s.studentType,
+        fatherName: s.fatherName,
+        guardianPhone: "guardianPhone" in s ? s.guardianPhone : null,
+        rteQuota: s.rteQuota,
+      })),
+      teachers: teachers.map((t) => ({
+        id: t.id,
+        isSelf: t.userId === session.id,
+        employeeId: t.employeeId,
+        name: t.user.name,
+        department: t.department,
+        designation: t.designation,
+        qualification: t.qualification,
+        status: t.status,
+        email: "email" in t.user ? t.user.email : null,
+        phone: "phone" in t.user ? t.user.phone : null,
+        homeroomClasses: t.homeroomClasses.map((c) => c.name),
+        subjectAssignments: t._count.classSubjects,
+      })),
+      principals,
+    });
+  } catch (err) {
+    console.error("GET /api/profiles error:", err);
+    return jsonError("Failed to fetch profiles.", 500);
+  }
+}

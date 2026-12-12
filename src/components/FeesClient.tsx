@@ -43,6 +43,7 @@ import {
   formatDate, formatDateTime,
   invoiceNetPayable,
   numberToIndianWords,
+  todayISO,
 } from "@/lib/format";
 import {
   downloadFeeReceiptPdf,
@@ -89,6 +90,7 @@ interface Invoice {
   lateFine: number;
   paidAmount: number;
   dueDate: string;
+  createdAt?: string;
   status: string;
   voidReason: string | null;
   student: {
@@ -159,6 +161,7 @@ interface Expense {
   paidTo: string;
   method: string;
   expenseDate: string;
+  createdAt?: string;
 }
 
 interface DailyCollection {
@@ -435,7 +438,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
     amount: 1500,
     paidTo: "",
     method: "UPI",
-    expenseDate: new Date().toISOString().slice(0, 10),
+    expenseDate: todayISO(),
   });
 
   async function load(focusStructureId?: string) {
@@ -1572,6 +1575,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                               {inv.invoiceNo} · {inv.title}
                             </div>
                             <div className="text-[11px] text-slate-500">
+                              {inv.createdAt ? `Billed ${formatDateTime(inv.createdAt)} · ` : ""}
                               Due {formatDate(inv.dueDate)}
                               {inv.items.length > 0 &&
                                 ` · Heads: ${inv.items.map((x) => x.head).join(", ")}`}
@@ -1939,7 +1943,12 @@ export function FeesClient({ user }: { user: SessionUser }) {
                           )}
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">
-                          <div>{formatDate(inv.dueDate)}</div>
+                          <div>Due {formatDate(inv.dueDate)}</div>
+                          {inv.createdAt && (
+                            <div className="text-[11px] text-slate-400">
+                              Billed {formatDateTime(inv.createdAt)}
+                            </div>
+                          )}
                           {lastRem && (
                             <div className="text-[11px] text-amber-700">
                               Reminded {formatDateTime(lastRem)}
@@ -2434,7 +2443,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">
                     Daily Counter Cash Register (
-                    {formatDate(dailyCollection?.date || new Date())})
+                    {formatDate(dailyCollection?.date || new Date())} · As of {formatDateTime(new Date())})
                   </h2>
                   <p className="text-xs text-slate-500">
                     Mode-wise tally for evening cash &amp; bank reconciliation
@@ -2531,7 +2540,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                           e.title,
                           e.category,
                           e.paidTo,
-                          formatDate(e.expenseDate),
+                          e.createdAt ? formatDateTime(e.createdAt) : formatDate(e.expenseDate),
                           inrPdf(e.amount),
                         ]),
                       })
@@ -2570,6 +2579,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                       <div className="font-semibold text-slate-900">{exp.title}</div>
                       <div className="text-slate-500">
                         {exp.paidTo} · {formatDate(exp.expenseDate)}
+                        {exp.createdAt ? ` · Logged ${formatDateTime(exp.createdAt)}` : ""}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

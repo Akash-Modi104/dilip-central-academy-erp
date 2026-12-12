@@ -29,6 +29,7 @@ import {
   ScrollText,
   ScanText,
   Activity,
+  UserCheck,
 } from "lucide-react";
 import { ProductTour } from "./ProductTour";
 import { trackClientActivity } from "@/lib/client-audit";
@@ -37,6 +38,7 @@ import type { SessionUser, UserRole } from "@/lib/auth";
 interface NavItem {
   href: string;
   label: string;
+  mobileLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   roles: UserRole[];
 }
@@ -46,6 +48,13 @@ const NAV_ITEMS: NavItem[] = [
     href: "/",
     label: "Dashboard",
     icon: LayoutDashboard,
+    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
+  },
+  {
+    href: "/profiles",
+    label: "360° People Profiles",
+    mobileLabel: "Profiles",
+    icon: UserCheck,
     roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"],
   },
   {
@@ -241,7 +250,7 @@ export function AppShell({
   }
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex min-h-screen overflow-x-clip bg-slate-50">
       {mobileOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
@@ -407,7 +416,7 @@ export function AppShell({
                 }`}
               >
                 <Icon className={`h-4 w-4 ${active ? "text-indigo-600" : "text-slate-400"}`} />
-                <span className="max-w-full truncate px-1">{item.label.split(" ")[0]}</span>
+                <span className="max-w-full truncate px-1">{item.mobileLabel || item.label.split(" ")[0]}</span>
               </Link>
             );
           })}

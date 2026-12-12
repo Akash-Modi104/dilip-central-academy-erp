@@ -143,7 +143,7 @@ export function FeeRulesCard() {
           {rules.lateFineMode === "SLAB" && (
             <div className="space-y-1.5">
               {rules.lateFineSlabs.map((slab, idx) => (
-                <div key={idx} className="grid grid-cols-5 items-center gap-1.5">
+                <div key={idx} className="grid grid-cols-2 items-center gap-1.5 sm:grid-cols-5">
                   <input type="number" min={1} value={slab.fromDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], fromDay: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="From Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
                   <input type="number" min={1} value={slab.toDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], toDay: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="To Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
                   <select value={slab.type} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], type: e.target.value === "PER_DAY" ? "PER_DAY" : "FIXED" }; set({ lateFineSlabs: next }); }} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs">

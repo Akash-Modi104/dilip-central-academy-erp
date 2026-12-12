@@ -8,7 +8,7 @@ import { Badge } from "./Badge";
 import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { downloadPdfTable } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 
@@ -30,6 +30,7 @@ interface GatePass {
   approvedBy: string;
   inTime: string | null;
   outTime: string | null;
+  createdAt?: string;
   student?: { user: { name: string }; classroom: { name: string } | null } | null;
 }
 
@@ -258,6 +259,7 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
                   <p className="mt-1 text-slate-600">{gp.purpose}</p>
                   <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
                     <span>
+                      {gp.createdAt ? `${formatDateTime(gp.createdAt)} · ` : ""}
                       Approved by {gp.approvedBy} · In: {gp.inTime || "—"} · Out:{" "}
                       {gp.outTime || "Inside Campus"}
                     </span>

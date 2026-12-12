@@ -772,6 +772,52 @@ async function main() {
       await browser.waitForNewDownload(before2, ".pdf");
     });
 
+    await step("360° People Profiles (/profiles): Students/Teachers/Principals tabs, RBAC, PDF export & Mobile 390px master-detail UI", async () => {
+      await browser.goto("/profiles");
+      await browser.waitForText("Owner / Admin — Full 360° Access", 8000);
+      await browser.waitForText("Personal & Guardians", 8000);
+      await browser.checkHorizontalOverflow("Profiles Desktop Student");
+
+      await browser.clickButton("Teachers (");
+      await browser.waitForText("Faculty Bio & Classes", 8000);
+      await browser.clickButton("Salary & Payslips");
+      await browser.waitForText("Gross Monthly Pay", 8000);
+      await browser.checkHorizontalOverflow("Profiles Desktop Teacher");
+
+      await browser.clickButton("Principals (");
+      await browser.waitForText("Leadership & School", 8000);
+      const beforeProfPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Profile PDF");
+      await browser.waitForNewDownload(beforeProfPdf, ".pdf");
+
+      await browser.clickButton("Students (");
+      await browser.waitForText("Personal & Guardians", 8000);
+
+      // Mobile 390x844 master-detail optimization check
+      await browser.setViewport(390, 844, true);
+      await sleep(250);
+      await browser.checkHorizontalOverflow("Profiles Mobile Directory 390px");
+
+      // Mobile bottom nav should read "Profiles" (not "360°")
+      const bottomNavHasProfiles = await browser.eval(`
+        const nav = document.querySelector('nav[aria-label="Mobile quick navigation"]');
+        return Boolean(nav && nav.innerText.includes("Profiles") && !nav.innerText.includes("360°"));
+      `);
+      assert.equal(bottomNavHasProfiles, true, "Mobile bottom quick-nav should display concise 'Profiles' label");
+
+      // Tap first student record in mobile directory list -> switches to Dossier view with Back button
+      await browser.clickSelector('button[data-profile-row]');
+      await browser.waitForText("Back to Students List", 6000);
+      await browser.checkHorizontalOverflow("Profiles Mobile Detail 390px");
+      await browser.clickButton("Fees & Receipts");
+      await browser.waitForText("Outstanding Balance", 6000);
+      await browser.clickButton("Back to Students List");
+      await browser.waitForText("Tap to open 360°", 6000);
+
+      await browser.setViewport(1440, 960, false);
+      await sleep(200);
+    });
+
     await step("Fees UI: QuickCollect search status, discount ₹/%, POS print + PDFs, Data behind KPIs, visit all tabs, Add & Delete Fee Structure", async () => {
       await browser.goto("/fees");
       await browser.waitForText("Collect fees");
@@ -937,7 +983,7 @@ async function main() {
       await browser.waitForText("Publish Homework");
       await browser.fillInput('input[placeholder="Homework Title"]', "UI Test Chapter 5");
       await browser.fillInput('textarea[placeholder*="Instructions"]', "Read pages 10-15");
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
       await browser.fillByLabel("Submission Due Date", todayStr);
       await browser.clickButton("Publish Homework");
       await browser.waitUntil(`!document.querySelector('div.fixed.z-50')`, 8000);

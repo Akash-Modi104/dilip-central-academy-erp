@@ -2,6 +2,7 @@
 
 import { ListSearch, matchesSearch } from "./ListSearch";
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Plus,
   CheckCircle2,
@@ -9,12 +10,13 @@ import {
   IndianRupee,
   Calendar,
   Download,
+  ExternalLink,
   X,
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { downloadPayslipPdf, downloadPdfTable, inrPdf } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 
@@ -41,6 +43,7 @@ interface LeaveRow {
   endDate: string;
   reason: string;
   status: string;
+  createdAt?: string;
   teacher: { user: { name: string } };
   substitute?: { user: { name: string } } | null;
 }
@@ -57,6 +60,8 @@ interface PayrollRow {
   lopDeduction?: number;
   netPay: number;
   status: string;
+  paidAt?: string | null;
+  createdAt?: string;
   teacher: {
     employeeId: string;
     designation?: string;
@@ -279,6 +284,7 @@ export function HrClient({ user }: { user: SessionUser }) {
                   {user.role !== "PRINCIPAL" && <th className="px-4 py-3">Gross (Basic+DA+HRA)</th>}
                   <th className="px-4 py-3">CL / SL / EL</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Dossier</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -306,6 +312,14 @@ export function HrClient({ user }: { user: SessionUser }) {
                     <td className="px-4 py-3">
                       <Badge variant={statusVariant(t.status)}>{t.status}</Badge>
                     </td>
+                    <td className="px-4 py-3 text-right">
+                      <Link
+                        href={`/profiles?type=TEACHER&id=${t.id}`}
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                      >
+                        360° <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -331,6 +345,7 @@ export function HrClient({ user }: { user: SessionUser }) {
                       </div>
                       <div className="text-xs text-slate-500">
                         {l.leaveType} · {formatDate(l.startDate)} – {formatDate(l.endDate)}
+                        {l.createdAt ? ` · Applied ${formatDateTime(l.createdAt)}` : ""}
                       </div>
                       {l.substitute && (
                         <div className="text-[11px] font-medium text-indigo-600">
@@ -410,6 +425,11 @@ export function HrClient({ user }: { user: SessionUser }) {
                       {formatCurrency(p.tdsDeduction)}
                       {p.lopDeduction && p.lopDeduction > 0
                         ? ` − LOP ${formatCurrency(p.lopDeduction)}`
+                        : ""}
+                      {p.paidAt
+                        ? ` · Paid ${formatDateTime(p.paidAt)}`
+                        : p.createdAt
+                        ? ` · Generated ${formatDateTime(p.createdAt)}`
                         : ""}
                     </div>
                   </div>

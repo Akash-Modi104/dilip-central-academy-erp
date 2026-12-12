@@ -8,7 +8,7 @@ import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { StudentPicker } from "@/components/StudentPicker";
 import { SearchableSelect } from "./SearchableSelect";
-import { computeJacDivision, computeLetterGrade, formatDate } from "@/lib/format";
+import { computeJacDivision, computeLetterGrade, formatDate, formatDateTime } from "@/lib/format";
 import {
   downloadAdmitCardPdf,
   downloadBatchAdmitCardsPdf,
@@ -36,6 +36,7 @@ interface ExamRow {
   term: string;
   boardPattern: string;
   examDate: string;
+  createdAt?: string;
   maxMarks: number;
   passingMarks: number;
   status: string;
@@ -967,7 +968,12 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                     <Badge variant="indigo">{ex.boardPattern}</Badge>
                   </td>
                   <td className="px-4 py-3 text-slate-600">
-                    {formatDate(ex.examDate)}
+                    <div>{formatDate(ex.examDate)}</div>
+                    {ex.createdAt && (
+                      <div className="text-[11px] text-slate-400">
+                        Scheduled {formatDateTime(ex.createdAt)}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-600">
                     {ex.maxMarks} / {ex.passingMarks}
