@@ -273,6 +273,85 @@ export async function DELETE(request: NextRequest) {
       );
       return jsonOk({ ok: true });
     }
+    if (type === "classroom") {
+      const cls = await prisma.classroom.findUnique({ where: { id } });
+      if (!cls) return jsonError("Classroom not found.", 404);
+      const [students, attendances, exams, homeworks] = await Promise.all([
+        prisma.studentProfile.count({ where: { classroomId: id } }),
+        prisma.attendance.count({ where: { classroomId: id } }),
+        prisma.exam.count({ where: { classroomId: id } }),
+        prisma.homework.count({ where: { classroomId: id } }),
+      ]);
+      const blockers: string[] = [];
+      if (students > 0) blockers.push(`${students} student(s)`);
+      if (attendances > 0) blockers.push(`${attendances} attendance record(s)`);
+      if (exams > 0) blockers.push(`${exams} exam(s)`);
+      if (homeworks > 0) blockers.push(`${homeworks} homework item(s)`);
+      if (blockers.length > 0) {
+        return jsonError(
+          `Cannot delete ${cls.name}: it still has ${blockers.join(", ")}. Move or clear those records first.`,
+          409
+        );
+      }
+      await prisma.$transaction(async (tx) => {
+        await tx.timetableSlot.deleteMany({ where: { classroomId: id } });
+        await tx.classSubject.deleteMany({ where: { classroomId: id } });
+        await tx.classroom.delete({ where: { id } });
+      });
+      await recordAudit(
+        session,
+        "CLASSROOM_DELETED",
+        "Classroom",
+        id,
+        `Deleted empty classroom ${cls.name} (${cls.gradeLevel}-${cls.section}).`,
+        {
+          operation: "DELETE",
+          before: {
+            id: cls.id,
+            name: cls.name,
+            gradeLevel: cls.gradeLevel,
+            section: cls.section,
+            stream: cls.stream,
+            academicYear: cls.academicYear,
+            capacity: cls.capacity,
+            roomNumber: cls.roomNumber,
+            classTeacherId: cls.classTeacherId,
+          },
+        }
+      );
+      return jsonOk({ ok: true });
+    }
+    if (type === "subject") {
+      const sub = await prisma.subject.findUnique({ where: { id } });
+      if (!sub) return jsonError("Subject not found.", 404);
+      const [assignments, slots, exams, homeworks] = await Promise.all([
+        prisma.classSubject.count({ where: { subjectId: id } }),
+        prisma.timetableSlot.count({ where: { subjectId: id } }),
+        prisma.exam.count({ where: { subjectId: id } }),
+        prisma.homework.count({ where: { subjectId: id } }),
+      ]);
+      const blockers: string[] = [];
+      if (assignments > 0) blockers.push(`${assignments} class assignment(s)`);
+      if (slots > 0) blockers.push(`${slots} timetable slot(s)`);
+      if (exams > 0) blockers.push(`${exams} exam(s)`);
+      if (homeworks > 0) blockers.push(`${homeworks} homework item(s)`);
+      if (blockers.length > 0) {
+        return jsonError(
+          `Cannot delete subject ${sub.name} (${sub.code}): it is linked to ${blockers.join(", ")}.`,
+          409
+        );
+      }
+      await prisma.subject.delete({ where: { id } });
+      await recordAudit(
+        session,
+        "SUBJECT_DELETED",
+        "Subject",
+        id,
+        `Deleted unused subject ${sub.name} (${sub.code}).`,
+        { operation: "DELETE", before: { id: sub.id, code: sub.code, name: sub.name, department: sub.department, credits: sub.credits } }
+      );
+      return jsonOk({ ok: true });
+    }
     return jsonError("Unsupported delete type.", 400);
   } catch (err) {
     console.error("DELETE /api/academics error:", err);

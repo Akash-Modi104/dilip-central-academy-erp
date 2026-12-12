@@ -145,6 +145,30 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
     void load();
   }
 
+  async function deleteClassroom(id: string, name: string) {
+    if (!window.confirm(`Delete empty classroom "${name}"? This is blocked if any students, attendance, exams, or homework exist.`)) return;
+    setError("");
+    const res = await fetch(`/api/academics?type=classroom&id=${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || `Failed to delete classroom ${name}.`);
+      return;
+    }
+    void load();
+  }
+
+  async function deleteSubject(id: string, name: string) {
+    if (!window.confirm(`Delete unused subject "${name}"?`)) return;
+    setError("");
+    const res = await fetch(`/api/academics?type=subject&id=${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || `Failed to delete subject ${name}.`);
+      return;
+    }
+    void load();
+  }
+
   return (
     <AppShell
       user={user}
@@ -316,13 +340,25 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                 key={c.id}
                 className="rounded-lg border border-slate-200 p-4"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900">
                     {c.name}
                   </h3>
-                  <Badge variant="indigo">
-                    {c._count.students}/{c.capacity}
-                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="indigo">
+                      {c._count.students}/{c.capacity}
+                    </Badge>
+                    {(user.role === "ADMIN" || user.role === "PRINCIPAL") && (
+                      <button
+                        type="button"
+                        onClick={() => void deleteClassroom(c.id, c.name)}
+                        title={c._count.students > 0 ? "Move/clear students before deleting class" : "Delete empty classroom"}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
                   Homeroom: {c.classTeacher?.user.name || "Unassigned"} ·{" "}
@@ -374,7 +410,19 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                     {sub.code} · {sub.department}
                   </div>
                 </div>
-                <Badge>{sub.credits} cr</Badge>
+                <div className="flex items-center gap-1.5">
+                  <Badge>{sub.credits} cr</Badge>
+                  {(user.role === "ADMIN" || user.role === "PRINCIPAL") && (
+                    <button
+                      type="button"
+                      onClick={() => void deleteSubject(sub.id, sub.name)}
+                      title="Delete unused subject"
+                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

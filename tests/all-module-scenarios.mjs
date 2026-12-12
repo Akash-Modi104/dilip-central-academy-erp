@@ -60,6 +60,10 @@ async function main() {
     type: "timetable", classroomId: clsBId, subjectId: subjId, teacherId: t1.id, dayOfWeek: "MONDAY", startTime: "16:15", endTime: "17:00",
   });
   ok("Academics", "teacher double-booked at overlapping time blocked (409)", slotConflict.status === 409);
+  const roomConflict = await api("admin", "POST", "/api/academics", {
+    type: "timetable", classroomId: clsAId, subjectId: subjId, teacherId: t2.id, dayOfWeek: "MONDAY", startTime: "16:15", endTime: "17:00",
+  });
+  ok("Academics", "classroom double-booked by another teacher blocked (409)", roomConflict.status === 409);
   const slotDel = await api("admin", "DELETE", `/api/academics?type=timetable&id=${slot1.data.slot.id}`);
   ok("Academics", "delete timetable slot clears conflict", slotDel.status === 200);
 
@@ -104,6 +108,12 @@ async function main() {
     entries: [{ studentId: stu1Id, status: "PRESENT" }],
   });
   ok("Attendance", "future attendance date rejected (400)", attFuture.status === 400);
+  const attWrongTeacher = await api("teacher", "POST", "/api/attendance", {
+    classroomId: clsAId,
+    date: today(0),
+    entries: [{ studentId: stu1Id, status: "PRESENT" }],
+  });
+  ok("Attendance", "unassigned teacher blocked from marking attendance (403)", attWrongTeacher.status === 403);
 
   // 4) HOMEWORK & DIARY SCENARIOS
   const hwPost = await api("principal", "POST", "/api/homework", {
@@ -186,8 +196,17 @@ async function main() {
   ok("Promotion", "promoting into occupied classroom blocked (409)", promOccupied.status === 409);
 
   const clsC = await api("admin", "POST", "/api/academics", { type: "classroom", name: `Class VIII - M${ts}C`, gradeLevel: "Class VIII", section: `M${ts}C`, capacity: 5 });
-  const promOk = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsAId, toClassroomId: clsC.data.classroom.id });
+  const clsCId = clsC.data.classroom.id;
+  const promOk = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsAId, toClassroomId: clsCId });
   ok("Promotion", "promoting into empty higher classroom succeeds", promOk.status === 200 && promOk.data.count === 1);
+  const busOverflow = await api("admin", "POST", "/api/transport", { action: "assign_student", studentId: stu2.data.student.id, transportRouteId: busId });
+  ok("Transport", "assigning 2nd student to full 1-seat bus blocked (409)", busOverflow.status === 409);
+  const prinDiscBlock = await api("principal", "PATCH", `/api/students/${stu1Id}`, { siblingDiscount: 20 });
+  ok("Students", "Principal blocked from changing fee siblingDiscount (403)", prinDiscBlock.status === 403);
+  const gradOk = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsCId, markGraduated: true });
+  ok("Promotion", "graduating class sets students GRADUATED and frees seats", gradOk.status === 200 && gradOk.data.count === 1);
+  const reactivate = await api("admin", "PATCH", `/api/students/${stu1Id}`, { enrollmentStatus: "ACTIVE", classroomId: clsCId });
+  ok("Students", "reactivate graduated student back into class with capacity", reactivate.status === 200 && reactivate.data?.student?.enrollmentStatus === "ACTIVE");
 
   // 10) BACKUPS & AUDIT ISOLATION SCENARIOS
   const zipAdmin = await api("admin", "GET", "/api/backups?download=all_zip");
@@ -225,6 +244,14 @@ async function main() {
   ok("HR", "disburse 2027-03 payslip -> PAID", payDisburse.status === 200);
   const payDouble = await api("admin", "PATCH", "/api/hr", { action: "pay_payroll", id: lopPayRec.id });
   ok("HR", "double-disbursement of PAID payslip blocked (409)", payDouble.status === 409);
+  const payRegen = await api("admin", "POST", "/api/hr", { action: "generate_payroll", month: "2027-03" });
+  const hrAfterRegen = await api("admin", "GET", "/api/hr");
+  const paidStillPaid = (hrAfterRegen.data?.payrolls || []).find((p) => p.id === lopPayRec.id);
+  ok("HR", "re-running payroll does not overwrite already PAID payslip", payRegen.status === 200 && paidStillPaid?.status === "PAID");
+  const prinStaffBlock = await api("principal", "POST", "/api/hr", {
+    action: "create_staff", name: "Unauthorized Hire", email: `unauth.${ts}@school.edu.in`,
+  });
+  ok("HR", "Principal blocked from onboarding staff/salaries (403)", prinStaffBlock.status === 403);
 
   // 12) LIBRARY BOOK ISSUE & RETURN SCENARIOS
   const bookAdd = await api("lib", "POST", "/api/library", {
@@ -248,6 +275,54 @@ async function main() {
     action: "return_book", issueId: bookIssue.data.issue.id,
   });
   ok("Library", "double-returning already returned book blocked (400)", bookReReturn.status === 400);
+
+  // 13) PRODUCTION GO-LIVE SCENARIOS (Safe Delete Class/Subject + Fresh Start Reset)
+  const delOccupiedCls = await api("admin", "DELETE", `/api/academics?type=classroom&id=${clsBId}`);
+  ok("GoLive", "deleting classroom with student blocked (409)", delOccupiedCls.status === 409);
+
+  const emptyCls = await api("admin", "POST", "/api/academics", {
+    type: "classroom", name: `Class IV - Temp${ts}`, gradeLevel: "Class IV", section: `T${ts}`, capacity: 30,
+  });
+  const delEmptyCls = await api("admin", "DELETE", `/api/academics?type=classroom&id=${emptyCls.data.classroom.id}`);
+  ok("GoLive", "deleting truly empty classroom succeeds (200)", delEmptyCls.status === 200);
+
+  const delUsedSubj = await api("admin", "DELETE", `/api/academics?type=subject&id=${subjId}`);
+  ok("GoLive", "deleting subject linked to class/exams blocked (409)", delUsedSubj.status === 409);
+  const unusedSubj = await api("admin", "POST", "/api/academics", {
+    type: "subject", code: `ART-${ts}`, name: `Fine Arts ${ts}`, department: "Arts",
+  });
+  const delUnusedSubj = await api("admin", "DELETE", `/api/academics?type=subject&id=${unusedSubj.data.subject.id}`);
+  ok("GoLive", "deleting unused subject succeeds (200)", delUnusedSubj.status === 200);
+
+  const resetPrincipal = await api("principal", "POST", "/api/settings", {
+    action: "reset_demo_data", maxGrade: "Class V", password: "password123", confirmText: "RESET DEMO DATA",
+  });
+  ok("GoLive", "Principal blocked from demo data reset (403)", resetPrincipal.status === 403);
+
+  const resetBadConfirm = await api("admin", "POST", "/api/settings", {
+    action: "reset_demo_data", maxGrade: "Class V", password: "password123", confirmText: "wrong",
+  });
+  ok("GoLive", "demo reset rejects wrong confirmation text (400)", resetBadConfirm.status === 400);
+
+  const resetBadPw = await api("admin", "POST", "/api/settings", {
+    action: "reset_demo_data", maxGrade: "Class V", password: "wrongpassword", confirmText: "RESET DEMO DATA",
+  });
+  ok("GoLive", "demo reset rejects wrong Admin password (403)", resetBadPw.status === 403);
+
+  const resetOk = await api("admin", "POST", "/api/settings", {
+    action: "reset_demo_data", maxGrade: "Class V", password: "password123", confirmText: "RESET DEMO DATA",
+  });
+  ok("GoLive", "Admin fresh-start reset keeping up to Class V succeeds", resetOk.status === 200 && resetOk.data?.removed?.students >= 700);
+
+  const postResetAcad = await api("admin", "GET", "/api/academics");
+  const remainingNames = (postResetAcad.data?.classrooms || []).map((c) => c.name);
+  ok("GoLive", "Class VI-X removed and Class I-V preserved after reset", remainingNames.some((n) => n.startsWith("Class V")) && !remainingNames.some((n) => n.startsWith("Class X")));
+
+  const postResetStuds = await api("admin", "GET", "/api/students?limit=5");
+  ok("GoLive", "0 dummy students remain after fresh-start reset", (postResetStuds.data?.total ?? -1) === 0);
+
+  const resetAudit = await api("admin", "GET", "/api/audit?search=DEMO_DATA_RESET");
+  ok("GoLive", "DEMO_DATA_RESET logged in Audit trail", (resetAudit.data?.logs || []).length >= 1);
 
   for (const r of results) {
     console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.mod} | ${r.check}${r.detail ? ` (${r.detail})` : ""}`);

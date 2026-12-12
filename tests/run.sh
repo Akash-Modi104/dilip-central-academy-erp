@@ -10,8 +10,11 @@ if [[ ${1:-} == nobuild ]]; then
   shift
 fi
 if (( $# > 1 )); then
-  printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules]\n' "$0" >&2
+  printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|pdfs]\n' "$0" >&2
   exit 2
+fi
+if [[ "${1:-}" == pdfs ]]; then
+  exec npx tsx tests/pdf-scenarios.ts
 fi
 case "${1:-e2e}" in
   e2e) suite=tests/e2e.mjs ;;
@@ -20,7 +23,7 @@ case "${1:-e2e}" in
   break1cr) suite=tests/break-1crore.mjs ;;
   scenarios) suite=tests/fee-scenarios.mjs ;;
   modules) suite=tests/all-module-scenarios.mjs ;;
-  *) printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [nobuild] [e2e|fees|enterprise|break1cr|scenarios|modules|pdfs]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ $build == false && ! -f .next/BUILD_ID ]]; then
   printf 'No production build found. Run %s without nobuild first.\n' "$0" >&2

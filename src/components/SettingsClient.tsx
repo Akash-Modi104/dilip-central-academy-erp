@@ -142,6 +142,12 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     email: "",
     role: "ACCOUNTANT",
   });
+  const [resetForm, setResetForm] = useState({
+    maxGrade: "Class V",
+    password: "",
+    confirmText: "",
+  });
+  const [resettingDemo, setResettingDemo] = useState(false);
 
   async function load() {
     const res = await fetch("/api/settings");
@@ -1046,6 +1052,97 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Admin: Production Go-Live Fresh Start */}
+        {user.role === "ADMIN" && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-5 shadow-xs lg:col-span-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-rose-900">
+                  Production Go-Live: Fresh Start (Clear Demo Data)
+                </h2>
+                <p className="mt-0.5 text-xs text-rose-700">
+                  Wipes dummy students, invoices, receipts, attendance, exams, homework, leaves, payrolls, and higher classes above your school&apos;s highest grade while keeping school config, signatures, and staff accounts.
+                </p>
+              </div>
+              <a
+                href="/api/backups?download=all_zip"
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Backup ZIP First
+              </a>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setResettingDemo(true);
+                await postAction(
+                  { action: "reset_demo_data", ...resetForm },
+                  "Demo data cleared. Ready for production!"
+                );
+                setResetForm((f) => ({ ...f, password: "", confirmText: "" }));
+                setResettingDemo(false);
+              }}
+              className="mt-3 grid gap-2 sm:grid-cols-4"
+            >
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-700">Highest Class to Keep</label>
+                <select
+                  aria-label="Highest Class to Keep"
+                  value={resetForm.maxGrade}
+                  onChange={(e) => setResetForm({ ...resetForm, maxGrade: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="Nursery">Up to Nursery</option>
+                  <option value="LKG">Up to LKG</option>
+                  <option value="UKG">Up to UKG</option>
+                  <option value="Class I">Up to Class I</option>
+                  <option value="Class II">Up to Class II</option>
+                  <option value="Class III">Up to Class III</option>
+                  <option value="Class IV">Up to Class IV</option>
+                  <option value="Class V">Up to Class V</option>
+                  <option value="Class VI">Up to Class VI</option>
+                  <option value="Class VII">Up to Class VII</option>
+                  <option value="Class VIII">Up to Class VIII</option>
+                  <option value="Class X">Up to Class X</option>
+                  <option value="Class XII">Up to Class XII</option>
+                  <option value="ALL">Keep All Existing Classes</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-700">Admin Password *</label>
+                <input
+                  required
+                  type="password"
+                  placeholder="Verify password"
+                  value={resetForm.password}
+                  onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-700">Type RESET DEMO DATA *</label>
+                <input
+                  required
+                  placeholder="RESET DEMO DATA"
+                  value={resetForm.confirmText}
+                  onChange={(e) => setResetForm({ ...resetForm, confirmText: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={resettingDemo}
+                  className="w-full rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                >
+                  {resettingDemo ? "Clearing..." : "Clear Demo Data"}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 

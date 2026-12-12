@@ -279,6 +279,119 @@ export async function POST(request: NextRequest) {
       return jsonError("Only System Admin can modify school configuration, rules, or staff accounts.", 403);
     }
 
+    if (action === "reset_demo_data") {
+      const password = String(body.password || "");
+      const confirmText = String(body.confirmText || "").trim();
+      const maxGrade = String(body.maxGrade || "ALL").trim();
+      if (confirmText !== "RESET DEMO DATA") {
+        return jsonError('Type "RESET DEMO DATA" exactly to confirm database cleanup.', 400);
+      }
+      const adminUser = await prisma.user.findUnique({ where: { id: session.id } });
+      if (!adminUser || !(await verifyPassword(password, adminUser.passwordHash))) {
+        return jsonError("Admin password verification failed.", 403);
+      }
+
+      const maxRank = maxGrade === "ALL" ? 999 : gradeRank(maxGrade);
+      const [allRooms, allStructures, studentCount, invoiceCount, receiptCount] = await Promise.all([
+        prisma.classroom.findMany({ select: { id: true, name: true, gradeLevel: true } }),
+        prisma.feeStructure.findMany({ select: { id: true, gradeLevel: true } }),
+        prisma.studentProfile.count(),
+        prisma.invoice.count(),
+        prisma.payment.count(),
+      ]);
+      const dropRoomIds =
+        maxGrade === "ALL"
+          ? []
+          : allRooms
+              .filter((r) => {
+                const rank = gradeRank(r.name);
+                return rank < 999 && rank > maxRank;
+              })
+              .map((r) => r.id);
+      const dropStructureIds =
+        maxGrade === "ALL"
+          ? []
+          : allStructures
+              .filter((s) => {
+                const rank = gradeRank(s.gradeLevel);
+                return rank < 999 && rank > maxRank;
+              })
+              .map((s) => s.id);
+
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.feeApproval.deleteMany({});
+          await tx.refund.deleteMany({});
+          await tx.feeReminder.deleteMany({});
+          await tx.payment.deleteMany({});
+          await tx.invoiceItem.deleteMany({});
+          await tx.invoice.deleteMany({});
+          await tx.cautionDeposit.deleteMany({});
+          await tx.attendance.deleteMany({});
+          await tx.grade.deleteMany({});
+          await tx.exam.deleteMany({});
+          await tx.homework.deleteMany({});
+          await tx.certificate.deleteMany({});
+          await tx.libraryIssue.deleteMany({});
+          await tx.gatePass.deleteMany({});
+          await tx.staffLeave.deleteMany({});
+          await tx.payrollRecord.deleteMany({});
+          await tx.expenseRecord.deleteMany({});
+          await tx.bankDeposit.deleteMany({});
+          await tx.announcement.deleteMany({});
+          await tx.admissionApplication.deleteMany({});
+          await tx.registerScanBatch.deleteMany({});
+          await tx.jobRun.deleteMany({});
+          await tx.parentProfile.deleteMany({});
+          await tx.studentProfile.deleteMany({});
+          await tx.user.deleteMany({ where: { role: { in: ["STUDENT", "PARENT"] } } });
+          const books = await tx.libraryBook.findMany({ select: { id: true, totalCopies: true } });
+          for (const b of books) {
+            await tx.libraryBook.update({ where: { id: b.id }, data: { availableCopies: b.totalCopies } });
+          }
+          if (dropRoomIds.length > 0) {
+            await tx.timetableSlot.deleteMany({ where: { classroomId: { in: dropRoomIds } } });
+            await tx.classSubject.deleteMany({ where: { classroomId: { in: dropRoomIds } } });
+            await tx.classroom.deleteMany({ where: { id: { in: dropRoomIds } } });
+          }
+          if (dropStructureIds.length > 0) {
+            await tx.feeStructure.deleteMany({ where: { id: { in: dropStructureIds } } });
+          }
+        },
+        { timeout: 30000 }
+      );
+
+      await recordAudit(
+        session,
+        "DEMO_DATA_RESET",
+        "SchoolConfig",
+        "default",
+        `Cleared demo data for production go-live (kept classes up to ${maxGrade}; removed ${studentCount} students, ${invoiceCount} invoices, ${receiptCount} receipts, ${dropRoomIds.length} higher classrooms).`,
+        {
+          operation: "DELETE",
+          before: {
+            students: studentCount,
+            invoices: invoiceCount,
+            receipts: receiptCount,
+            droppedClassrooms: dropRoomIds.length,
+            droppedFeeStructures: dropStructureIds.length,
+            maxGradeKept: maxGrade,
+          },
+        }
+      );
+
+      return jsonOk({
+        ok: true,
+        removed: {
+          students: studentCount,
+          invoices: invoiceCount,
+          receipts: receiptCount,
+          classrooms: dropRoomIds.length,
+          feeStructures: dropStructureIds.length,
+        },
+      });
+    }
+
     if (action === "update_school_config") {
       const beforeCfg = await prisma.schoolConfig.findUnique({ where: { id: "default" } });
       const schoolName = String(body.schoolName || "").trim().slice(0, 120);
