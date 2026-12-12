@@ -479,6 +479,8 @@ async function POST_(request: NextRequest) {
         return jsonError("Invalid student fee category type.", 400);
       }
       if (!studentId) return jsonError("Student ID is required.", 400);
+      const concessionReason = String(body.reason || "").trim();
+      if (concessionReason.length < 3) return jsonError("A reason is required for every concession.", 400);
       const beforeStu = await prisma.studentProfile.findUnique({ where: { id: studentId }, select: { siblingDiscount: true, rteQuota: true, studentType: true } });
       const stu = await prisma.studentProfile.update({
         where: { id: studentId },
@@ -489,7 +491,7 @@ async function POST_(request: NextRequest) {
         "STUDENT_CONCESSION_UPDATED",
         "StudentProfile",
         studentId,
-        `Updated concession: RTE=${rteQuota}, Discount=${siblingDiscount}%${studentType ? `, Type=${studentType}` : ""}.`,
+        `Updated concession: RTE=${rteQuota}, Discount=${siblingDiscount}%${studentType ? `, Type=${studentType}` : ""}. Reason: ${concessionReason}`,
         { operation: "UPDATE", before: beforeStu, after: { siblingDiscount, rteQuota, studentType: stu.studentType } }
       );
       return jsonOk({ student: stu });

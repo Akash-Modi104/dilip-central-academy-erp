@@ -65,9 +65,11 @@ export type CardMonth = {
   paid: number;
   balance: number; // what is still to pay for this month
   fine: number;
+  discount: number;
+  gross?: number;
   dueDate: string | null;
   receipts: string[];
-  heads: { head: string; amount: number }[];
+  heads: { head: string; amount: number; category?: string }[];
 };
 
 export type CardDue = {
@@ -82,7 +84,8 @@ export type CardDue = {
   paid: number;
   balance: number;
   overdue: boolean;
-  heads: { head: string; amount: number }[];
+  addedToday: boolean; // added today (counter add-on) — can still be removed before payment
+  heads: { head: string; amount: number; category?: string }[];
 };
 
 /** "2026-27" -> ["2026-04", …, "2027-03"] */
@@ -113,7 +116,7 @@ export async function getFeeCard(studentId: string) {
   const invoices = await prisma.invoice.findMany({
     where: { studentId, status: { not: "VOID" } },
     include: {
-      items: { select: { head: true, amount: true } },
+      items: { select: { head: true, amount: true, category: true } },
       payments: { where: { status: "ACTIVE" }, select: { receiptNo: true, amount: true, method: true, paidAt: true, chequeStatus: true } },
     },
     orderBy: { dueDate: "asc" },
@@ -143,19 +146,19 @@ export async function getFeeCard(studentId: string) {
       else if (paid > 0) state = "PARTIAL";
       else state = "DUE";
       return {
-        ...base, state, invoiceId: inv.id, invoiceNo: inv.invoiceNo, amount: net, paid, balance, fine: inv.lateFine,
+        ...base, state, invoiceId: inv.id, invoiceNo: inv.invoiceNo, amount: net, paid, balance, fine: inv.lateFine, discount: inv.discount, gross: inv.amount,
         dueDate: inv.dueDate, receipts: pays.map((p) => p.receiptNo), heads: inv.items,
       };
     }
     if (ym < startMonth) {
-      return { ...base, state: "NOT_JOINED", invoiceId: null, invoiceNo: null, amount: 0, paid: 0, balance: 0, fine: 0, dueDate: null, receipts: [], heads: [] };
+      return { ...base, state: "NOT_JOINED", invoiceId: null, invoiceNo: null, amount: 0, paid: 0, balance: 0, fine: 0, discount: 0, dueDate: null, receipts: [], heads: [] };
     }
     const q = buildMonthlyCharge(stu, structures, ym);
     quotes.set(ym, q);
-    if (!q) return { ...base, state: "NO_FEE", invoiceId: null, invoiceNo: null, amount: 0, paid: 0, balance: 0, fine: 0, dueDate: null, receipts: [], heads: [] };
+    if (!q) return { ...base, state: "NO_FEE", invoiceId: null, invoiceNo: null, amount: 0, paid: 0, balance: 0, fine: 0, discount: 0, dueDate: null, receipts: [], heads: [] };
     return {
-      ...base, state: "UPCOMING", invoiceId: null, invoiceNo: null, amount: q.net, paid: 0, balance: q.net, fine: 0,
-      dueDate: q.dueDate, receipts: [], heads: q.heads.map((h) => ({ head: h.head, amount: h.amount })),
+      ...base, state: "UPCOMING", invoiceId: null, invoiceNo: null, amount: q.net, paid: 0, balance: q.net, fine: 0, discount: q.discount, gross: q.gross,
+      dueDate: q.dueDate, receipts: [], heads: q.heads.map((h) => ({ head: h.head, amount: h.amount, category: h.category })),
     };
   });
 
@@ -169,6 +172,7 @@ export async function getFeeCard(studentId: string) {
         id: inv.id, invoiceNo: inv.invoiceNo, title: inv.title, category: inv.category, dueDate: inv.dueDate,
         amount: inv.amount, discount: inv.discount, fine: inv.lateFine, paid: inv.paidAmount, balance,
         overdue: inv.dueDate < today, heads: inv.items,
+        addedToday: new Date(inv.createdAt.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10) === today,
       };
     })
     .filter((d) => d.balance > 0);
@@ -231,6 +235,26 @@ export async function getFeeCard(studentId: string) {
       alreadyBilled: billedTitles.has(f.title.toLowerCase()) || [...billedTitles].some((t) => t.startsWith(`${f.title.toLowerCase()} `)),
     }));
 
+  // What the counter can add for this student: store items (books, uniform…) and one-off fees from Fee Setup
+  const [catalog, cautionHeld] = await Promise.all([
+    prisma.feeCatalogItem.findMany({ where: { isActive: true }, orderBy: [{ category: "asc" }, { name: "asc" }] }),
+    prisma.cautionDeposit.aggregate({ where: { studentId, status: "HELD" }, _sum: { amount: true } }),
+  ]);
+  const extraFees = stu.classroom
+    ? structures.filter((f) => f.frequency !== "MONTHLY" && (f.gradeLevel === stu.classroom!.gradeLevel || f.gradeLevel.toLowerCase() === "all"))
+    : [];
+  const chargeOptions = {
+    catalog: catalog.map((c) => ({
+      id: c.id, name: c.name, category: c.category, stock: c.stockQty,
+      price: r2(c.unitPrice + (c.gstRate > 0 ? (c.unitPrice * c.gstRate) / 100 : 0)),
+    })),
+    fees: extraFees.map((f) => ({
+      id: f.id, title: f.title, category: f.category, frequency: f.frequency, applicableTo: f.applicableTo,
+      amount: r2(f.amount + ((f.gstRate || 0) > 0 ? (f.amount * (f.gstRate || 0)) / 100 : 0)),
+    })),
+    cautionHeld: r2(cautionHeld._sum.amount || 0),
+  };
+
   const card = {
     student: {
       id: stu.id,
@@ -271,6 +295,7 @@ export async function getFeeCard(studentId: string) {
     },
     setup,
     startupFees,
+    chargeOptions,
     version: "",
   };
   // Fingerprint of everything money-related: if anything changes, the counter must refresh before saving.

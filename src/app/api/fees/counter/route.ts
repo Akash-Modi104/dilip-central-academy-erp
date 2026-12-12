@@ -7,6 +7,8 @@ import { getFeeCard, sessionMonths } from "@/lib/fee-card";
 import { withLock } from "@/lib/lock";
 import { parseMoney, normalizeRef, PAY_METHODS } from "@/lib/money";
 import { docYear, lastReceiptSeq, nextInvoiceNos } from "@/lib/sequence";
+import { nextSeriesNo } from "@/lib/fee-ledger";
+import { FEE_CATEGORIES } from "@/lib/money";
 import { recordAudit } from "@/lib/audit";
 import { todayISO } from "@/lib/format";
 
@@ -156,11 +158,12 @@ export async function GET(request: NextRequest) {
           { rollNumber: { contains: q.toUpperCase() } },
           { fatherName: { contains: q } },
           { familyGroupId: { contains: q.toUpperCase() } },
+          { classroom: { name: { contains: q } } },
           ...(digits.length >= 4 ? [{ guardianPhone: { contains: digits.slice(-5) } }] : []),
         ],
       },
       include: { user: { select: { name: true } }, classroom: { select: { name: true } } },
-      take: 12,
+      take: 25,
       orderBy: { admissionNo: "asc" },
     });
     return jsonOk({
@@ -219,6 +222,9 @@ async function handlePost(request: NextRequest) {
     if (action === "collect") return await collect(session!, body, loaded);
     if (action === "paper_register") return await paperRegister(session!, body, loaded);
     if (action === "new_admission") return await newAdmission(session!, body, loaded);
+    if (action === "add_charge") return await addCharge(session!, body, loaded);
+    if (action === "remove_charge") return await removeCharge(session!, body, loaded);
+    if (action === "caution_deposit") return await cautionDeposit(session!, body, loaded);
     if (action === "skip_setup") {
       await prisma.studentProfile.update({ where: { id: studentId }, data: { feeSetupStatus: "SKIPPED" } });
       await recordAudit(session!, "FEE_SETUP_SKIPPED", "StudentProfile", studentId, `Skipped first-time fee setup for ${card.student.name}.`);
@@ -504,4 +510,104 @@ async function newAdmission(session: Session, body: Record<string, unknown>, { c
     `New admission fee setup for ${card.student.name}: fees start ${startMonth}${created ? `; ${created.invoiceNo} ₹${created.amount} (${chosen.map((f) => f.title).join(", ")})` : "; no one-time fees"}.`,
     { operation: "CREATE", after: { startMonth, fees: chosen } });
   return jsonOk({ card: (await getFeeCard(stu.id))!.card, invoiceId: created?.id ?? null }, 201);
+}
+
+// ---------------------------------------------------------------------------
+// Books, uniform and other one-off charges, added at the counter and paid with the rest
+// ---------------------------------------------------------------------------
+async function addCharge(session: Session, body: Record<string, unknown>, { card, stu }: Loaded) {
+  const kind = String(body.kind || "");
+  type Line = { head: string; category: string; amount: number; gstRate: number; gstAmount: number; catalogItemId?: string };
+  const today = todayISO();
+
+  const created = await prisma.$transaction(async (tx) => {
+    const lines: Line[] = [];
+    let title = "";
+    let category = "OTHER";
+    if (kind === "catalog") {
+      const raw = (Array.isArray(body.items) ? body.items : []) as Array<{ catalogItemId?: unknown; qty?: unknown }>;
+      if (raw.length === 0) throw new UserError("Choose at least one item.");
+      for (const r of raw) {
+        const qty = Math.round(Number(r.qty || 1));
+        if (!Number.isFinite(qty) || qty < 1 || qty > 100) throw new UserError("Quantity must be 1–100.");
+        const item = await tx.feeCatalogItem.findUnique({ where: { id: String(r.catalogItemId || "") } });
+        if (!item || !item.isActive) throw new UserError("That item is no longer sold.");
+        const dec = await tx.feeCatalogItem.updateMany({ where: { id: item.id, stockQty: { gte: qty } }, data: { stockQty: { decrement: qty } } });
+        if (dec.count !== 1) throw new UserError(`Only ${item.stockQty} × ${item.name} left in stock.`);
+        const base = r2(item.unitPrice * qty);
+        const gst = item.gstRate > 0 ? r2((base * item.gstRate) / 100) : 0;
+        lines.push({ head: `${item.name} x${qty}`, category: item.category, amount: r2(base + gst), gstRate: item.gstRate, gstAmount: gst, catalogItemId: item.id });
+      }
+      category = lines[0].category;
+      title = `Store: ${lines.map((l) => l.head).join(", ")}`.slice(0, 120);
+    } else if (kind === "fee") {
+      const fee = card.chargeOptions.fees.find((f) => f.id === String(body.feeId || ""));
+      if (!fee) throw new UserError("That fee is not set up for this class.");
+      const open = card.otherDues.find((d) => d.title.toLowerCase().startsWith(fee.title.toLowerCase()));
+      if (open && !body.allowDuplicate) throw new UserError(`${fee.title} is already billed and unpaid (${open.invoiceNo}). Tick it instead.`, 409);
+      lines.push({ head: fee.title, category: fee.category, amount: fee.amount, gstRate: 0, gstAmount: 0 });
+      category = fee.category;
+      title = fee.title;
+    } else if (kind === "custom") {
+      title = String(body.title || "").trim().slice(0, 100);
+      const amount = parseMoney(body.amount);
+      category = String(body.category || "OTHER").toUpperCase();
+      if (title.length < 3) throw new UserError("Write what the charge is for (min 3 letters).");
+      if (amount === null) throw new UserError("Enter a positive amount.");
+      if (!(FEE_CATEGORIES as readonly string[]).includes(category)) category = "OTHER";
+      lines.push({ head: title, category, amount, gstRate: 0, gstAmount: 0 });
+    } else {
+      throw new UserError("Choose what to add.");
+    }
+    const gross = r2(lines.reduce((t, l) => t + l.amount, 0));
+    const discount = stu.rteQuota && kind === "fee" ? gross : 0;
+    const [no] = await nextInvoiceNos(1, undefined, tx);
+    return tx.invoice.create({
+      data: {
+        invoiceNo: no, studentId: stu.id, title, category, amount: gross, discount, dueDate: today,
+        status: discount >= gross ? "WAIVED" : "UNPAID", items: { create: lines },
+      },
+    });
+  });
+  await recordAudit(session, "COUNTER_CHARGE_ADDED", "Invoice", created.id,
+    `Added ${created.invoiceNo} "${created.title}" ₹${created.amount} for ${card.student.name} at the counter.`,
+    { operation: "CREATE", after: { invoiceNo: created.invoiceNo, title: created.title, amount: created.amount, kind } });
+  return jsonOk({ card: (await getFeeCard(stu.id))!.card, invoiceId: created.id }, 201);
+}
+
+async function removeCharge(session: Session, body: Record<string, unknown>, { card, stu }: Loaded) {
+  const id = String(body.invoiceId || "");
+  const inv = await prisma.invoice.findUnique({ where: { id }, include: { items: true } });
+  if (!inv || inv.studentId !== stu.id) throw new UserError("Charge not found.", 404);
+  if (inv.category === "TUITION" && inv.billingMonth) throw new UserError("Monthly fees can't be removed here.");
+  if (inv.paidAmount > 0 || !["UNPAID", "OVERDUE", "WAIVED"].includes(inv.status)) throw new UserError("Only an unpaid charge can be removed. Cancel its receipt first.");
+  if (new Date(inv.createdAt.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10) !== todayISO()) {
+    throw new UserError("Only charges added today can be removed here. To cancel an older bill, use Invoices & receipts → Void (with a reason).");
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.invoice.update({ where: { id }, data: { status: "VOID", voidReason: "Removed at the counter before payment", voidedAt: new Date() } });
+    for (const it of inv.items) {
+      if (!it.catalogItemId) continue;
+      const qty = parseInt((/x(\d+)\s*$/.exec(it.head.split(" (+")[0]) || [])[1] || "1", 10);
+      await tx.feeCatalogItem.update({ where: { id: it.catalogItemId }, data: { stockQty: { increment: qty } } });
+    }
+  });
+  await recordAudit(session, "COUNTER_CHARGE_REMOVED", "Invoice", id, `Removed unpaid ${inv.invoiceNo} "${inv.title}" ₹${inv.amount} for ${card.student.name}; store stock returned.`, { operation: "UPDATE", before: { status: inv.status }, after: { status: "VOID" } });
+  return jsonOk({ card: (await getFeeCard(stu.id))!.card });
+}
+
+async function cautionDeposit(session: Session, body: Record<string, unknown>, { card, stu }: Loaded) {
+  const amount = parseMoney(body.amount);
+  if (amount === null) throw new UserError("Enter the deposit amount.");
+  const method = String(body.method || "CASH").toUpperCase();
+  if (!(PAY_METHODS as readonly string[]).includes(method)) throw new UserError("Choose a payment mode.");
+  const reference = normalizeRef(body.reference);
+  if (method !== "CASH" && (!reference || reference.length < 4)) throw new UserError("Enter the transaction / cheque reference.");
+  const prefix = `CD-${docYear()}-`;
+  const existing = await prisma.cautionDeposit.findMany({ where: { receiptNo: { startsWith: prefix } }, select: { receiptNo: true } });
+  const deposit = await prisma.cautionDeposit.create({
+    data: { receiptNo: nextSeriesNo(existing.map((e) => e.receiptNo), prefix), studentId: stu.id, amount, method, reference, status: "HELD", notes: "Collected at the fee counter", createdById: session.id, createdBy: session.name },
+  });
+  await recordAudit(session, "CAUTION_DEPOSIT_COLLECTED", "CautionDeposit", deposit.id, `Refundable caution deposit ${deposit.receiptNo} ₹${amount} (${method}) for ${card.student.name}.`, { operation: "CREATE", after: { receiptNo: deposit.receiptNo, amount, method } });
+  return jsonOk({ card: (await getFeeCard(stu.id))!.card, deposit }, 201);
 }

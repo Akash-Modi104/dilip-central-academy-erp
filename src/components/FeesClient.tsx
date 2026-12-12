@@ -213,7 +213,7 @@ type TabKey =
 export function FeesClient({ user }: { user: SessionUser }) {
   const staff = user.role === "ADMIN" || user.role === "ACCOUNTANT";
   const allowedTabs: TabKey[] = staff
-    ? ["quick", "invoices", "reminders", "counter", "enterprise", "setup", "structures", "monthly_card", "cashier"]
+    ? ["quick", "invoices", "reminders", "enterprise", "setup", "structures", "monthly_card", "cashier"]
     : ["invoices", "monthly_card"];
   const [tab, setTabState] = useState<TabKey>(staff ? "quick" : "invoices");
   // tab lives in the URL: refresh keeps it, Back/Forward move between tabs
@@ -235,7 +235,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
   const goTab = (next: TabKey) => setTab(next, true);
   useEffect(() => {
     const fromUrl = () => {
-      const t = new URL(window.location.href).searchParams.get("tab") as TabKey | null;
+      let t = new URL(window.location.href).searchParams.get("tab") as TabKey | null;
+      if (t === "counter") t = "quick"; // Concessions & advance is now part of Collect fees
       if (t && allowedTabs.includes(t)) setTabState(t);
     };
     fromUrl();
@@ -1193,7 +1194,6 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 { id: "reminders" as TabKey, label: `Reminders${reminders.length ? ` (${reminders.length})` : ""}` },
               ] },
               { group: "Adjustments", tabs: [
-                { id: "counter" as TabKey, label: "Concessions & advance" },
                 { id: "enterprise" as TabKey, label: "Caution · Store · PDC · Family" },
               ] },
               { group: "Setup & reports", tabs: [
@@ -1241,6 +1241,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
           }}
           onCollected={() => void load()}
           initialStudentId={quickStudentId}
+          role={user.role}
         />
       )}
 

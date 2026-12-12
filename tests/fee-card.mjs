@@ -151,6 +151,44 @@ async function main() {
     ok(N, "monthly bill run skips months before joining", (await card(nid)).months.find((m) => m.ym === prevM.ym).state === "NOT_JOINED");
   }
 
+  // ---------- 5b. books / uniform / other charges / caution on the same page ----------
+  const K = "Add-ons";
+  await api("admin", "POST", "/api/fees/enterprise", { action: "add_catalog_item", name: "Class V Book Set", sku: `BK-T-${Date.now() % 100000}`, category: "BOOKS", unitPrice: 650, gstRate: 0, stockQty: 10 });
+  let k = await card(sid);
+  const item = k.chargeOptions.catalog.find((c) => c.stock >= 3);
+  if (item) {
+    const r = await post({ action: "add_charge", studentId: sid, version: k.version, kind: "catalog", items: [{ catalogItemId: item.id, qty: 2 }] });
+    k = r.data.card;
+    const added = k.otherDues.find((d) => d.id === r.data.invoiceId);
+    ok(K, `add 2 × ${item.name} → billed ₹${r2(item.price * 2)} and stock −2`, r.status === 201 && added && r2(added.balance) === r2(item.price * 2) && k.chargeOptions.catalog.find((c) => c.id === item.id).stock === item.stock - 2, r.data.error || "");
+    ok(K, "more than stock refused", (await post({ action: "add_charge", studentId: sid, kind: "catalog", items: [{ catalogItemId: item.id, qty: 999 }] })).status === 400);
+    const rm = await post({ action: "remove_charge", studentId: sid, invoiceId: r.data.invoiceId });
+    ok(K, "remove unpaid store charge → stock back", rm.status === 200 && rm.data.card.chargeOptions.catalog.find((c) => c.id === item.id).stock === item.stock && !rm.data.card.otherDues.some((d) => d.id === r.data.invoiceId), rm.data.error || "");
+  } else ok(K, "store has an item with stock", false);
+  const cu = await post({ action: "add_charge", studentId: sid, kind: "custom", title: "Science trip", amount: 450, category: "ACTIVITY" });
+  ok(K, "custom charge ₹450 added and payable", cu.status === 201 && cu.data.card.otherDues.some((d) => d.id === cu.data.invoiceId && d.balance === 450), cu.data.error || "");
+  ok(K, "custom charge without name refused", (await post({ action: "add_charge", studentId: sid, kind: "custom", title: "", amount: 10 })).status === 400);
+  const f1 = cu.data.card.chargeOptions.fees[0];
+  if (f1) {
+    const fr = await post({ action: "add_charge", studentId: sid, kind: "fee", feeId: f1.id });
+    ok(K, `fee from Fee Setup added (${f1.title})`, fr.status === 201, fr.data.error || "");
+    ok(K, "same fee twice while unpaid refused", (await post({ action: "add_charge", studentId: sid, kind: "fee", feeId: f1.id })).status === 409);
+  }
+  // pay the custom charge together with a month in one payment
+  k = await card(sid);
+  const mo = k.months.find((m) => ["DUE", "OVERDUE", "PARTIAL", "UPCOMING"].includes(m.state));
+  const tot = r2(450 + mo.balance);
+  const pay = await post({ action: "collect", studentId: sid, version: k.version, months: mo.invoiceId ? [] : [mo.ym], invoiceIds: [...(mo.invoiceId ? [mo.invoiceId] : []), cu.data.invoiceId], amount: tot, expectedTotal: tot, method: "CASH" });
+  ok(K, "month + custom charge paid in one go", pay.status === 201 && !pay.data.card.otherDues.some((d) => d.id === cu.data.invoiceId), pay.data.error || "");
+  ok(K, "paid charge can't be removed", (await post({ action: "remove_charge", studentId: sid, invoiceId: cu.data.invoiceId })).status === 400);
+  const cd = await post({ action: "caution_deposit", studentId: sid, amount: 2000, method: "CASH" });
+  ok(K, "caution deposit recorded (separate CD- receipt)", cd.status === 201 && /^CD-/.test(cd.data.deposit?.receiptNo || "") && cd.data.card.chargeOptions.cautionHeld >= 2000, cd.data.error || "");
+  ok(K, "student concession needs a reason", (await api("admin", "POST", "/api/fees", { action: "update_student_concession", studentId: sid, siblingDiscount: 10, rteQuota: false })).status === 400);
+  const sc = await api("admin", "POST", "/api/fees", { action: "update_student_concession", studentId: sid, siblingDiscount: 10, rteQuota: false, reason: "Second child" });
+  const kq = await card(sid);
+  ok(K, "10% concession lowers the next unbilled month's amount", sc.status === 200 && kq.months.some((m) => m.state === "UPCOMING" && m.discount > 0), sc.data.error || "");
+  ok(K, "accountant can't change standing concession", (await api("acc", "POST", "/api/fees", { action: "update_student_concession", studentId: sid, siblingDiscount: 50, reason: "x test" })).status === 403);
+
   // ---------- 6. integrity ----------
   const G = "Integrity";
   for (const id of [pid, sid, nid]) {

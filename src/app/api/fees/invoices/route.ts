@@ -73,6 +73,7 @@ export async function GET(request: NextRequest) {
           { student: { user: { name: { contains: q } } } },
           { student: { admissionNo: { contains: upper } } },
           { student: { fatherName: { contains: q } } },
+          { student: { classroom: { name: { contains: q } } } },
           { invoiceNo: { contains: upper } },
           { title: { contains: q } },
           { payments: { some: { receiptNo: { contains: upper } } } },

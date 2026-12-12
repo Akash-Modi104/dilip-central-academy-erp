@@ -13,12 +13,12 @@ import { downloadFeeReceiptPdf, downloadThermalFeeReceiptPdf, printThermalFeeRec
 type MonthState = "PAID" | "PAPER" | "WAIVED" | "PARTIAL" | "OVERDUE" | "DUE" | "UPCOMING" | "NO_FEE" | "NOT_JOINED";
 type CardMonth = {
   ym: string; label: string; longLabel: string; state: MonthState; invoiceId: string | null; invoiceNo: string | null;
-  amount: number; paid: number; balance: number; fine: number; dueDate: string | null; receipts: string[];
+  amount: number; paid: number; balance: number; fine: number; discount: number; gross?: number; dueDate: string | null; receipts: string[];
   heads: { head: string; amount: number }[];
 };
 type CardDue = {
   id: string; invoiceNo: string; title: string; category: string; dueDate: string; amount: number; discount: number;
-  fine: number; paid: number; balance: number; overdue: boolean; heads: { head: string; amount: number }[];
+  fine: number; paid: number; balance: number; overdue: boolean; addedToday?: boolean; heads: { head: string; amount: number }[];
 };
 type Card = {
   student: {
@@ -35,13 +35,20 @@ type Card = {
   };
   setup: "NONE" | "PAPER_REGISTER" | "NEW_ADMISSION";
   startupFees: { id: string; title: string; category: string; frequency: string; amount: number; alreadyBilled: boolean }[];
+  chargeOptions: {
+    catalog: { id: string; name: string; category: string; stock: number; price: number }[];
+    fees: { id: string; title: string; category: string; frequency: string; applicableTo: string; amount: number }[];
+    cautionHeld: number;
+  };
   version: string;
 };
 type Sibling = { id: string; name: string; className: string; totalDue: number };
 type Result = { id: string; name: string; admissionNo: string; className: string; fatherName: string | null; status: string };
 type SavedReceipt = { id: string; receiptNo: string; invoiceId: string; invoiceNo: string; title: string; amount: number; advanceCredited: number; method: string };
 type Done = { receipts: SavedReceipt[]; total: number; cash: number; walletUse: number; extra: number; method: string; reference: string | null; at: string; balanceAfter: number; cancelled?: boolean };
-type Line = { key: string; title: string; sub: string; amount: number; dueDate: string };
+type Head = { head: string; amount: number; category?: string };
+type Line = { key: string; title: string; sub: string; amount: number; dueDate: string; invoiceId: string | null; gross: number; discount: number; fine: number; paid: number; heads: Head[] };
+type Adjust = { invoiceId: string; title: string; gross: number; discount: number; fine: number; mode: "DISCOUNT" | "WAIVE_FINE" };
 
 const MODES = [
   { id: "CASH", label: "Cash", icon: Banknote },
@@ -83,10 +90,12 @@ export function QuickCollect({
   school,
   onCollected,
   initialStudentId,
+  role = "ACCOUNTANT",
 }: {
   school: { schoolName: string; udiseCode?: string; upiId: string; upiPayeeName: string };
   onCollected?: () => void;
   initialStudentId?: string | null;
+  role?: string;
 }) {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<Result[]>([]);
@@ -112,6 +121,8 @@ export function QuickCollect({
   const [done, setDone] = useState<Done | null>(null);
   const [showPaper, setShowPaper] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [adjust, setAdjust] = useState<Adjust | null>(null);
+  const [showConcession, setShowConcession] = useState(false);
   const [posWidth, setPosWidth] = useState<58 | 80>(() =>
     typeof window !== "undefined" && window.localStorage.getItem("dca_pos_width_mm") === "80" ? 80 : 58
   );
@@ -133,7 +144,7 @@ export function QuickCollect({
       return new Set([...prev].filter((k) => valid.has(k)));
     });
     if (!keepSelection) {
-      setUseWallet(false);
+      setUseWallet(c.student.wallet > 0); // advance is used first by default
       setAmountTouched(false);
     }
   }, []);
@@ -199,11 +210,17 @@ export function QuickCollect({
         sub: m.state === "UPCOMING" ? "will be billed now" : m.state === "PARTIAL" ? `balance (₹${m.paid} paid)` : m.state === "OVERDUE" ? `overdue${m.fine ? ` · incl. fine ₹${m.fine}` : ""}` : `due ${m.dueDate ? formatDate(m.dueDate) : ""}`,
         amount: m.balance,
         dueDate: m.dueDate || `${m.ym}-28`,
+        invoiceId: m.invoiceId,
+        gross: m.gross ?? m.amount,
+        discount: m.discount,
+        fine: m.fine,
+        paid: m.paid,
+        heads: m.heads,
       });
     }
     for (const d of card.otherDues) {
       const k = `inv:${d.id}`;
-      if (picked.has(k)) out.push({ key: k, title: d.title, sub: d.overdue ? `overdue since ${formatDate(d.dueDate)}` : `due ${formatDate(d.dueDate)}`, amount: d.balance, dueDate: d.dueDate });
+      if (picked.has(k)) out.push({ key: k, title: d.title, sub: d.overdue ? `overdue since ${formatDate(d.dueDate)}` : `due ${formatDate(d.dueDate)}`, amount: d.balance, dueDate: d.dueDate, invoiceId: d.id, gross: d.amount, discount: d.discount, fine: d.fine, paid: d.paid, heads: d.heads });
     }
     return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   }, [card, picked]);
@@ -268,6 +285,8 @@ export function QuickCollect({
   }
 
   function reset() {
+    setAdjust(null);
+    setShowConcession(false);
     setCard(null);
     setSiblings([]);
     setPicked(new Set());
@@ -289,6 +308,16 @@ export function QuickCollect({
 
   const refOk = mode === "CASH" || amt <= 0 || (mode === "CHEQUE" ? chequeNo.trim().length >= 3 : reference.trim().length >= 4);
   const canReview = !!card && lines.length > 0 && (amt > 0 || walletUse > 0) && refOk && (extra <= 0 || keepExtra) && !busy;
+
+  async function removeCharge(invoiceId: string, title: string) {
+    if (!card) return;
+    if (!window.confirm(`Remove "${title}"? It is not paid yet. Store items go back to stock. (Kept in records as cancelled.)`)) return;
+    const res = await fetch("/api/fees/counter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remove_charge", studentId: card.student.id, invoiceId }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return setError(d.error || "Could not remove.");
+    applyCard(d.card, true);
+    setNotice(`Removed "${title}".`);
+  }
 
   // Step 1: re-read the live card, then show the check screen
   async function startReview() {
@@ -606,7 +635,13 @@ export function QuickCollect({
 
       {card && (
         <>
-          <StudentStrip card={card} siblings={siblings} onOpen={(id) => void loadStudent(id)} loadedAt={loadedAt} loading={loading} onRefresh={() => void loadStudent(card.student.id, true)} />
+          <StudentStrip card={card} siblings={siblings} onOpen={(id) => void loadStudent(id)} loadedAt={loadedAt} loading={loading} onRefresh={() => void loadStudent(card.student.id, true)} onConcession={() => setShowConcession(true)} />
+          {adjust && (
+            <AdjustBox adjust={adjust} onClose={() => setAdjust(null)} onDone={async (msg) => { setAdjust(null); setNotice(msg); await loadStudent(card.student.id, true); }} />
+          )}
+          {showConcession && (
+            <ConcessionBox card={card} role={role} onClose={() => setShowConcession(false)} onDone={async (msg) => { setShowConcession(false); setNotice(msg); await loadStudent(card.student.id, true); }} />
+          )}
 
           {card.student.status !== "ACTIVE" ? (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -623,7 +658,7 @@ export function QuickCollect({
                 <StatusLine card={card} />
                 {notice && <div className="flex gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"><Info className="mt-0.5 h-4 w-4 shrink-0" />{notice}</div>}
 
-                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <section data-tour="fees-qc-card" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">Monthly fees {card.session}</h3>
@@ -697,13 +732,20 @@ export function QuickCollect({
                                 {d.paid > 0 && ` · ₹${d.paid} already paid`}{d.fine > 0 && ` · incl. fine ₹${d.fine}`}
                               </div>
                             </div>
-                            <div className="text-sm font-semibold text-slate-900">{formatCurrency(d.balance)}</div>
+                            <div className="text-right">
+                              <div className="text-sm font-semibold text-slate-900">{formatCurrency(d.balance)}</div>
+                              {d.paid === 0 && d.addedToday && (
+                                <button type="button" onClick={(e) => { e.preventDefault(); void removeCharge(d.id, d.title); }} className="text-[11px] font-semibold text-rose-600 hover:underline">Remove</button>
+                              )}
+                            </div>
                           </label>
                         );
                       })}
                     </div>
                   )}
                 </section>
+
+                <AddCharge card={card} onAdded={(c, invoiceId) => { applyCard(c, true); if (invoiceId) setPicked((p) => new Set([...p, `inv:${invoiceId}`])); setAmountTouched(false); }} onNotice={setNotice} />
 
                 <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
                   <button type="button" onClick={() => setShowHistory((v) => !v)} className="flex w-full items-center justify-between px-4 py-3 text-left">
@@ -749,7 +791,16 @@ export function QuickCollect({
                         <div key={l.key} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
                           <div className="min-w-0">
                             <div className="truncate font-medium text-slate-900">{l.title}</div>
-                            <div className="text-[11px] text-slate-500">{l.sub}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {l.sub}{l.discount > 0 ? ` · concession ₹${l.discount}` : ""}
+                            </div>
+                            <LineBreakup l={l} />
+                            {l.invoiceId ? (
+                              <div className="mt-0.5 flex gap-2 text-[11px] font-semibold">
+                                <button type="button" onClick={() => setAdjust({ invoiceId: l.invoiceId!, title: l.title, gross: l.gross, discount: l.discount, fine: l.fine, mode: "DISCOUNT" })} className="text-indigo-700 hover:underline">Concession</button>
+                                {l.fine > 0 && <button type="button" onClick={() => setAdjust({ invoiceId: l.invoiceId!, title: l.title, gross: l.gross, discount: l.discount, fine: l.fine, mode: "WAIVE_FINE" })} className="text-amber-700 hover:underline">Waive fine ₹{l.fine}</button>}
+                              </div>
+                            ) : null}
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="font-semibold">{formatCurrency(l.amount)}</span>
@@ -760,13 +811,14 @@ export function QuickCollect({
                     </div>
                   )}
 
+                  {lines.length > 0 && <BreakupTotals lines={lines} />}
                   <div className="mt-3 space-y-1 text-sm">
                     <Row label="Total" value={formatCurrency(total)} strong />
                     {walletAvail > 0 && (
                       <label className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 ${useWallet ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}`}>
                         <span className="flex items-center gap-2 text-sm">
                           <input type="checkbox" checked={useWallet} disabled={total <= 0} onChange={(e) => { setUseWallet(e.target.checked); setAmountTouched(false); }} className="h-4 w-4 accent-emerald-600" />
-                          <Wallet className="h-4 w-4 text-emerald-700" /> Use advance <span className="text-xs text-slate-500">({formatCurrency(walletAvail)} available)</span>
+                          <Wallet className="h-4 w-4 text-emerald-700" /> Use advance first <span className="text-xs text-slate-500">({formatCurrency(walletAvail)} available)</span>
                         </span>
                         {useWallet && <strong className="text-emerald-700">− {formatCurrency(walletUse)}</strong>}
                       </label>
@@ -856,7 +908,7 @@ function QuickBtn({ onClick, children }: { onClick: () => void; children: React.
   return <button type="button" onClick={onClick} className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50">{children}</button>;
 }
 
-function StudentStrip({ card, siblings, onOpen, loadedAt, loading, onRefresh }: { card: Card; siblings: Sibling[]; onOpen: (id: string) => void; loadedAt: Date | null; loading: boolean; onRefresh: () => void }) {
+function StudentStrip({ card, siblings, onOpen, loadedAt, loading, onRefresh, onConcession }: { card: Card; siblings: Sibling[]; onOpen: (id: string) => void; loadedAt: Date | null; loading: boolean; onRefresh: () => void; onConcession: () => void }) {
   const s = card.student;
   return (
     <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
@@ -872,6 +924,7 @@ function StudentStrip({ card, siblings, onOpen, loadedAt, loading, onRefresh }: 
           {s.rte && <span className="rounded-lg bg-sky-100 px-2 py-1 font-semibold text-sky-800">RTE — fees waived</span>}
           {s.siblingDiscount > 0 && <span className="rounded-lg bg-violet-100 px-2 py-1 font-semibold text-violet-800">Sibling {s.siblingDiscount}% off tuition</span>}
           {s.wallet > 0 && <span className="rounded-lg bg-emerald-100 px-2 py-1 font-semibold text-emerald-800">Advance {formatCurrency(s.wallet)}</span>}
+          <button type="button" data-tour="fees-qc-concession" onClick={onConcession} className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 font-semibold text-violet-800 hover:bg-violet-100">Concession</button>
           <button type="button" onClick={onRefresh} title="Reload live figures" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-slate-500 hover:bg-slate-50">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             {loadedAt ? loadedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : ""}
@@ -900,7 +953,8 @@ function StatusLine({ card }: { card: Card }) {
   const unbilled = card.months.filter((m) => s.unbilledPastMonths.includes(m.ym));
   const owed = r2(s.dueNow + s.unbilledPastAmount);
   if (owed > 0) {
-    const what = [...s.dueNowMonths, ...unbilled.map((m) => m.longLabel)];
+    const owedMonths = new Set([...s.dueNowMonths, ...unbilled.map((m) => m.longLabel)]);
+    const what = card.months.filter((m) => owedMonths.has(m.longLabel)).map((m) => m.longLabel); // in month order
     const monthsTxt = what.length ? `${what.length} month${what.length > 1 ? "s" : ""} (${shortRange(what)})` : "";
     const otherTxt = s.dueNowOther.length ? `${s.dueNowOther.length} other fee${s.dueNowOther.length > 1 ? "s" : ""}` : "";
     return (
@@ -1159,6 +1213,288 @@ function NewAdmission({ card, onSaved }: { card: Card; onSaved: (c: Card) => voi
         <button type="button" disabled={busy} onClick={() => void save()} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{busy ? "Saving…" : "Set up fees"}</button>
         <button type="button" disabled={busy} onClick={() => void save(true)} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700">Skip for now</button>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Concession on one bill / waive its late fine (accountant above the limit -> Principal approval)
+// ---------------------------------------------------------------------
+function AdjustBox({ adjust, onClose, onDone }: { adjust: Adjust; onClose: () => void; onDone: (msg: string) => void }) {
+  const [amount, setAmount] = useState(adjust.mode === "DISCOUNT" ? String(adjust.discount || "") : String(adjust.fine));
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const isFine = adjust.mode === "WAIVE_FINE";
+  const amt = Number(amount) || 0;
+  async function save() {
+    setErr("");
+    if (!isFine && (amt < 0 || amt > adjust.gross)) return setErr(`Concession must be between ₹0 and ₹${adjust.gross}.`);
+    if (reason.trim().length < 3) return setErr("Write a short reason (it is saved in the log).");
+    setBusy(true);
+    const res = await fetch("/api/fees", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(isFine ? { action: "waive_fine", invoiceId: adjust.invoiceId, reason: reason.trim() } : { action: "apply_discount", invoiceId: adjust.invoiceId, discount: amt, reason: reason.trim() }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) return setErr(d.error || "Could not save.");
+    if (res.status === 202) return onDone(d.message || "Sent to the Principal for approval.");
+    onDone(isFine ? `Late fine waived on ${adjust.title}.` : `Concession on ${adjust.title} is now ₹${amt}.`);
+  }
+  return (
+    <div className="rounded-2xl border-2 border-violet-200 bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">{isFine ? "Waive late fine" : "Concession on this bill"} — {adjust.title}</h3>
+          <p className="text-xs text-slate-500">{isFine ? `Removes the ₹${adjust.fine} fine. It will not come back on later fine runs.` : `Bill ₹${adjust.gross}${adjust.discount ? `, current concession ₹${adjust.discount}` : ""}. Enter the total concession for this bill.`}</p>
+        </div>
+        <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close">✕</button>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        {!isFine && (
+          <input type="number" min={0} max={adjust.gross} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Concession ₹" className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        )}
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required)" className={`rounded-xl border border-slate-300 px-3 py-2 text-sm ${isFine ? "sm:col-span-2" : ""}`} />
+        <button type="button" disabled={busy} onClick={() => void save()} className="rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50">{busy ? "Saving…" : isFine ? "Waive fine" : "Save concession"}</button>
+      </div>
+      {!isFine && amt > 0 && <p className="mt-2 text-xs text-slate-600">Bill becomes ₹{Math.max(0, adjust.gross - amt + adjust.fine)} {adjust.fine ? `(incl. fine ₹${adjust.fine})` : ""}.</p>}
+      {err && <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</div>}
+      <p className="mt-2 text-[11px] text-slate-400">Accountant concessions above the school&apos;s limit go to the Principal for approval.</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Standing concession for the student (RTE / sibling / staff ward %): applies to bills made from now on
+// ---------------------------------------------------------------------
+function ConcessionBox({ card, role, onClose, onDone }: { card: Card; role: string; onClose: () => void; onDone: (msg: string) => void }) {
+  const [rte, setRte] = useState(card.student.rte);
+  const [pct, setPct] = useState(String(card.student.siblingDiscount || 0));
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const admin = role === "ADMIN";
+  const next = card.months.find((m) => m.state === "UPCOMING");
+  async function save() {
+    setErr("");
+    const p = Number(pct);
+    if (!rte && (!Number.isFinite(p) || p < 0 || p > 100)) return setErr("Percentage must be 0–100.");
+    if (reason.trim().length < 3) return setErr("Write a short reason (it is saved in the log).");
+    setBusy(true);
+    const res = await fetch("/api/fees", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "update_student_concession", studentId: card.student.id, rteQuota: rte, siblingDiscount: rte ? 0 : p, reason: reason.trim() }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) return setErr(d.error || "Could not save.");
+    onDone(rte ? "RTE set: new monthly bills will be fully waived." : `Concession set to ${p}% of tuition for bills made from now on.`);
+  }
+  return (
+    <div className="rounded-2xl border-2 border-violet-200 bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Student concession — {card.student.name}</h3>
+          <p className="text-xs text-slate-500">Applies to monthly bills made from now on (not to bills already made — use &quot;Concession&quot; on a bill for those).</p>
+        </div>
+        <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" aria-label="Close">✕</button>
+      </div>
+      {!admin ? (
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Only the Principal / Admin can change a student&apos;s standing concession. You can still give a concession on a single bill from &quot;This payment&quot;.</p>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <label className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 ${rte ? "border-sky-400 bg-sky-50" : "border-slate-200"}`}>
+              <input type="checkbox" checked={rte} onChange={(e) => setRte(e.target.checked)} className="accent-sky-600" /> RTE quota (100% waiver)
+            </label>
+            {!rte && (
+              <>
+                <span className="text-slate-500">or</span>
+                <input type="number" min={0} max={100} value={pct} onChange={(e) => setPct(e.target.value)} className="w-20 rounded-xl border border-slate-300 px-2 py-1.5" />
+                <span className="text-slate-600">% off tuition</span>
+                {[0, 10, 25, 50].map((v) => (
+                  <button key={v} type="button" onClick={() => setPct(String(v))} className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold hover:bg-slate-50">{v}%</button>
+                ))}
+              </>
+            )}
+          </div>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (e.g. second child, staff ward)" className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2" />
+            <button type="button" disabled={busy} onClick={() => void save()} className="rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white hover:bg-violet-700 disabled:opacity-50">{busy ? "Saving…" : "Save concession"}</button>
+          </div>
+          {next && <p className="mt-2 text-xs text-slate-600">Next unbilled month ({next.longLabel}) is now ₹{next.amount}; it will update after saving.</p>}
+        </>
+      )}
+      {err && <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Add books / uniform / other fee / custom charge (billed now, paid with the rest) or a caution deposit
+// ---------------------------------------------------------------------
+function AddCharge({ card, onAdded, onNotice }: { card: Card; onAdded: (c: Card, invoiceId: string | null) => void; onNotice: (m: string) => void }) {
+  const [tab, setTab] = useState<"" | "catalog" | "fee" | "custom" | "caution">("");
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [feeId, setFeeId] = useState("");
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [category, setCategory] = useState("OTHER");
+  const [mode, setMode] = useState("CASH");
+  const [ref, setRef] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const opts = card.chargeOptions;
+  const pickedItems = opts.catalog.filter((c) => (qty[c.id] || 0) > 0);
+  const catalogTotal = r2(pickedItems.reduce((t, c) => t + c.price * (qty[c.id] || 0), 0));
+  const fee = opts.fees.find((f) => f.id === feeId);
+
+  async function send(payload: Record<string, unknown>, msg: string) {
+    setBusy(true);
+    setErr("");
+    const res = await fetch("/api/fees/counter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ studentId: card.student.id, ...payload }) });
+    const d = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) return setErr(d.error || "Could not add.");
+    onAdded(d.card, d.invoiceId || null);
+    onNotice(msg);
+    setTab("");
+    setQty({});
+    setFeeId("");
+    setTitle("");
+    setAmount("");
+    setRef("");
+  }
+
+  const tabs: Array<[typeof tab, string]> = [["catalog", "Books & uniform"], ["fee", "Other fee"], ["custom", "Custom charge"], ["caution", "Caution deposit"]];
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-slate-900">Add to this payment</h3>
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
+          {tabs.map(([k, l]) => (
+            <button key={k} type="button" onClick={() => { setTab(tab === k ? "" : k); setErr(""); }} className={`rounded-lg px-2.5 py-1 font-semibold ${tab === k ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {!tab && <p className="mt-1 text-xs text-slate-500">Books, uniform, exam / annual fees or any other charge — added here and paid together with the months.{opts.cautionHeld > 0 ? ` Caution deposit held: ${formatCurrency(opts.cautionHeld)}.` : ""}</p>}
+
+      {tab === "catalog" && (
+        <div className="mt-3">
+          {opts.catalog.length === 0 ? (
+            <p className="text-xs text-slate-500">No store items yet. Add books / uniform items under Caution · Store · PDC · Family.</p>
+          ) : (
+            <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+              {opts.catalog.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-slate-900">{c.name}</div>
+                    <div className="text-[11px] text-slate-500">{c.category.toLowerCase()} · {formatCurrency(c.price)} · {c.stock > 0 ? `${c.stock} in stock` : <span className="text-rose-600">out of stock</span>}</div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button type="button" disabled={!qty[c.id]} onClick={() => setQty((q) => ({ ...q, [c.id]: Math.max(0, (q[c.id] || 0) - 1) }))} className="h-7 w-7 rounded-lg border border-slate-200 font-bold disabled:opacity-30">−</button>
+                    <span className="w-6 text-center font-semibold">{qty[c.id] || 0}</span>
+                    <button type="button" disabled={(qty[c.id] || 0) >= c.stock} onClick={() => setQty((q) => ({ ...q, [c.id]: (q[c.id] || 0) + 1 }))} className="h-7 w-7 rounded-lg border border-slate-200 font-bold disabled:opacity-30">+</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {pickedItems.length > 0 && (
+            <button type="button" disabled={busy} onClick={() => void send({ action: "add_charge", kind: "catalog", items: pickedItems.map((c) => ({ catalogItemId: c.id, qty: qty[c.id] })) }, `Added ${pickedItems.length} store item(s), ${formatCurrency(catalogTotal)}. It is ticked in this payment.`)} className="mt-2 w-full rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
+              {busy ? "Adding…" : `Add ${pickedItems.reduce((t, c) => t + (qty[c.id] || 0), 0)} item(s) · ${formatCurrency(catalogTotal)}`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {tab === "fee" && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <select value={feeId} onChange={(e) => setFeeId(e.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2">
+            <option value="">Choose a fee from Fee Setup…</option>
+            {opts.fees.map((f) => <option key={f.id} value={f.id}>{f.title} · {formatCurrency(f.amount)} · {f.frequency.toLowerCase().replace("_", "-")}{f.applicableTo && f.applicableTo !== "ALL" ? ` · ${f.applicableTo.toLowerCase().replace("_", " ")}` : ""}</option>)}
+          </select>
+          <button type="button" disabled={busy || !fee} onClick={() => fee && void send({ action: "add_charge", kind: "fee", feeId: fee.id }, `Added ${fee.title} (${formatCurrency(fee.amount)}). It is ticked in this payment.`)} className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{busy ? "Adding…" : fee ? `Add ${formatCurrency(fee.amount)}` : "Add"}</button>
+          {opts.fees.length === 0 && <p className="text-xs text-slate-500 sm:col-span-3">No one-off fees are set for {card.student.className}. Use Custom charge, or add them in Fee setup.</p>}
+        </div>
+      )}
+
+      {tab === "custom" && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-4">
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What for? e.g. Science trip, ID card" className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2" />
+          <input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="₹ amount" className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+            {["OTHER", "EXAM", "ACTIVITY", "SPORTS", "LAB", "LIBRARY", "BOOKS", "UNIFORM", "TRANSPORT"].map((c) => <option key={c} value={c}>{c.toLowerCase()}</option>)}
+          </select>
+          <button type="button" disabled={busy || title.trim().length < 3 || !(Number(amount) > 0)} onClick={() => void send({ action: "add_charge", kind: "custom", title: title.trim(), amount, category }, `Added "${title.trim()}" (${formatCurrency(Number(amount))}). It is ticked in this payment.`)} className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 sm:col-span-4">{busy ? "Adding…" : "Add charge"}</button>
+        </div>
+      )}
+
+      {tab === "caution" && (
+        <div className="mt-3">
+          <p className="text-xs text-slate-500">A refundable deposit, kept separately from fees with its own CD- receipt. Settled or refunded at TC under Caution · Store · PDC · Family.{opts.cautionHeld > 0 ? ` Already held: ${formatCurrency(opts.cautionHeld)}.` : ""}</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-4">
+            <input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="₹ deposit" className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <select value={mode} onChange={(e) => setMode(e.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+              <option value="CASH">Cash</option><option value="UPI">UPI</option><option value="BANK_TRANSFER">Bank</option><option value="CHEQUE">Cheque</option>
+            </select>
+            {mode !== "CASH" ? <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Reference (required)" className="rounded-xl border border-slate-300 px-3 py-2 text-sm" /> : <span />}
+            <button type="button" disabled={busy || !(Number(amount) > 0) || (mode !== "CASH" && ref.trim().length < 4)} onClick={() => { if (window.confirm(`Record a refundable caution deposit of ${formatCurrency(Number(amount))} (${mode}) for ${card.student.name}?`)) void send({ action: "caution_deposit", amount, method: mode, reference: ref }, `Caution deposit of ${formatCurrency(Number(amount))} recorded (separate CD- receipt).`); }} className="rounded-xl bg-emerald-600 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{busy ? "Saving…" : "Record deposit"}</button>
+          </div>
+        </div>
+      )}
+      {err && <div className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</div>}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Fee breakup: what each line is made of, and category totals for the payment
+// ---------------------------------------------------------------------
+const CAT_LABEL: Record<string, string> = {
+  TUITION: "Tuition", TRANSPORT: "Bus / transport", BOOKS: "Books", UNIFORM: "Uniform", EXAM: "Exam", ANNUAL: "Annual",
+  ADMISSION: "Admission", LAB: "Lab", LIBRARY: "Library", SPORTS: "Sports", ACTIVITY: "Activity", COMPUTER: "Computer", OTHER: "Other",
+};
+function headLabel(h: Head) {
+  // "Dec 2026 Tuition Fee (Class X)" -> "Tuition Fee (Class X)"
+  return h.head.replace(/^[A-Z][a-z]{2} \d{4} /, "");
+}
+function LineBreakup({ l }: { l: Line }) {
+  if (!l.heads.length && !l.discount && !l.fine && !l.paid) return null;
+  const parts: string[] = l.heads.map((h) => `${headLabel(h)} ₹${h.amount}`);
+  if (l.discount > 0) parts.push(`concession −₹${l.discount}`);
+  if (l.fine > 0) parts.push(`late fine +₹${l.fine}`);
+  if (l.paid > 0) parts.push(`already paid −₹${l.paid}`);
+  return <div className="mt-0.5 text-[11px] leading-snug text-slate-500">{parts.join(" · ")}</div>;
+}
+function BreakupTotals({ lines }: { lines: Line[] }) {
+  // Exact: each fee head at its own amount, then concession, late fine and part already paid as separate rows.
+  const byCat = new Map<string, number>();
+  let concession = 0, fine = 0, paid = 0;
+  for (const l of lines) {
+    const heads = l.heads.length ? l.heads : [{ head: l.title, amount: l.gross, category: "OTHER" }];
+    for (const h of heads) {
+      const cat = (h.category || "OTHER").toUpperCase();
+      byCat.set(cat, r2((byCat.get(cat) || 0) + h.amount));
+    }
+    concession = r2(concession + l.discount);
+    fine = r2(fine + l.fine);
+    paid = r2(paid + l.paid);
+  }
+  const rows = [...byCat.entries()].filter(([, v]) => v > 0.004).sort((a, b) => b[1] - a[1]);
+  if (rows.length <= 1 && !concession && !fine && !paid) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+      <div className="mb-1 font-semibold text-slate-600">Fee breakup</div>
+      {rows.map(([cat, v]) => (
+        <div key={cat} className="flex justify-between text-slate-700"><span>{CAT_LABEL[cat] || cat.toLowerCase()}</span><span>{formatCurrency(v)}</span></div>
+      ))}
+      {concession > 0 && <div className="flex justify-between text-emerald-700"><span>Concession</span><span>− {formatCurrency(concession)}</span></div>}
+      {fine > 0 && <div className="flex justify-between text-amber-700"><span>Late fine</span><span>+ {formatCurrency(fine)}</span></div>}
+      {paid > 0 && <div className="flex justify-between text-slate-500"><span>Already paid earlier</span><span>− {formatCurrency(paid)}</span></div>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { ListSearch, matchesSearch } from "./ListSearch";
 import React, { useEffect, useState } from "react";
 import { Plus, Trash2, NotebookPen, X } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -21,6 +22,7 @@ interface Homework {
 export function HomeworkClient({ user }: { user: SessionUser }) {
   const [items, setItems] = useState<Homework[]>([]);
   const [hwPage, setHwPage] = useState(1);
+  const [q, setQ] = useState("");
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string }>>([]);
   const [subjects, setSubjects] = useState<Array<{ id: string; name: string }>>([]);
   const [classSubjects, setClassSubjects] = useState<Array<{ classroomId: string; subjectId: string }>>([]);
@@ -93,6 +95,8 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
     void load();
   }
 
+  const shown = items.filter((it) => matchesSearch(it, q));
+
   return (
     <AppShell
       user={user}
@@ -111,8 +115,10 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
         ) : undefined
       }
     >
+      <ListSearch value={q} onChange={(v) => { setQ(v); setHwPage(1); }} placeholder="Search homework by class (e.g. Nursery), subject, title or teacher" count={shown.length} total={items.length} className="mb-4" />
+      {q && shown.length === 0 && <p className="mb-4 text-sm text-slate-500">No homework matches “{q}”.</p>}
       <div className="grid gap-4 md:grid-cols-2">
-        {paginateSlice(items, hwPage, 8).rows.map((hw) => (
+        {paginateSlice(shown, hwPage, 8).rows.map((hw) => (
           <div
             key={hw.id}
             className="card-hover rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -152,7 +158,7 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
           </div>
         ))}
       </div>
-      <Pagination page={hwPage} total={items.length} pageSize={8} onChange={setHwPage} label="homework items" />
+      <Pagination page={hwPage} total={shown.length} pageSize={8} onChange={setHwPage} label="homework items" />
 
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

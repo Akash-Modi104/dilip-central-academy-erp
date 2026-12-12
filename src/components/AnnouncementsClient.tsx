@@ -1,5 +1,6 @@
 "use client";
 
+import { ListSearch, matchesSearch } from "./ListSearch";
 import React, { useEffect, useState } from "react";
 import { Plus, Trash2, Megaphone, X, Download } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -22,6 +23,7 @@ interface Announcement {
 export function AnnouncementsClient({ user }: { user: SessionUser }) {
   const [items, setItems] = useState<Announcement[]>([]);
   const [noticePage, setNoticePage] = useState(1);
+  const [q, setQ] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
     title: "",
@@ -61,6 +63,8 @@ export function AnnouncementsClient({ user }: { user: SessionUser }) {
     void load();
   }
 
+  const shown = items.filter((it) => matchesSearch(it, q));
+
   return (
     <AppShell
       user={user}
@@ -79,8 +83,10 @@ export function AnnouncementsClient({ user }: { user: SessionUser }) {
         ) : undefined
       }
     >
+      <ListSearch value={q} onChange={(v) => { setQ(v); setNoticePage(1); }} placeholder="Search notices by title, text, audience or date" count={shown.length} total={items.length} className="mb-4" />
+      {q && shown.length === 0 && <p className="mb-4 text-sm text-slate-500">No notice matches “{q}”.</p>}
       <div className="space-y-4">
-        {paginateSlice(items, noticePage, 8).rows.map((item) => (
+        {paginateSlice(shown, noticePage, 8).rows.map((item) => (
           <article
             key={item.id}
             className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -141,7 +147,7 @@ export function AnnouncementsClient({ user }: { user: SessionUser }) {
           </article>
         ))}
       </div>
-      <Pagination page={noticePage} total={items.length} pageSize={8} onChange={setNoticePage} label="notices" />
+      <Pagination page={noticePage} total={shown.length} pageSize={8} onChange={setNoticePage} label="notices" />
 
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

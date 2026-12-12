@@ -71,6 +71,10 @@ export async function GET(request: NextRequest) {
         { udisePen: { contains: search } },
         { user: { name: { contains: search } } },
         { user: { email: { contains: search } } },
+        { fatherName: { contains: search } },
+        { rollNumber: { contains: search } },
+        { classroom: { name: { contains: search } } },
+        { guardianPhone: { contains: search.replace(/\D/g, "").slice(-5) || "__none__" } },
       ];
     }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { ListSearch, matchesSearch } from "./ListSearch";
 import React, { useEffect, useState } from "react";
 import {
   Plus,
@@ -88,6 +89,7 @@ export function HrClient({ user }: { user: SessionUser }) {
     baseSalary: 35000,
   });
   const [staffPage, setStaffPage] = useState(1);
+  const [q, setQ] = useState("");
   const [leavePage, setLeavePage] = useState(1);
   const [payrollPage, setPayrollPage] = useState(1);
   const [leaveForm, setLeaveForm] = useState({
@@ -193,6 +195,10 @@ export function HrClient({ user }: { user: SessionUser }) {
     void load();
   }
 
+  const teachersShown = teachers.filter((t) => matchesSearch(t, q));
+  const leavesShown = leaves.filter((l) => matchesSearch(l, q));
+  const payrollsShown = payrolls.filter((p) => matchesSearch(p, q));
+
   return (
     <AppShell
       user={user}
@@ -255,6 +261,7 @@ export function HrClient({ user }: { user: SessionUser }) {
         </div>
       }
     >
+      <ListSearch value={q} onChange={(v) => { setQ(v); setStaffPage(1); setLeavePage(1); setPayrollPage(1); }} placeholder="Search staff, leave or payslips — name, employee ID, department, month…" count={teachersShown.length} total={teachers.length} className="mb-4" />
       <div className="space-y-6">
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="border-b border-slate-200 px-5 py-3.5">
@@ -275,7 +282,7 @@ export function HrClient({ user }: { user: SessionUser }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {paginateSlice(teachers, staffPage, 10).rows.map((t) => (
+                {paginateSlice(teachersShown, staffPage, 10).rows.map((t) => (
                   <tr key={t.id}>
                     <td className="px-4 py-3 font-mono text-xs text-slate-600">
                       {t.employeeId}
@@ -305,7 +312,7 @@ export function HrClient({ user }: { user: SessionUser }) {
             </table>
           </div>
           <div className="px-4 pb-3">
-            <Pagination page={staffPage} total={teachers.length} pageSize={10} onChange={setStaffPage} label="faculty members" />
+            <Pagination page={staffPage} total={teachersShown.length} pageSize={10} onChange={setStaffPage} label="faculty members" />
           </div>
         </div>
 
@@ -315,7 +322,7 @@ export function HrClient({ user }: { user: SessionUser }) {
               Leave &amp; Substitute Arrangement ({leaves.length})
             </h2>
             <div className="space-y-3">
-              {paginateSlice(leaves, leavePage, 8).rows.map((l) => (
+              {paginateSlice(leavesShown, leavePage, 8).rows.map((l) => (
                 <div key={l.id} className="rounded-lg border border-slate-200 p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -355,7 +362,7 @@ export function HrClient({ user }: { user: SessionUser }) {
                 </div>
               ))}
             </div>
-            <Pagination page={leavePage} total={leaves.length} pageSize={8} onChange={setLeavePage} label="leaves" />
+            <Pagination page={leavePage} total={leavesShown.length} pageSize={8} onChange={setLeavePage} label="leaves" />
           </div>
 
           {user.role !== "PRINCIPAL" && (
@@ -383,7 +390,7 @@ export function HrClient({ user }: { user: SessionUser }) {
               )}
             </div>
             <div className="space-y-3">
-              {paginateSlice(payrolls, payrollPage, 10).rows.map((p) => (
+              {paginateSlice(payrollsShown, payrollPage, 10).rows.map((p) => (
                 <div
                   key={p.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3.5"
@@ -458,7 +465,7 @@ export function HrClient({ user }: { user: SessionUser }) {
                 </div>
               ))}
             </div>
-            <Pagination page={payrollPage} total={payrolls.length} pageSize={10} onChange={setPayrollPage} label="payslips" />
+            <Pagination page={payrollPage} total={payrollsShown.length} pageSize={10} onChange={setPayrollPage} label="payslips" />
           </div>
           )}
         </div>

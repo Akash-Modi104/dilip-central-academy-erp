@@ -17,7 +17,7 @@ import { trackClientActivity } from "@/lib/client-audit";
 export interface TourStep {
   id: string;
   route?: string; // if provided, navigating to this step auto-opens that route
-  feesTab?: "quick" | "counter" | "invoices" | "monthly_card" | "structures" | "cashier" | "reminders";
+  feesTab?: "quick" | "invoices" | "monthly_card" | "structures" | "cashier" | "reminders";
   target: string; // matches [data-tour="..."]
   fallbackTarget?: string;
   title: string;
@@ -463,28 +463,28 @@ const FEES_DEEP_TOUR: TourStep[] = [
       "रकम और माध्यम (Cash/UPI/Cheque) चुनें, ज़्यादा रकम वॉलेट में रखें, और रसीद सेव करने से पहले Review पर जांचें। सेव के बाद POS, A4 PDF, WhatsApp या Cancel बटन मिलते हैं।",
   },
   {
-    id: "fees-counter-student",
+    id: "fees-qc-card",
     route: "/fees",
-    feesTab: "counter",
-    target: "fees-tab-counter-student",
+    feesTab: "quick",
+    target: "fees-qc-card",
     fallbackTarget: "fees-tabs-strip",
-    title: "Advance & Concessions Counter (Tab 2): Wallet & Multi-Month",
+    title: "Collect Fees: the 12-month fee card",
     description:
-      "Pick a student to view their Advance Wallet, apply RTE (100% waiver) or Sibling (10%) discounts, or scroll below to pick Q1–Q4 presets & multiple Apr–Mar months at once (+Bus).",
+      "Every month shows Paid, Due, Overdue or Not billed. Tap months to add them — months are paid in order, so earlier open months are added automatically. '+3 months advance' collects ahead. Any advance balance is used first automatically.",
     hindi:
-      "इस टैब में छात्र का एडवांस वॉलेट देखें, RTE (100% माफ) या Sibling छूट लगाएं, और Q1–Q4 या कई महीनों की फीस (+बस) एक साथ काटें।",
+      "हर महीना Paid / Due / Overdue / Not billed दिखता है। महीने क्रम से ही जमा होते हैं; पहले के बकाया महीने अपने-आप जुड़ जाते हैं। '+3 months advance' से आगे की फीस लें। वॉलेट की एडवांस रकम पहले अपने-आप इस्तेमाल होती है।",
   },
   {
-    id: "fees-counter-paybox",
+    id: "fees-qc-concession",
     route: "/fees",
-    feesTab: "counter",
-    target: "fees-tab-counter-paybox",
+    feesTab: "quick",
+    target: "fees-qc-concession",
     fallbackTarget: "fees-tabs-strip",
-    title: "Advance Counter: 3. Collect Selected Dues",
+    title: "Concessions in the same screen",
     description:
-      "Tick specific invoices, choose Cash / UPI (dynamic QR) / NEFT / Card / Cheque / DD, enter UTR or Cheque No., and click 'Review & collect' to verify first.",
+      "'Concession' next to the student sets RTE or a % discount for future bills (Admin). 'Concession' / 'Waive fine' under a bill in 'This payment' changes just that bill. Every concession needs a reason and is logged.",
     hindi:
-      "चुने हुए बिलों का भुगतान Cash, UPI QR, Bank या Cheque/DD से करें, UTR/चेक नंबर भरें और 'Review & collect' से पक्का करें।",
+      "छात्र के पास 'Concession' से RTE या % छूट आगे के बिलों पर लगाएं (Admin)। 'This payment' में किसी बिल के नीचे 'Concession' / 'Waive fine' से सिर्फ़ उसी बिल पर छूट दें। हर छूट का कारण लिखना ज़रूरी है।",
   },
   {
     id: "fees-inv-search",

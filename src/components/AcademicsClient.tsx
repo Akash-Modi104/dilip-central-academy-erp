@@ -1,5 +1,6 @@
 "use client";
 
+import { ListSearch, matchesSearch } from "./ListSearch";
 import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, Clock, BookOpen, Building2, Download, X } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -51,6 +52,7 @@ interface TeacherOption {
 }
 
 export function AcademicsClient({ user }: { user: SessionUser }) {
+  const [q, setQ] = useState("");
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [slots, setSlots] = useState<TimetableSlot[]>([]);
@@ -169,6 +171,9 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
     void load();
   }
 
+  const classroomsShown = classrooms.filter((c) => matchesSearch(c, q));
+  const subjectsShown = subjects.filter((c) => matchesSearch(c, q));
+
   return (
     <AppShell
       user={user}
@@ -241,6 +246,7 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
         </div>
       }
     >
+      <ListSearch value={q} onChange={setQ} placeholder="Search classes (e.g. Nursery), sections, rooms, class teachers or subjects" count={classroomsShown.length + subjectsShown.length} total={classrooms.length + subjects.length} className="mb-4" />
       {/* Weekly Timetable */}
       {error && (
         <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
@@ -334,8 +340,9 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
               Classrooms &amp; Faculty
             </h2>
           </div>
+          {q && classroomsShown.length === 0 && <p className="text-sm text-slate-500">No class matches “{q}”.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
-            {classrooms.map((c) => (
+            {classroomsShown.map((c) => (
               <div
                 key={c.id}
                 className="rounded-lg border border-slate-200 p-4"
@@ -396,8 +403,9 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
               Subject Catalog
             </h2>
           </div>
+          {q && subjectsShown.length === 0 && <p className="text-sm text-slate-500">No subject matches “{q}”.</p>}
           <div className="divide-y divide-slate-100">
-            {subjects.map((sub) => (
+            {subjectsShown.map((sub) => (
               <div
                 key={sub.id}
                 className="flex items-center justify-between py-2.5"
