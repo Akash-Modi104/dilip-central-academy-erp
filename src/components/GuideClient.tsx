@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   Languages,
   HelpCircle,
+  Compass,
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge } from "./Badge";
@@ -113,6 +114,14 @@ export function GuideClient({ user }: { user: SessionUser }) {
       subtitle="Step-by-step enterprise training manual with real screens, every button explained & Hindi support"
       actions={
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("dca:start-tour"))}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Start Interactive Tour
+          </button>
           <button
             type="button"
             onClick={() => setShowHindi((v) => !v)}

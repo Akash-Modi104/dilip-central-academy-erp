@@ -28,6 +28,7 @@ import {
   HelpCircle,
   ScrollText,
 } from "lucide-react";
+import { ProductTour } from "./ProductTour";
 import type { SessionUser, UserRole } from "@/lib/auth";
 
 interface NavItem {
@@ -259,6 +260,7 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
+                data-tour={`nav-${item.href}`}
                 onClick={() => setMobileOpen(false)}
                 className={`flex items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
                   active
@@ -317,7 +319,7 @@ export function AppShell({
             >
               <Menu className="h-5 w-5" />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0" data-tour="page-header">
               <h1 className="truncate text-base font-semibold text-slate-900 sm:text-xl">
                 {title}
               </h1>
@@ -330,9 +332,11 @@ export function AppShell({
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {actions}
+            <ProductTour user={user} onSetMobileNav={setMobileOpen} />
             {pathname !== "/guide" && (
               <Link
                 href="/guide"
+                data-tour="header-guide"
                 title="Open ERP User Guide"
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-indigo-700"
               >
@@ -342,6 +346,7 @@ export function AppShell({
             )}
             <button
               type="button"
+              data-tour="header-logout"
               onClick={handleLogout}
               title="Sign Out"
               aria-label="Sign Out"
