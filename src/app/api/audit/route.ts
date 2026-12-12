@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
 import { todayISO } from "@/lib/format";
+import { isISODate } from "@/lib/money";
 import { toCsv } from "@/lib/zip";
 
 const MONEY_ENTITIES = [
@@ -51,10 +52,10 @@ export async function GET(request: NextRequest) {
     if (operation && operation !== "ALL") {
       andConditions.push({ operation });
     }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+    if (isISODate(from)) {
       andConditions.push({ createdAt: { gte: new Date(`${from}T00:00:00.000+05:30`) } });
     }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    if (isISODate(to)) {
       andConditions.push({ createdAt: { lte: new Date(`${to}T23:59:59.999+05:30`) } });
     }
     if (search) {

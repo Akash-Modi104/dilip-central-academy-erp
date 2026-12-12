@@ -16,7 +16,7 @@ function fyRange(today: string): [string, string] {
 }
 
 function validDate(s: string | null): string | null {
-  return s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  return s && isISODate(s) ? s : null;
 }
 
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000+05:30`);
@@ -368,6 +368,9 @@ async function POST_(request: NextRequest) {
       const notes = body.notes ? String(body.notes).trim().slice(0, 240) : null;
       if (!studentId || amount === null) return jsonError("Student and positive amount are required.", 400);
       if (!(PAY_METHODS as readonly string[]).includes(method)) return jsonError("Invalid payment method.", 400);
+      if (method !== "CASH" && (!reference || reference.length < 4)) {
+        return jsonError("Transaction / cheque reference (min 4 chars) is required for non-cash caution deposits.", 400);
+      }
 
       const student = await prisma.studentProfile.findUnique({
         where: { id: studentId },
@@ -417,6 +420,9 @@ async function POST_(request: NextRequest) {
       if (!depositId || deductionAmount < 0 || !["REFUND", "ADJUST_FEES", "PARTIAL_REFUND"].includes(mode)) {
         return jsonError("Deposit ID, valid settlement mode, and non-negative deduction are required.", 400);
       }
+      if (mode !== "ADJUST_FEES" && !(PAY_METHODS as readonly string[]).includes(refundMethod)) {
+        return jsonError("Invalid refund method.", 400);
+      }
 
       const dep = await prisma.cautionDeposit.findUnique({
         where: { id: depositId },
@@ -460,6 +466,9 @@ async function POST_(request: NextRequest) {
             });
             await changeInvoicePaid(tx, inv, applyAmt);
           }
+          if (mode === "ADJUST_FEES" && adjustedAgainstInvoices <= 0) {
+            throw new Error("NO_DUES_TO_ADJUST");
+          }
         }
 
         const updated = await tx.cautionDeposit.update({
@@ -502,7 +511,11 @@ async function POST_(request: NextRequest) {
         : "UNIFORM";
       const unitPrice = parseMoney(body.unitPrice);
       const gstRate = Number(body.gstRate || 0);
-      const stockQty = Math.max(0, Math.round(Number(body.stockQty ?? 0)));
+      const rawStock = body.stockQty === undefined || body.stockQty === "" ? 0 : Number(body.stockQty);
+      if (!Number.isInteger(rawStock) || rawStock < 0 || rawStock > 100000) {
+        return jsonError("Stock quantity must be a whole number between 0 and 100000.", 400);
+      }
+      const stockQty = rawStock;
       const isActive = body.isActive !== false;
 
       if (!name || !sku || unitPrice === null) {
@@ -531,6 +544,8 @@ async function POST_(request: NextRequest) {
 
       const before = await prisma.feeCatalogItem.findUnique({ where: { id } });
       if (!before) return jsonError("Catalog item not found.", 404);
+      const dupSku = await prisma.feeCatalogItem.findFirst({ where: { sku, id: { not: id } } });
+      if (dupSku) return jsonError(`Catalog SKU "${sku}" already belongs to another item.`, 409);
       const item = await prisma.feeCatalogItem.update({
         where: { id },
         data: { sku, name, category, unitPrice, gstRate, stockQty, isActive },
@@ -581,6 +596,20 @@ async function POST_(request: NextRequest) {
       }
       if (collectNow && method !== "CASH" && (!reference || reference.length < 4)) {
         return jsonError("Enter transaction reference (min 4 chars) for instant non-cash collection.", 400);
+      }
+      if (collectNow && reference) {
+        const dupRef = await prisma.payment.findFirst({
+          where: {
+            AND: [
+              { OR: [{ reference }, { reference: { startsWith: `${reference}-` } }] },
+              { OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }] },
+              { status: "ACTIVE" },
+            ],
+          },
+        });
+        if (dupRef) {
+          return jsonError(`Duplicate transaction reference "${reference}" already recorded on receipt ${dupRef.receiptNo}.`, 409);
+        }
       }
 
       const student = await prisma.studentProfile.findUnique({
@@ -750,6 +779,9 @@ async function POST_(request: NextRequest) {
 
     return jsonError("Unknown enterprise fee action.", 400);
   } catch (err) {
+    if (err instanceof Error && err.message === "NO_DUES_TO_ADJUST") {
+      return jsonError("This student has no unpaid fee dues to adjust against. Choose Refund instead.", 400);
+    }
     if (err instanceof Error && err.message === "ITEM_NOT_FOUND") {
       return jsonError("One or more catalog items were not found or inactive.", 404);
     }

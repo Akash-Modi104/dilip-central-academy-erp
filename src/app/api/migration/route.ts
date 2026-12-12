@@ -9,6 +9,7 @@ import { hashPassword } from "@/lib/password";
 import { generateTempPassword } from "@/lib/security";
 import { normalizeIndianMobile, sortByClassName } from "@/lib/validation";
 import { todayISO } from "@/lib/format";
+import { busCapacityError, classCapacityError } from "@/lib/capacity";
 import { recordAudit } from "@/lib/audit";
 
 const VALID_TYPES = ["STUDENTS", "OPENING_DUES", "FEE_MEMOS", "LIBRARY_BOOKS"] as const;
@@ -126,7 +127,12 @@ async function POST_(request: NextRequest) {
           let autoIdx = 0;
 
           for (let i = 0; i < rows.length; i++) {
-            const r = rows[i] as Record<string, unknown>;
+            const rawRow = rows[i];
+            if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+              skipped.push({ row: i + 1, reason: "Invalid row format" });
+              continue;
+            }
+            const r = rawRow as Record<string, unknown>;
             const name = String(r.name || "").trim().slice(0, 80);
             if (name.length < 2) {
               skipped.push({ row: i + 1, reason: "Missing student name" });
@@ -148,7 +154,27 @@ async function POST_(request: NextRequest) {
             const cls = findClassroom(String(r.className || ""));
             const phoneNorm = r.phone ? normalizeIndianMobile(String(r.phone)) || String(r.phone).slice(0, 20) : null;
             const route = r.busRouteCode ? routeByCode.get(String(r.busRouteCode).trim().toUpperCase()) : null;
-            const openingDue = parseMoney(r.openingDue || 0, { allowZero: true }) ?? 0;
+            const hasDueField = r.openingDue !== undefined && r.openingDue !== null && String(r.openingDue).trim() !== "";
+            const parsedDue = hasDueField ? parseMoney(r.openingDue, { allowZero: true }) : 0;
+            if (parsedDue === null) {
+              skipped.push({ row: i + 1, reason: "Invalid or negative openingDue amount" });
+              continue;
+            }
+            if (cls) {
+              const clsCapErr = await classCapacityError(cls.id, undefined, tx);
+              if (clsCapErr) {
+                skipped.push({ row: i + 1, reason: clsCapErr });
+                continue;
+              }
+            }
+            if (route) {
+              const busCapErr = await busCapacityError(route.id, undefined, tx);
+              if (busCapErr) {
+                skipped.push({ row: i + 1, reason: busCapErr });
+                continue;
+              }
+            }
+            const openingDue = parsedDue;
 
             const user = await tx.user.create({
               data: {
@@ -211,7 +237,12 @@ async function POST_(request: NextRequest) {
           let paySeq = await lastReceiptSeq(tx);
 
           for (let i = 0; i < rows.length; i++) {
-            const r = rows[i] as Record<string, unknown>;
+            const rawRow = rows[i];
+            if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+              skipped.push({ row: i + 1, reason: "Invalid row format" });
+              continue;
+            }
+            const r = rawRow as Record<string, unknown>;
             const admKey = String(r.admissionNo || "").trim().toUpperCase();
             const nameKey = String(r.studentName || "").trim().toLowerCase();
             const matchedByName = nameKey ? byName.get(nameKey) : undefined;
@@ -289,10 +320,20 @@ async function POST_(request: NextRequest) {
           }, 1000);
 
           for (let i = 0; i < rows.length; i++) {
-            const r = rows[i] as Record<string, unknown>;
+            const rawRow = rows[i];
+            if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+              skipped.push({ row: i + 1, reason: "Invalid row format" });
+              continue;
+            }
+            const r = rawRow as Record<string, unknown>;
             const bookTitle = String(r.title || "").trim().slice(0, 160);
             const author = String(r.author || "Unknown Author").trim().slice(0, 120);
-            const copies = Math.max(1, Math.min(500, Math.round(Number(r.totalCopies || 1))));
+            const rawCopies = r.totalCopies === undefined || r.totalCopies === "" ? 1 : Number(r.totalCopies);
+            if (!Number.isInteger(rawCopies) || rawCopies < 1 || rawCopies > 500) {
+              skipped.push({ row: i + 1, reason: "Invalid copy count (must be integer 1–500)" });
+              continue;
+            }
+            const copies = rawCopies;
             if (bookTitle.length < 2) {
               skipped.push({ row: i + 1, reason: "Missing book title" });
               continue;

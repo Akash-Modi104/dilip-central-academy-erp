@@ -46,12 +46,17 @@ export async function PATCH(
       return jsonError("Student not found.", 404);
     }
 
-    if (body.classroomId && body.classroomId !== existing.classroomId) {
-      const capErr = await classCapacityError(String(body.classroomId), id);
+    const nextStatus = body.enrollmentStatus ? String(body.enrollmentStatus) : existing.enrollmentStatus;
+    const nextClassId = body.classroomId !== undefined ? (body.classroomId ? String(body.classroomId) : null) : existing.classroomId;
+    const nextRouteId = body.transportRouteId !== undefined ? (body.transportRouteId ? String(body.transportRouteId) : null) : existing.transportRouteId;
+    const becomingActive = existing.enrollmentStatus !== "ACTIVE" && nextStatus === "ACTIVE";
+
+    if (nextStatus === "ACTIVE" && nextClassId && (nextClassId !== existing.classroomId || becomingActive)) {
+      const capErr = await classCapacityError(nextClassId, id);
       if (capErr) return jsonError(capErr, 409);
     }
-    if (body.transportRouteId && body.transportRouteId !== existing.transportRouteId) {
-      const capErr = await busCapacityError(String(body.transportRouteId), id);
+    if (nextStatus === "ACTIVE" && nextRouteId && (nextRouteId !== existing.transportRouteId || becomingActive)) {
+      const capErr = await busCapacityError(nextRouteId, id);
       if (capErr) return jsonError(capErr, 409);
     }
 

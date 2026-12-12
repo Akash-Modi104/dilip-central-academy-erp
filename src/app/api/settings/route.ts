@@ -336,9 +336,14 @@ export async function POST(request: NextRequest) {
       const lateFineMode = body.lateFineMode === "SLAB" ? "SLAB" : "FLAT";
       let lateFineSlabsJson = beforeCfg?.lateFineSlabsJson || "[]";
       if (body.lateFineSlabsJson !== undefined) {
-        const rawArr = typeof body.lateFineSlabsJson === "string"
-          ? JSON.parse(body.lateFineSlabsJson)
-          : body.lateFineSlabsJson;
+        let rawArr: unknown;
+        try {
+          rawArr = typeof body.lateFineSlabsJson === "string"
+            ? JSON.parse(body.lateFineSlabsJson)
+            : body.lateFineSlabsJson;
+        } catch {
+          return jsonError("Late fine slabs JSON is malformed.", 400);
+        }
         if (!Array.isArray(rawArr)) {
           return jsonError("Late fine slabs must be a JSON array.", 400);
         }

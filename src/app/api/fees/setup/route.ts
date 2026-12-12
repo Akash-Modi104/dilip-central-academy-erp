@@ -196,6 +196,9 @@ async function POST_(request: NextRequest) {
 
       const [autoAdm] = await nextAdmissionNos(1);
       const rawAdm = String(body.admissionNo || "").trim().toUpperCase();
+      if (rawAdm && !/^[A-Z0-9][A-Z0-9-]{2,29}$/.test(rawAdm)) {
+        return jsonError("Admission No must be 3–30 alphanumeric/hyphen characters.", 400);
+      }
       const admissionNo = rawAdm || autoAdm;
       const existingAdm = await prisma.studentProfile.findUnique({ where: { admissionNo }, select: { id: true } });
       if (existingAdm) return jsonError(`Admission No ${admissionNo} already exists.`, 409);
