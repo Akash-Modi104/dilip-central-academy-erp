@@ -135,4 +135,16 @@ sql(`CREATE INDEX IF NOT EXISTS "AuditLog_actorId_createdAt_idx" ON "AuditLog"("
 sql(`CREATE INDEX IF NOT EXISTS "AuditLog_riskLevel_createdAt_idx" ON "AuditLog"("riskLevel", "createdAt");`);
 sql(`CREATE INDEX IF NOT EXISTS "AuditLog_entity_createdAt_idx" ON "AuditLog"("entity", "createdAt");`);
 sql(`CREATE INDEX IF NOT EXISTS "AuditLog_operation_createdAt_idx" ON "AuditLog"("operation", "createdAt");`);
+sql(`CREATE TABLE IF NOT EXISTS "FraudAlertReview" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "alertKey" TEXT NOT NULL UNIQUE,
+  "ruleCode" TEXT NOT NULL,
+  "severity" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'INVESTIGATING',
+  "notes" TEXT,
+  "reviewedById" TEXT NOT NULL,
+  "reviewedBy" TEXT NOT NULL,
+  "reviewedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);`);
+sql(`CREATE INDEX IF NOT EXISTS "FraudAlertReview_status_severity_idx" ON "FraudAlertReview"("status", "severity");`);
 console.log("Database schema updates verified.");

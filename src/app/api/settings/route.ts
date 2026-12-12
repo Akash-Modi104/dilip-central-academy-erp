@@ -460,12 +460,21 @@ export async function POST(request: NextRequest) {
         if (!Array.isArray(rawArr)) {
           return jsonError("Late fine slabs must be a JSON array.", 400);
         }
+        for (const s of rawArr) {
+          const fd = Number(s?.fromDay);
+          const td = Number(s?.toDay);
+          const am = Number(s?.amount);
+          const tp = String(s?.type || "");
+          if (!Number.isFinite(fd) || !Number.isFinite(td) || !Number.isFinite(am) || fd < 1 || td < fd || am < 0 || !["FIXED", "PER_DAY"].includes(tp)) {
+            return jsonError("Each late fine slab requires valid fromDay >= 1, toDay >= fromDay, type (FIXED|PER_DAY), and non-negative amount.", 400);
+          }
+        }
         const cleaned = rawArr.map((s) => ({
-          fromDay: Math.max(1, Math.round(Number(s?.fromDay) || 1)),
-          toDay: Math.max(1, Math.round(Number(s?.toDay) || 365)),
-          type: s?.type === "PER_DAY" ? "PER_DAY" : "FIXED",
-          amount: Math.min(100000, Math.max(0, Math.round((Number(s?.amount) || 0) * 100) / 100)),
-        })).filter((s) => s.toDay >= s.fromDay && s.amount >= 0);
+          fromDay: Math.round(Number(s.fromDay)),
+          toDay: Math.min(3650, Math.round(Number(s.toDay))),
+          type: s.type === "PER_DAY" ? "PER_DAY" : "FIXED",
+          amount: Math.min(100000, Math.round(Number(s.amount) * 100) / 100),
+        }));
         if (lateFineMode === "SLAB" && cleaned.length === 0) {
           return jsonError("Add at least one valid late fine slab.", 400);
         }

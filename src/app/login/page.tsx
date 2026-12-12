@@ -135,6 +135,7 @@ export default function LoginPage() {
         label: workstationLabel.trim() || undefined,
         screen: `${window.screen?.width || 0}x${window.screen?.height || 0}`,
         platform: navigator.platform || undefined,
+        cores: navigator.hardwareConcurrency || undefined,
         tz: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
       };
       const res = await fetch("/api/auth/login", {

@@ -109,8 +109,16 @@ export async function GET(request: NextRequest) {
 
     if (view === "ledger" || view === "income") {
       const [defFrom, defTo] = fyRange(today);
-      const from = validDate(q.get("from")) || defFrom;
-      const to = validDate(q.get("to")) || defTo;
+      const rawFrom = q.get("from");
+      const rawTo = q.get("to");
+      if ((rawFrom && !isISODate(rawFrom)) || (rawTo && !isISODate(rawTo))) {
+        return jsonError("Invalid from/to date format (YYYY-MM-DD required).", 400);
+      }
+      const from = rawFrom || defFrom;
+      const to = rawTo || defTo;
+      if (from > to) {
+        return jsonError("Start date (from) cannot be after end date (to).", 400);
+      }
       const [payments, expenses, refunds] = await Promise.all([
         prisma.payment.findMany({
           where: { ...COUNTED_PAYMENT, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },

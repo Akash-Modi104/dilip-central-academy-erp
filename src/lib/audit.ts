@@ -12,6 +12,7 @@ export interface ClientSystemMeta {
   label?: string;
   screen?: string;
   platform?: string;
+  cores?: number;
   tz?: string;
 }
 
@@ -148,7 +149,10 @@ export function buildSystemName(
   const isMobile = /Mobile|Android|iPhone/i.test(ua);
   const parts = [`${os}${isMobile ? " Mobile" : ""}`, browser];
   const screen = String(client?.screen || "").replace(/[^0-9x]/g, "").slice(0, 12);
-  if (screen) parts.push(screen);
+  if (screen && screen !== "0x0") parts.push(screen);
+  if (client?.cores && Number.isFinite(Number(client.cores)) && Number(client.cores) > 0) {
+    parts.push(`${Math.min(128, Math.round(Number(client.cores)))}c`);
+  }
   const term = String(client?.terminalId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
   if (term) parts.push(`Term:${term}`);
   const label = String(client?.label || "").replace(/[^A-Za-z0-9 _#()-]/g, "").trim().slice(0, 32);
@@ -229,9 +233,9 @@ export async function recordAudit(
       options.before !== undefined || options.after !== undefined
         ? computeDiff(options.before, options.after, options.ignoreKeys)
         : { beforeJson: null, afterJson: null, changesSummary: options.changesSummary || null };
-    let changesSummary = options.changesSummary ?? diff.changesSummary;
+    const changesSummary = options.changesSummary ?? diff.changesSummary;
 
-    // Surveillance check: detect same staff user operating from a new IP or system within the same IST day
+    // Internal risk escalation when a user operates from a different IP or system within the same IST day
     if (session?.id && (action === "LOGIN" || riskLevel === "HIGH" || entity === "Payment" || entity === "Invoice")) {
       const priorToday = await prisma.auditLog.findFirst({
         where: {
@@ -242,13 +246,11 @@ export async function recordAudit(
             ...(systemName ? [{ systemName: { not: systemName }, NOT: { systemName: null } }] : []),
           ],
         },
-        select: { ipAddress: true, systemName: true },
+        select: { id: true },
         orderBy: { createdAt: "desc" },
       });
       if (priorToday) {
         riskLevel = "HIGH";
-        const alertNote = `[ALERT: Switched IP/System today from ${priorToday.ipAddress || "?"} (${priorToday.systemName || "?"})]`;
-        changesSummary = changesSummary ? `${changesSummary} · ${alertNote}`.slice(0, 1200) : alertNote;
       }
     }
 

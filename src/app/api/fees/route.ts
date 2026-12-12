@@ -807,7 +807,11 @@ async function POST_(request: NextRequest) {
     const includeTaggedTransport = Boolean(body.includeTaggedTransport);
     const applyAdvanceCredit = Boolean(body.applyAdvanceCredit);
     const allowDuplicate = Boolean(body.allowDuplicate);
-    const payerType = body.payerType === "SPONSOR" ? "SPONSOR" : "PARENT";
+    const rawPayer = body.payerType === undefined ? "PARENT" : String(body.payerType).toUpperCase();
+    if (rawPayer !== "PARENT" && rawPayer !== "SPONSOR") {
+      return jsonError("Payer type must be PARENT or SPONSOR.", 400);
+    }
+    const payerType = rawPayer;
     const sponsorName = payerType === "SPONSOR" ? String(body.sponsorName || "").trim().slice(0, 120) || null : null;
     if (payerType === "SPONSOR" && !sponsorName) {
       return jsonError("Sponsor / Scholarship funder name is required when billed to Sponsor.", 400);

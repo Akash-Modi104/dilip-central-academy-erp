@@ -733,3 +733,18 @@ model RegisterScanBatch {
   importedByName     String
   createdAt          DateTime @default(now())
 }
+
+// Admin disposition tracking for auto-detected anti-fraud, anti-illegal-activity & anti-change alerts
+model FraudAlertReview {
+  id           String   @id @default(cuid())
+  alertKey     String   @unique
+  ruleCode     String
+  severity     String   // CRITICAL | HIGH | MEDIUM
+  status       String   @default("INVESTIGATING") // INVESTIGATING | DISMISSED_OK | CONFIRMED_MISUSE
+  notes        String?
+  reviewedById String
+  reviewedBy   String
+  reviewedAt   DateTime @default(now())
+
+  @@index([status, severity])
+}

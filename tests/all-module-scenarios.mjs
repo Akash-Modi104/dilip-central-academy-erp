@@ -354,7 +354,8 @@ async function main() {
 
   const accPersonal = await api("acc", "GET", `/api/audit?actorId=${masterAdmin.data.actors.find((a) => a.role === "ADMIN")?.id || ""}`);
   const accSawOthers = (accPersonal.data?.logs || []).some((l) => l.actorRole && l.actorRole !== "ACCOUNTANT" && l.action !== "LOGIN_FAILED");
-  ok("Surveillance", "Accountant sees PERSONAL_ONLY logs even if passing Admin actorId", accPersonal.status === 200 && accPersonal.data?.scopeMode === "PERSONAL_ONLY" && !accSawOthers && (accPersonal.data?.staffSummary || []).length === 1);
+  const accSawRisk = (accPersonal.data?.logs || []).some((l) => l.riskLevel !== undefined) || accPersonal.data?.stats?.highRiskCount !== undefined;
+  ok("Surveillance", "Accountant sees clean PERSONAL_ONLY logs with 0 risk/fraud flags", accPersonal.status === 200 && accPersonal.data?.scopeMode === "PERSONAL_ONLY" && !accSawOthers && !accSawRisk && (accPersonal.data?.staffSummary || []).length === 1);
 
   const teacherPersonal = await api("teacher", "GET", "/api/audit");
   const teacherSawOthers = (teacherPersonal.data?.logs || []).some((l) => l.actorRole && l.actorRole !== "TEACHER");
@@ -363,6 +364,26 @@ async function main() {
   const libPersonal = await api("lib", "GET", "/api/audit");
   const libSawOthers = (libPersonal.data?.logs || []).some((l) => l.actorRole && l.actorRole !== "LIBRARIAN");
   ok("Surveillance", "Librarian sees strictly PERSONAL_ONLY logs", libPersonal.status === 200 && libPersonal.data?.scopeMode === "PERSONAL_ONLY" && !libSawOthers);
+
+  // 15) AUTO-DETECTED ANTI-FRAUD & ANTI-CHANGE REVIEW ENGINE SCENARIOS
+  const hasMultiAlert = (masterAdmin.data?.reviewAlerts || []).some((a) => a.ruleCode === "MULTI_IP_OR_SYSTEM_SWITCH");
+  const hasResetAlert = (masterAdmin.data?.reviewAlerts || []).some((a) => a.ruleCode === "CRITICAL_CONFIG_OR_MASTER_CHANGE");
+  ok("FraudEngine", "Admin auto-detection flags MULTI_IP_OR_SYSTEM_SWITCH and CRITICAL_CONFIG_OR_MASTER_CHANGE", hasMultiAlert && hasResetAlert && (masterAdmin.data?.flaggedLogIds || []).length >= 1);
+  ok("FraudEngine", "Principal & Accountant receive 0 Admin reviewAlerts", (prinAudit.data?.reviewAlerts || []).length === 0 && (accPersonal.data?.reviewAlerts || []).length === 0);
+
+  const sampleAlert = masterAdmin.data.reviewAlerts[0];
+  const revBlocked = await api("principal", "POST", "/api/audit", { alertKey: sampleAlert.alertKey, status: "DISMISSED_OK" });
+  ok("FraudEngine", "non-Admin blocked from reviewing fraud alerts (403)", revBlocked.status === 403);
+  const revAccBlocked = await api("acc", "POST", "/api/audit", { alertKey: sampleAlert.alertKey, status: "DISMISSED_OK" });
+  ok("FraudEngine", "Accountant blocked from reviewing fraud alerts (403)", revAccBlocked.status === 403);
+
+  const revOk = await api("admin", "POST", "/api/audit", {
+    alertKey: sampleAlert.alertKey, ruleCode: sampleAlert.ruleCode, severity: sampleAlert.severity, status: "DISMISSED_OK", notes: "Verified authorized",
+  });
+  ok("FraudEngine", "Admin marks alert DISMISSED_OK and updates review summary", revOk.status === 200 && revOk.data?.review?.status === "DISMISSED_OK");
+  const afterRevAdmin = await api("admin", "GET", "/api/audit");
+  const updatedAlert = (afterRevAdmin.data?.reviewAlerts || []).find((a) => a.alertKey === sampleAlert.alertKey);
+  ok("FraudEngine", "disposition persists as DISMISSED_OK and is audited", updatedAlert?.reviewStatus === "DISMISSED_OK" && (afterRevAdmin.data?.logs || []).some((l) => l.action === "REVIEW_ALERT_DECIDED"));
 
   for (const r of results) {
     console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.mod} | ${r.check}${r.detail ? ` (${r.detail})` : ""}`);
