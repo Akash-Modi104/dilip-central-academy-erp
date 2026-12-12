@@ -40,7 +40,7 @@ const statements = [
   `CREATE INDEX IF NOT EXISTS "RevokedSession_expiresAt_idx" ON "RevokedSession"("expiresAt");`,
   `CREATE TABLE IF NOT EXISTS "CautionDeposit" (
     "id" TEXT NOT NULL PRIMARY KEY,
-    "receiptNo" TEXT NOT NULL UNIQUE,
+    "receiptNo" TEXT NOT NULL,
     "studentId" TEXT NOT NULL,
     "amount" REAL NOT NULL,
     "method" TEXT NOT NULL DEFAULT 'CASH',
@@ -60,10 +60,11 @@ const statements = [
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "CautionDeposit_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "StudentProfile" ("id") ON DELETE CASCADE ON UPDATE CASCADE
   );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "CautionDeposit_receiptNo_key" ON "CautionDeposit"("receiptNo");`,
   `CREATE INDEX IF NOT EXISTS "CautionDeposit_studentId_status_idx" ON "CautionDeposit"("studentId", "status");`,
   `CREATE TABLE IF NOT EXISTS "FeeCatalogItem" (
     "id" TEXT NOT NULL PRIMARY KEY,
-    "sku" TEXT NOT NULL UNIQUE,
+    "sku" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "category" TEXT NOT NULL DEFAULT 'UNIFORM',
     "unitPrice" REAL NOT NULL,
@@ -73,9 +74,10 @@ const statements = [
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
   );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "FeeCatalogItem_sku_key" ON "FeeCatalogItem"("sku");`,
   `CREATE TABLE IF NOT EXISTS "RegisterScanBatch" (
     "id" TEXT NOT NULL PRIMARY KEY,
-    "batchNo" TEXT NOT NULL UNIQUE,
+    "batchNo" TEXT NOT NULL,
     "registerType" TEXT NOT NULL,
     "title" TEXT NOT NULL,
     "sourceImageDataUrl" TEXT NOT NULL DEFAULT '',
@@ -89,6 +91,7 @@ const statements = [
     "importedByName" TEXT NOT NULL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
   );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "RegisterScanBatch_batchNo_key" ON "RegisterScanBatch"("batchNo");`,
 ];
 
 for (const stmt of statements) sql(stmt);
