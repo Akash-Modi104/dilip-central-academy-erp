@@ -27,6 +27,7 @@ import {
   Calculator,
   HelpCircle,
   ScrollText,
+  ScanText,
 } from "lucide-react";
 import { ProductTour } from "./ProductTour";
 import type { SessionUser, UserRole } from "@/lib/auth";
@@ -146,6 +147,12 @@ const NAV_ITEMS: NavItem[] = [
     label: "Audit & Security Logs",
     icon: ScrollText,
     roles: ["PRINCIPAL", "ADMIN"],
+  },
+  {
+    href: "/migration",
+    label: "Register Migration (OCR)",
+    icon: ScanText,
+    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT"],
   },
   {
     href: "/settings",

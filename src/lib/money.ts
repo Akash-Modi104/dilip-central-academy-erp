@@ -4,6 +4,9 @@ export const PAY_METHODS = ["CASH", "UPI", "BANK_TRANSFER", "CARD", "ONLINE", "C
 export const EXPENSE_CATEGORIES = ["UTILITIES", "MAINTENANCE", "TRANSPORT_FUEL", "SALARY", "SUPPLIES", "OTHER"] as const;
 export const STRUCTURE_FREQUENCIES = ["MONTHLY", "QUARTERLY", "ANNUAL", "ONE_TIME"] as const;
 export const FEE_CATEGORIES = ["TUITION", "TRANSPORT", "EXAM", "ADMISSION", "ANNUAL", "LAB", "LIBRARY", "SPORTS", "UNIFORM", "BOOKS", "COMPUTER", "ACTIVITY", "HOSTEL", "OTHER"] as const;
+export const STUDENT_TYPES = ["NEW_ADMISSION", "EXISTING", "STAFF_WARD", "HOSTELLER", "DAY_SCHOLAR"] as const;
+export const STRUCTURE_APPLICABLE_TO = ["ALL", ...STUDENT_TYPES] as const;
+export const GST_RATES = [0, 5, 12, 18] as const;
 
 /** Parses a rupee amount. Returns a value rounded to paise, or null if it is not a sensible positive amount. */
 export function parseMoney(v: unknown, { allowZero = false, max = MAX_AMOUNT } = {}): number | null {

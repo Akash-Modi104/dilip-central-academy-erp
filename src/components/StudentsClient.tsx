@@ -52,6 +52,8 @@ interface StudentRow {
   ekalyanId: string | null;
   boardRegNo: string | null;
   siblingDiscount: number;
+  studentType?: string;
+  familyGroupId?: string | null;
   enrollmentStatus: string;
   classroomId: string | null;
   transportRouteId: string | null;
@@ -137,6 +139,8 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     rteQuota: false,
     bplStatus: false,
     siblingDiscount: 0,
+    studentType: "EXISTING",
+    familyGroupId: "",
     enrollmentStatus: "ACTIVE",
     fatherName: "",
     fatherPhone: "",
@@ -192,6 +196,8 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     bplStatus: false,
     ekalyanId: "",
     siblingDiscount: 0,
+    studentType: "NEW_ADMISSION",
+    familyGroupId: "",
     address: "",
   };
   const [form, setForm] = useState(emptyCreateForm);
@@ -306,6 +312,8 @@ export function StudentsClient({ user }: { user: SessionUser }) {
       rteQuota: Boolean(s.rteQuota),
       bplStatus: Boolean(s.bplStatus),
       siblingDiscount: s.siblingDiscount || 0,
+      studentType: s.studentType || "EXISTING",
+      familyGroupId: s.familyGroupId || "",
       enrollmentStatus: s.enrollmentStatus || "ACTIVE",
       fatherName: s.fatherName || "",
       fatherPhone: s.fatherPhone || "",
@@ -713,6 +721,29 @@ export function StudentsClient({ user }: { user: SessionUser }) {
               />
             </div>
           )}
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-slate-700">Student Fee Group</label>
+            <select
+              value={(val as any).studentType || "EXISTING"}
+              onChange={(e) => patch({ studentType: e.target.value } as Partial<T>)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+            >
+              <option value="EXISTING">Existing / Continuing</option>
+              <option value="NEW_ADMISSION">New Admission</option>
+              <option value="STAFF_WARD">Staff Ward</option>
+              <option value="DAY_SCHOLAR">Day Scholar</option>
+              <option value="HOSTELLER">Hosteller</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-slate-700">Family Code</label>
+            <input
+              placeholder="e.g. FAM-0001"
+              value={(val as any).familyGroupId || ""}
+              onChange={(e) => patch({ familyGroupId: e.target.value } as Partial<T>)}
+              className="w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-xs uppercase"
+            />
+          </div>
         </div>
       </>
     );

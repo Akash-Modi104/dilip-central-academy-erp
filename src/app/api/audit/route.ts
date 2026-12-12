@@ -14,6 +14,9 @@ const MONEY_ENTITIES = [
   "Refund",
   "BankDeposit",
   "FeeReminder",
+  "CautionDeposit",
+  "FeeCatalogItem",
+  "RegisterScanBatch",
   "Backup",
 ];
 const PRINCIPAL_HIDDEN_ACTIONS = ["FEE_RULES_UPDATED", "FEE_REMINDER_SENT"];
@@ -27,6 +30,9 @@ export async function GET(request: NextRequest) {
     const search = (sp.get("search") || "").trim().slice(0, 120);
     const entity = (sp.get("entity") || "").trim();
     const actorRole = (sp.get("role") || "").trim().toUpperCase();
+    const operation = (sp.get("operation") || "").trim().toUpperCase();
+    const from = (sp.get("from") || "").trim();
+    const to = (sp.get("to") || "").trim();
     const format = sp.get("format") || "";
     const page = Math.max(1, parseInt(sp.get("page") || "1", 10) || 1);
     const pageSize = Math.min(200, Math.max(1, parseInt(sp.get("pageSize") || "40", 10) || 40));
@@ -42,6 +48,15 @@ export async function GET(request: NextRequest) {
     if (actorRole && actorRole !== "ALL") {
       andConditions.push({ actorRole });
     }
+    if (operation && operation !== "ALL") {
+      andConditions.push({ operation });
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+      andConditions.push({ createdAt: { gte: new Date(`${from}T00:00:00.000+05:30`) } });
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      andConditions.push({ createdAt: { lte: new Date(`${to}T23:59:59.999+05:30`) } });
+    }
     if (search) {
       andConditions.push({
         OR: [
@@ -49,6 +64,8 @@ export async function GET(request: NextRequest) {
           { action: { contains: search } },
           { entity: { contains: search } },
           { details: { contains: search } },
+          { changesSummary: { contains: search } },
+          { entityId: { contains: search } },
         ],
       });
     }
@@ -101,14 +118,18 @@ export async function GET(request: NextRequest) {
 
     if (exporting) {
       const csv = toCsv(
-        ["Timestamp", "Actor", "Role", "Action", "Module/Entity", "Details"],
+        ["Timestamp", "Actor", "Role", "Op", "Action", "Module/Entity", "Record ID", "Details", "Field Changes", "IP"],
         logs.map((l) => [
           l.createdAt.toISOString(),
           l.actorName,
           l.actorRole,
+          l.operation,
           l.action,
           l.entity,
+          l.entityId || "",
           l.details,
+          l.changesSummary || "",
+          l.ipAddress || "",
         ])
       );
       return new NextResponse(csv, {

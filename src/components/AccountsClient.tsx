@@ -33,6 +33,7 @@ type Tab =
   | "daybook"
   | "ageing"
   | "income"
+  | "statements"
   | "deposits"
   | "refunds"
   | "approvals"
@@ -45,6 +46,7 @@ const TABS: Array<[Tab, string]> = [
   ["daybook", "Day Book"],
   ["ageing", "Dues Ageing"],
   ["income", "Income & Expense"],
+  ["statements", "Trial Bal / P&L / GST"],
   ["deposits", "Cash Deposits"],
   ["refunds", "Refunds & Wallets"],
   ["approvals", "Concession Approvals"],
@@ -361,14 +363,21 @@ export function AccountsClient({ user }: { user: SessionUser }) {
       return;
     }
     setLoading(true);
-    const params = new URLSearchParams({ view: tab === "income" ? "income" : tab });
-    if (tab === "daybook") params.set("date", date);
-    if (tab === "analytics" || tab === "income" || tab === "statement") {
-      params.set("from", from);
-      params.set("to", to);
+    let url = "";
+    if (tab === "statements") {
+      const params = new URLSearchParams({ from, to });
+      url = `/api/fees/enterprise?${params}`;
+    } else {
+      const params = new URLSearchParams({ view: tab === "income" ? "income" : tab });
+      if (tab === "daybook") params.set("date", date);
+      if (tab === "analytics" || tab === "income" || tab === "statement") {
+        params.set("from", from);
+        params.set("to", to);
+      }
+      if (tab === "statement") params.set("studentId", studentId);
+      url = `/api/fees/accounts?${params}`;
     }
-    if (tab === "statement") params.set("studentId", studentId);
-    const res = await fetch(`/api/fees/accounts?${params}`);
+    const res = await fetch(url);
     const d = await res.json();
     setLoading(false);
     if (!res.ok) {
@@ -1912,6 +1921,183 @@ export function AccountsClient({ user }: { user: SessionUser }) {
               />
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: TRIAL BALANCE, INCOME & EXPENDITURE (P&L), BALANCE SHEET & GST SUMMARY */}
+      {tab === "statements" && data?.statements && (
+        <div className="space-y-4">
+          <div className={`${card} flex flex-wrap items-center justify-between gap-2 text-xs`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-[#6d1832]">Financial Statements &amp; GST Period</span>
+              <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={inputCls} />
+              <span className="text-slate-400">to</span>
+              <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={inputCls} />
+            </div>
+            <button
+              type="button"
+              className={btn}
+              onClick={() =>
+                downloadPdfTable({
+                  filename: `Financial_Statements_${from}_to_${to}.pdf`,
+                  title: `TRIAL BALANCE & FINANCIAL SUMMARY (${from} TO ${to})`,
+                  meta: [
+                    `Total Income: ${inr(data.statements.incomeExpenditure.totalIncome)} | Expenses: ${inr(data.statements.incomeExpenditure.totalExpenses)} | Net Surplus: ${inr(data.statements.incomeExpenditure.netSurplus)}`,
+                    `Assets: ${inr(data.statements.balanceSheet.totalAssets)} | Liabilities + Surplus: ${inr(data.statements.balanceSheet.totalLiabilities)}`,
+                  ],
+                  columns: ["Ledger Account", "Group", "Debit (Rs.)", "Credit (Rs.)"],
+                  rows: data.statements.trialBalance.map((t: any) => [
+                    t.ledger,
+                    t.group,
+                    t.debit > 0 ? t.debit.toFixed(2) : "0.00",
+                    t.credit > 0 ? t.credit.toFixed(2) : "0.00",
+                  ]),
+                })
+              }
+            >
+              <Download className="h-3.5 w-3.5" /> Statements PDF
+            </button>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            {/* Income & Expenditure (P&L) */}
+            <div className={card}>
+              <h3 className="text-sm font-bold text-slate-900">Income &amp; Expenditure Statement (P&amp;L)</h3>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 text-xs">
+                <div className="rounded-lg bg-emerald-50/60 p-3">
+                  <div className="mb-1.5 font-bold uppercase text-emerald-900">Income (Collected Excl. GST)</div>
+                  {Object.entries(data.statements.incomeExpenditure.feeIncomeByCategory || {}).map(([cat, amt]: any) => (
+                    <div key={cat} className="flex justify-between py-0.5 text-slate-700">
+                      <span>{cat} Fees</span>
+                      <span className="font-semibold">{money(amt)}</span>
+                    </div>
+                  ))}
+                  {data.statements.incomeExpenditure.deductionIncome > 0 && (
+                    <div className="flex justify-between py-0.5 text-slate-700">
+                      <span>Caution Deductions</span>
+                      <span className="font-semibold">{money(data.statements.incomeExpenditure.deductionIncome)}</span>
+                    </div>
+                  )}
+                  <div className="mt-2 flex justify-between border-t border-emerald-200 pt-1.5 font-bold text-emerald-900">
+                    <span>Total Income</span>
+                    <span>{money(data.statements.incomeExpenditure.totalIncome)}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-rose-50/60 p-3">
+                  <div className="mb-1.5 font-bold uppercase text-rose-900">Expenditure (Expenses + Payroll)</div>
+                  {Object.entries(data.statements.incomeExpenditure.expenseByCategory || {}).map(([cat, amt]: any) => (
+                    <div key={cat} className="flex justify-between py-0.5 text-slate-700">
+                      <span>{cat.replace(/_/g, " ")}</span>
+                      <span className="font-semibold">{money(amt)}</span>
+                    </div>
+                  ))}
+                  <div className="mt-2 flex justify-between border-t border-rose-200 pt-1.5 font-bold text-rose-900">
+                    <span>Total Expenses</span>
+                    <span>{money(data.statements.incomeExpenditure.totalExpenses)}</span>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white">
+                <span>NET OPERATING SURPLUS / DEFICIT</span>
+                <span>{money(data.statements.incomeExpenditure.netSurplus)}</span>
+              </div>
+            </div>
+
+            {/* Balance Sheet */}
+            <div className={card}>
+              <h3 className="text-sm font-bold text-slate-900">Balance Sheet Snapshot (As on {formatDate(to)})</h3>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 text-xs">
+                <div className="rounded-lg bg-indigo-50/60 p-3">
+                  <div className="mb-1.5 font-bold uppercase text-indigo-900">Assets &amp; Receivables</div>
+                  {(data.statements.balanceSheet.assets || []).map((a: any) => (
+                    <div key={a.label} className="flex justify-between py-0.5 text-slate-700">
+                      <span>{a.label}</span>
+                      <span className="font-semibold">{money(a.amount)}</span>
+                    </div>
+                  ))}
+                  <div className="mt-2 flex justify-between border-t border-indigo-200 pt-1.5 font-bold text-indigo-900">
+                    <span>Total Assets</span>
+                    <span>{money(data.statements.balanceSheet.totalAssets)}</span>
+                  </div>
+                </div>
+                <div className="rounded-lg bg-amber-50/60 p-3">
+                  <div className="mb-1.5 font-bold uppercase text-amber-900">Liabilities &amp; Reserves</div>
+                  {(data.statements.balanceSheet.liabilities || []).map((l: any) => (
+                    <div key={l.label} className="flex justify-between py-0.5 text-slate-700">
+                      <span>{l.label}</span>
+                      <span className="font-semibold">{money(l.amount)}</span>
+                    </div>
+                  ))}
+                  <div className="mt-2 flex justify-between border-t border-amber-200 pt-1.5 font-bold text-amber-900">
+                    <span>Total Liabilities + Surplus</span>
+                    <span>{money(data.statements.balanceSheet.totalLiabilities)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Trial Balance + GST Tax Output Table */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            <div className={`${card} lg:col-span-8`}>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Trial Balance (Ledger Summary)</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50">
+                    <tr>
+                      <th className={th}>Ledger Account</th>
+                      <th className={th}>Group</th>
+                      <th className={`${th} text-right`}>Debit (Dr)</th>
+                      <th className={`${th} text-right`}>Credit (Cr)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {(data.statements.trialBalance || []).map((r: any) => (
+                      <tr key={r.ledger}>
+                        <td className={`${td} font-medium text-slate-900`}>{r.ledger}</td>
+                        <td className={td}><Badge>{r.group}</Badge></td>
+                        <td className={`${td} text-right font-mono`}>{r.debit > 0 ? money(r.debit) : "—"}</td>
+                        <td className={`${td} text-right font-mono`}>{r.credit > 0 ? money(r.credit) : "—"}</td>
+                      </tr>
+                    ))}
+                    <tr className="bg-slate-900 font-bold text-white">
+                      <td className="px-3 py-2" colSpan={2}>GRAND TOTAL (BALANCED)</td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {money((data.statements.trialBalance || []).reduce((s: number, r: any) => s + r.debit, 0))}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {money((data.statements.trialBalance || []).reduce((s: number, r: any) => s + r.credit, 0))}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className={`${card} lg:col-span-4`}>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">GST / Tax Output Summary</h3>
+              <p className="mb-3 text-[11px] text-slate-500">Educational tuition is 0% Exempt; Uniforms &amp; taxable store items roll up by GST slab.</p>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50">
+                  <tr>
+                    <th className={th}>Rate</th>
+                    <th className={`${th} text-right`}>Base</th>
+                    <th className={`${th} text-right`}>GST</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(data.statements.gstSummary || []).map((g: any) => (
+                    <tr key={g.rate}>
+                      <td className={`${td} font-semibold`}>{g.rate === 0 ? "0% Exempt" : `${g.rate}% GST`}</td>
+                      <td className={`${td} text-right`}>{money(g.taxableValue)}</td>
+                      <td className={`${td} text-right font-semibold`}>{money(g.gstAmount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 

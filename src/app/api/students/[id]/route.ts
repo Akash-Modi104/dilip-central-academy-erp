@@ -56,8 +56,12 @@ export async function PATCH(
     }
 
     const VALID_STATUSES = ["ACTIVE", "PENDING", "GRADUATED", "WITHDRAWN", "TC_ISSUED"];
+    const VALID_STUDENT_TYPES = ["NEW_ADMISSION", "EXISTING", "STAFF_WARD", "HOSTELLER", "DAY_SCHOLAR"];
     if (body.enrollmentStatus && !VALID_STATUSES.includes(String(body.enrollmentStatus))) {
       return jsonError("Invalid enrollment status.", 400);
+    }
+    if (body.studentType !== undefined && !VALID_STUDENT_TYPES.includes(String(body.studentType).toUpperCase())) {
+      return jsonError("Invalid student fee category type.", 400);
     }
     if (session.role === "PRINCIPAL" && body.siblingDiscount !== undefined) {
       return jsonError("Fee concession percentages can only be changed by Owner / Admin.", 403);
@@ -156,6 +160,10 @@ export async function PATCH(
       ...(body.rteQuota !== undefined ? { rteQuota: Boolean(body.rteQuota) } : {}),
       ...(body.bplStatus !== undefined ? { bplStatus: Boolean(body.bplStatus) } : {}),
       ...(normalizedSiblingDisc !== undefined ? { siblingDiscount: normalizedSiblingDisc } : {}),
+      ...(body.familyGroupId !== undefined ? { familyGroupId: optStr(body.familyGroupId, 40) } : {}),
+      ...(body.studentType !== undefined
+        ? { studentType: String(body.studentType).toUpperCase() }
+        : {}),
       ...(body.fatherName !== undefined ? { fatherName: optStr(body.fatherName, 100) } : {}),
       ...(normalizedFatherPhone !== undefined ? { fatherPhone: normalizedFatherPhone } : {}),
       ...(body.fatherOccupation !== undefined ? { fatherOccupation: optStr(body.fatherOccupation, 100) } : {}),
@@ -202,7 +210,42 @@ export async function PATCH(
       "STUDENT_UPDATED",
       "StudentProfile",
       id,
-      `Updated student profile ${existing.admissionNo}`
+      `Updated student profile ${existing.admissionNo} (${updated.user.name})`,
+      {
+        operation: "UPDATE",
+        before: {
+          name: existing.user.name,
+          phone: existing.user.phone,
+          classroomId: existing.classroomId,
+          transportRouteId: existing.transportRouteId,
+          enrollmentStatus: existing.enrollmentStatus,
+          rollNumber: existing.rollNumber,
+          studentType: existing.studentType,
+          familyGroupId: existing.familyGroupId,
+          siblingDiscount: existing.siblingDiscount,
+          rteQuota: existing.rteQuota,
+          fatherName: existing.fatherName,
+          guardianPhone: existing.guardianPhone,
+          category: existing.category,
+          address: existing.address,
+        },
+        after: {
+          name: updated.user.name,
+          phone: updated.user.phone,
+          classroomId: updated.classroomId,
+          transportRouteId: updated.transportRouteId,
+          enrollmentStatus: updated.enrollmentStatus,
+          rollNumber: updated.rollNumber,
+          studentType: updated.studentType,
+          familyGroupId: updated.familyGroupId,
+          siblingDiscount: updated.siblingDiscount,
+          rteQuota: updated.rteQuota,
+          fatherName: updated.fatherName,
+          guardianPhone: updated.guardianPhone,
+          category: updated.category,
+          address: updated.address,
+        },
+      }
     );
 
     return jsonOk({ student: updated });

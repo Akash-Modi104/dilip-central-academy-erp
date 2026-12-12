@@ -101,6 +101,14 @@ export async function POST(request: NextRequest) {
           availableCopies: rawCopies,
         },
       });
+      await recordAudit(
+        session,
+        "BOOK_ADDED",
+        "LibraryBook",
+        book.id,
+        `Added book "${book.title}" (${book.accessionNo}, ${rawCopies} copies) by ${author}.`,
+        { operation: "CREATE", after: { accessionNo: book.accessionNo, title, author, category: book.category, totalCopies: rawCopies } }
+      );
       return jsonOk({ book }, 201);
     }
 
@@ -216,6 +224,15 @@ export async function POST(request: NextRequest) {
           });
         }
       });
+
+      await recordAudit(
+        session,
+        "BOOK_RETURNED",
+        "LibraryIssue",
+        issueId,
+        `Returned "${issue.book.title}" (${issue.book.accessionNo})${fine > 0 ? ` with ₹${fine} late fine (${lateDays}d)` : ""}.`,
+        { operation: "UPDATE", before: { status: issue.status }, after: { status: "RETURNED", returnDate: today, fineAmount: fine } }
+      );
 
       return jsonOk({ ok: true, fine });
     }

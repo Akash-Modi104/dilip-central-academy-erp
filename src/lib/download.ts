@@ -2253,3 +2253,114 @@ export async function downloadNoticePdf(opts: {
 
   doc.save(`Circular_${opts.title.slice(0, 28).replace(/[^A-Za-z0-9]+/g, "_")}.pdf`);
 }
+
+export async function downloadFamilyReceiptPdf(opts: {
+  schoolName: string;
+  udiseCode?: string;
+  familyBatchNo: string;
+  fatherName?: string | null;
+  primaryStudent: string;
+  method: string;
+  reference?: string | null;
+  paidAt: string;
+  totalAmount: number;
+  advanceCredited?: number;
+  lines: Array<{
+    studentName: string;
+    admissionNo: string;
+    className: string;
+    invoiceNo: string;
+    title: string;
+    applied: number;
+    receiptNo: string;
+  }>;
+}) {
+  const [crest, sigs] = await Promise.all([getCrestAsset(), getSignatures()]);
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const pageW = doc.internal.pageSize.getWidth();
+
+  doc.setFillColor(...MAROON);
+  doc.rect(0, 0, pageW, 33, "F");
+  doc.setFillColor(...GOLD_BRIGHT);
+  doc.rect(0, 33, pageW, 1.4, "F");
+  drawCrestBadge(doc, crest, 12, 6, 21, true);
+
+  const textX = crest ? 38 : 14;
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14.5);
+  doc.text(opts.schoolName.toUpperCase(), textX, 13);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.2);
+  doc.setTextColor(253, 232, 238);
+  doc.text(`UDISE: ${opts.udiseCode || "20241204507"} · Official Consolidated Family Fee Receipt`, textX, 19);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10.5);
+  doc.setTextColor(...GOLD_TEXT);
+  doc.text(`CONSOLIDATED FAMILY RECEIPT · ${opts.familyBatchNo}`, textX, 27);
+
+  let y = 42;
+  doc.setTextColor(...SLATE_INK);
+  doc.setFontSize(9.5);
+  doc.setFont("helvetica", "bold");
+  doc.text(`Guardian / Father: ${opts.fatherName || opts.primaryStudent}`, 14, y);
+  doc.text(`Date: ${formatDate(opts.paidAt)}`, pageW - 14, y, { align: "right" });
+  y += 5.5;
+  doc.setFont("helvetica", "normal");
+  doc.text(`Payment Mode: ${opts.method}${opts.reference ? ` · Ref: ${opts.reference}` : ""}`, 14, y);
+  doc.text(`Total Collected: Rs. ${opts.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`, pageW - 14, y, { align: "right" });
+  y += 8;
+
+  // Table header
+  doc.setFillColor(...CREAM);
+  doc.rect(14, y, pageW - 28, 8, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MAROON_DARK);
+  doc.text("Student & Class", 16, y + 5.2);
+  doc.text("Invoice & Particulars", 72, y + 5.2);
+  doc.text("Receipt No", 138, y + 5.2);
+  doc.text("Paid (Rs.)", pageW - 16, y + 5.2, { align: "right" });
+  y += 11;
+
+  doc.setFont("helvetica", "normal");
+  doc.setTextColor(...SLATE_INK);
+  for (const l of opts.lines) {
+    if (y > 260) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.text(`${l.studentName} (${l.className})`, 16, y, { maxWidth: 53 });
+    doc.text(`${l.invoiceNo} — ${l.title}`, 72, y, { maxWidth: 63 });
+    doc.text(l.receiptNo, 138, y);
+    doc.text(l.applied.toLocaleString("en-IN", { minimumFractionDigits: 2 }), pageW - 16, y, { align: "right" });
+    doc.setDrawColor(235, 225, 228);
+    doc.line(14, y + 3, pageW - 14, y + 3);
+    y += 7.5;
+  }
+
+  if (opts.advanceCredited && opts.advanceCredited > 0) {
+    y += 2;
+    doc.setFont("helvetica", "italic");
+    doc.text(`Excess Carried to Advance Wallet: Rs. ${opts.advanceCredited.toFixed(2)}`, 16, y);
+    y += 6;
+  }
+
+  y += 4;
+  doc.setFillColor(...MAROON);
+  doc.rect(14, y, pageW - 28, 9, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(255, 255, 255);
+  doc.text("TOTAL HOUSEHOLD AMOUNT RECEIVED", 18, y + 6);
+  doc.text(`Rs. ${opts.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`, pageW - 18, y + 6, { align: "right" });
+
+  drawSignatureAboveLine(doc, sigs.accountantSignature, pageW - 58, y + 34, 38, 12);
+  doc.setDrawColor(...BORDER_ROSE);
+  doc.line(pageW - 64, y + 34, pageW - 14, y + 34);
+  doc.setTextColor(...SLATE_MUTED);
+  doc.setFontSize(8.5);
+  doc.text("Authorised Cashier / Accountant", pageW - 14, y + 39, { align: "right" });
+
+  doc.save(`Family_Receipt_${opts.familyBatchNo}.pdf`);
+}

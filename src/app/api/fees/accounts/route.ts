@@ -709,7 +709,13 @@ async function POST_(request: NextRequest) {
       const depositNo = nextSeriesNo(existing.map((e) => e.depositNo), `DEP-${docYear()}-`);
       const dep = await prisma.$transaction(async (tx) => {
         const pays = await tx.payment.findMany({
-          where: { ...COUNTED_PAYMENT, method: { in: ["CASH", "CHEQUE", "DD"] }, depositId: null, paidAt: { lte: dayEnd(uptoDate) } },
+          where: {
+            ...COUNTED_PAYMENT,
+            method: { in: ["CASH", "CHEQUE", "DD"] },
+            depositId: null,
+            paidAt: { lte: dayEnd(uptoDate) },
+            OR: [{ pdcDate: null }, { pdcDate: { lte: uptoDate } }],
+          },
           select: { id: true, method: true, amount: true, advanceCredited: true },
         });
         if (pays.length === 0) return null;

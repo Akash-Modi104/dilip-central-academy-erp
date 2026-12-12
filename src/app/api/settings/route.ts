@@ -280,6 +280,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "update_school_config") {
+      const beforeCfg = await prisma.schoolConfig.findUnique({ where: { id: "default" } });
       const schoolName = String(body.schoolName || "").trim().slice(0, 120);
       if (!schoolName) return jsonError("School name cannot be blank.", 400);
       const parsedFine =
@@ -315,7 +316,12 @@ export async function POST(request: NextRequest) {
         "SCHOOL_CONFIG_UPDATED",
         "SchoolConfig",
         "default",
-        `Updated school details (${config.schoolName}, Session ${config.academicSession}).`
+        `Updated school details (${config.schoolName}, Session ${config.academicSession}).`,
+        {
+          operation: "UPDATE",
+          before: beforeCfg ? { ...beforeCfg } as Record<string, unknown> : null,
+          after: { ...config } as Record<string, unknown>,
+        }
       );
       return jsonOk({ schoolConfig: config });
     }
@@ -326,9 +332,33 @@ export async function POST(request: NextRequest) {
         const n = Number(v);
         return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
       };
+      const beforeCfg = await prisma.schoolConfig.findUnique({ where: { id: "default" } });
+      const lateFineMode = body.lateFineMode === "SLAB" ? "SLAB" : "FLAT";
+      let lateFineSlabsJson = beforeCfg?.lateFineSlabsJson || "[]";
+      if (body.lateFineSlabsJson !== undefined) {
+        const rawArr = typeof body.lateFineSlabsJson === "string"
+          ? JSON.parse(body.lateFineSlabsJson)
+          : body.lateFineSlabsJson;
+        if (!Array.isArray(rawArr)) {
+          return jsonError("Late fine slabs must be a JSON array.", 400);
+        }
+        const cleaned = rawArr.map((s) => ({
+          fromDay: Math.max(1, Math.round(Number(s?.fromDay) || 1)),
+          toDay: Math.max(1, Math.round(Number(s?.toDay) || 365)),
+          type: s?.type === "PER_DAY" ? "PER_DAY" : "FIXED",
+          amount: Math.min(100000, Math.max(0, Math.round((Number(s?.amount) || 0) * 100) / 100)),
+        })).filter((s) => s.toDay >= s.fromDay && s.amount >= 0);
+        if (lateFineMode === "SLAB" && cleaned.length === 0) {
+          return jsonError("Add at least one valid late fine slab.", 400);
+        }
+        lateFineSlabsJson = JSON.stringify(cleaned);
+      }
+
       const config = await prisma.schoolConfig.update({
         where: { id: "default" },
         data: {
+          lateFineMode,
+          lateFineSlabsJson,
           lateFinePerDay: num(body.lateFinePerDay, 0, 10000, 20),
           lateFineCap: num(body.lateFineCap, 0, 100000, 500),
           graceDays: Math.round(num(body.graceDays, 0, 60, 0)),
@@ -341,9 +371,39 @@ export async function POST(request: NextRequest) {
           autoReminderDaysBefore: Math.round(num(body.autoReminderDaysBefore, 0, 30, 3)),
         },
       });
-      await recordAudit(session, "FEE_RULES_UPDATED", "SchoolConfig", "default",
-        `Fee rules: fine Rs.${config.lateFinePerDay}/day (cap Rs.${config.lateFineCap}, grace ${config.graceDays}d), approval above Rs.${config.concessionApprovalLimit}; ` +
-        `auto invoices ${config.autoInvoiceEnabled ? `ON (day ${config.autoInvoiceDay})` : "OFF"}, auto late fines ${config.autoLateFineEnabled ? "ON" : "OFF"}, auto reminders ${config.autoReminderEnabled ? `ON (${config.autoReminderDaysBefore}d before)` : "OFF"}.`);
+      await recordAudit(
+        session,
+        "FEE_RULES_UPDATED",
+        "SchoolConfig",
+        "default",
+        `Fee rules (${config.lateFineMode}): fine Rs.${config.lateFinePerDay}/day (cap Rs.${config.lateFineCap}, grace ${config.graceDays}d), approval above Rs.${config.concessionApprovalLimit}; ` +
+          `auto invoices ${config.autoInvoiceEnabled ? `ON (day ${config.autoInvoiceDay})` : "OFF"}, auto late fines ${config.autoLateFineEnabled ? "ON" : "OFF"}, auto reminders ${config.autoReminderEnabled ? `ON (${config.autoReminderDaysBefore}d before)` : "OFF"}.`,
+        {
+          operation: "UPDATE",
+          before: beforeCfg ? {
+            lateFineMode: beforeCfg.lateFineMode,
+            lateFinePerDay: beforeCfg.lateFinePerDay,
+            lateFineCap: beforeCfg.lateFineCap,
+            graceDays: beforeCfg.graceDays,
+            concessionApprovalLimit: beforeCfg.concessionApprovalLimit,
+            accountantExpenseLimit: beforeCfg.accountantExpenseLimit,
+            autoInvoiceEnabled: beforeCfg.autoInvoiceEnabled,
+            autoLateFineEnabled: beforeCfg.autoLateFineEnabled,
+            autoReminderEnabled: beforeCfg.autoReminderEnabled,
+          } : null,
+          after: {
+            lateFineMode: config.lateFineMode,
+            lateFinePerDay: config.lateFinePerDay,
+            lateFineCap: config.lateFineCap,
+            graceDays: config.graceDays,
+            concessionApprovalLimit: config.concessionApprovalLimit,
+            accountantExpenseLimit: config.accountantExpenseLimit,
+            autoInvoiceEnabled: config.autoInvoiceEnabled,
+            autoLateFineEnabled: config.autoLateFineEnabled,
+            autoReminderEnabled: config.autoReminderEnabled,
+          },
+        }
+      );
       return jsonOk({ schoolConfig: config });
     }
 

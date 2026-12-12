@@ -88,8 +88,18 @@ export async function POST(request: NextRequest) {
         data: { transportRouteId },
         include: { transportRoute: true },
       });
-      await recordAudit(session, "TRANSPORT_ASSIGNED", "StudentProfile", studentId,
-        `${stu.user.name}: ${stu.transportRoute?.routeCode || "No bus"} -> ${updated.transportRoute?.routeCode || "No bus"}`);
+      await recordAudit(
+        session,
+        "TRANSPORT_ASSIGNED",
+        "StudentProfile",
+        studentId,
+        `${stu.user.name}: ${stu.transportRoute?.routeCode || "No bus"} -> ${updated.transportRoute?.routeCode || "No bus"}`,
+        {
+          operation: "UPDATE",
+          before: { transportRouteId: stu.transportRoute?.routeCode || null },
+          after: { transportRouteId: updated.transportRoute?.routeCode || null },
+        }
+      );
       return jsonOk({ ok: true });
     }
 
@@ -186,6 +196,14 @@ export async function POST(request: NextRequest) {
         capacity,
       },
     });
+    await recordAudit(
+      session,
+      "TRANSPORT_ROUTE_CREATED",
+      "TransportRoute",
+      route.id,
+      `Added bus route ${routeCode} (${routeName}, ₹${monthlyFee}/mo, ${capacity} seats).`,
+      { operation: "CREATE", after: { routeCode, routeName, vehicleNumber, monthlyFee, capacity } }
+    );
 
     return jsonOk({ route }, 201);
   } catch (err) {

@@ -232,6 +232,14 @@ export async function POST(request: NextRequest) {
           teacher: { include: { user: { select: { name: true } } } },
         },
       });
+      await recordAudit(
+        session,
+        "LEAVE_REQUESTED",
+        "StaffLeave",
+        leave.id,
+        `Leave requested for ${leave.teacher.user.name} (${leaveType}: ${startDate} to ${endDate}): ${reason}`,
+        { operation: "CREATE", after: { leaveType, startDate, endDate, status: "PENDING" } }
+      );
       return jsonOk({ leave }, 201);
     }
 

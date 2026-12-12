@@ -188,7 +188,6 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "exams", null, `${request.method} /api/exams${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
@@ -213,6 +212,14 @@ export async function POST(request: NextRequest) {
         where: { id: examId },
         data: { status },
       });
+      await recordAudit(
+        session,
+        "EXAM_STATUS_UPDATED",
+        "Exam",
+        exam.id,
+        `Updated exam "${exam.title}" status: ${existing.status} → ${status}.`,
+        { operation: "UPDATE", before: { status: existing.status }, after: { status } }
+      );
       return jsonOk({ exam });
     }
 
@@ -266,6 +273,14 @@ export async function POST(request: NextRequest) {
       },
       include: { classroom: true, subject: true },
     });
+    await recordAudit(
+      session,
+      "EXAM_SCHEDULED",
+      "Exam",
+      exam.id,
+      `Scheduled exam "${title}" (${term}) for ${exam.classroom.name} / ${exam.subject.name} on ${examDate}.`,
+      { operation: "CREATE", after: { title, term, boardPattern, examDate, maxMarks, passingMarks } }
+    );
 
     return jsonOk({ exam }, 201);
   } catch (err) {
@@ -279,7 +294,6 @@ export async function DELETE(request: NextRequest) {
   if (csrfErr) return csrfErr;
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "exams", null, `${request.method} /api/exams${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const id = request.nextUrl.searchParams.get("id") || "";
@@ -294,6 +308,14 @@ export async function DELETE(request: NextRequest) {
       if (!teaches) return jsonError("You can only delete exams for classes you teach.", 403);
     }
     await prisma.exam.delete({ where: { id } });
+    await recordAudit(
+      session,
+      "EXAM_DELETED",
+      "Exam",
+      id,
+      `Deleted exam "${existing.title}" (${existing.term}, ${existing.examDate}).`,
+      { operation: "DELETE", before: { title: existing.title, term: existing.term, examDate: existing.examDate } }
+    );
     return jsonOk({ ok: true });
   } catch (err) {
     console.error("DELETE /api/exams error:", err);

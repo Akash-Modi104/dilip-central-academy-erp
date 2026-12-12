@@ -1,12 +1,12 @@
 import { withLock } from "@/lib/lock";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { parseMoney, normalizeRef, isYearMonth, PAY_METHODS } from "@/lib/money";
+import { parseMoney, normalizeRef, isISODate, isYearMonth, PAY_METHODS } from "@/lib/money";
 import { docYear, lastInvoiceSeq, lastReceiptSeq } from "@/lib/sequence";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
-import { StaleInvoiceError, changeInvoicePaid, r2 } from "@/lib/fee-ledger";
+import { StaleInvoiceError, changeInvoicePaid, nextSeriesNo, r2 } from "@/lib/fee-ledger";
 
 async function POST_(request: NextRequest) {
   const { session, errorResponse } = await requireSession([
@@ -20,7 +20,9 @@ async function POST_(request: NextRequest) {
     if (bodyErr) return bodyErr;
 
     // Common checks for every way of collecting money
-    const collecting = !body.action || body.action === "collect_multiple" || body.action === "collect_multi_month";
+    const collecting = !body.action || body.action === "collect_multiple" || body.action === "collect_multi_month" || body.action === "collect_family";
+    let pdcDate: string | null = null;
+    let bankName: string | null = null;
     if (collecting) {
       const m = String(body.method || "").toUpperCase();
       if (!(PAY_METHODS as readonly string[]).includes(m)) {
@@ -35,6 +37,14 @@ async function POST_(request: NextRequest) {
           return jsonError("Cheque / DD number (min 3 chars) is mandatory for Cheque/DD payments.", 400);
         }
         body.chequeNo = chq;
+        if (body.pdcDate !== undefined && body.pdcDate !== null && String(body.pdcDate).trim() !== "") {
+          const d = String(body.pdcDate).trim();
+          if (!isISODate(d)) return jsonError("Post-dated cheque (PDC) maturity date must be YYYY-MM-DD.", 400);
+          pdcDate = d;
+        }
+        if (body.bankName) {
+          bankName = String(body.bankName).trim().slice(0, 80) || null;
+        }
       } else if (m !== "CASH" && (!body.reference || body.reference.length < 4)) {
         return jsonError("Enter the UPI / bank / card transaction reference (needed to stop the same payment being counted twice).", 400);
       }
@@ -332,6 +342,8 @@ async function POST_(request: NextRequest) {
                   : `${method}-${Date.now().toString().slice(-5)}-${idx + 1}`,
                 chequeNo,
                 chequeStatus: method === "CHEQUE" || method === "DD" ? "PENDING" : null,
+                pdcDate,
+                bankName,
                 recordedById: session.id,
               },
             });
@@ -408,6 +420,8 @@ async function POST_(request: NextRequest) {
                   : `${method}-${Date.now().toString().slice(-5)}-${idx + 1}`,
                 chequeNo,
                 chequeStatus: method === "CHEQUE" || method === "DD" ? "PENDING" : null,
+                pdcDate,
+                bankName,
                 recordedById: session.id,
               },
             });
@@ -453,6 +467,144 @@ async function POST_(request: NextRequest) {
         },
         201
       );
+    }
+
+    // Family / Multi-Sibling Consolidated Checkout: ONE combined transaction across household siblings
+    if (body.action === "collect_family") {
+      const primaryStudentId = String(body.studentId || "");
+      const invoiceIds = Array.isArray(body.invoiceIds) ? Array.from(new Set(body.invoiceIds.map(String))).filter(Boolean) : [];
+      const method = String(body.method || "UPI");
+      const reference = body.reference ? String(body.reference).trim() : null;
+      const chequeNo = body.chequeNo ? String(body.chequeNo).trim() : null;
+      const amount = Number(body.amount);
+      const creditExcessToAdvance = Boolean(body.creditExcessToAdvance);
+
+      if (!primaryStudentId || invoiceIds.length === 0 || !Number.isFinite(amount) || amount <= 0) {
+        return jsonError("Primary student, selected sibling invoices, and positive payment amount are required.", 400);
+      }
+      if (reference) {
+        const dupRef = await prisma.payment.findFirst({
+          where: {
+            AND: [
+              { OR: [{ reference }, { reference: { startsWith: `${reference}-` } }] },
+              { OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }] },
+              { status: "ACTIVE" },
+            ],
+          },
+        });
+        if (dupRef) {
+          return jsonError(`Duplicate transaction reference "${reference}" already recorded on receipt ${dupRef.receiptNo}.`, 409);
+        }
+      }
+
+      const primary = await prisma.studentProfile.findUnique({
+        where: { id: primaryStudentId },
+        include: { user: { select: { name: true } } },
+      });
+      if (!primary) return jsonError("Primary student not found.", 404);
+
+      const sibOr: Array<Record<string, unknown>> = [{ id: primaryStudentId }];
+      if (primary.familyGroupId) sibOr.push({ familyGroupId: primary.familyGroupId });
+      if (primary.guardianPhone && primary.fatherName) {
+        sibOr.push({ AND: [{ guardianPhone: primary.guardianPhone }, { fatherName: primary.fatherName }] });
+      }
+      const allowedStudents = await prisma.studentProfile.findMany({
+        where: { OR: sibOr },
+        select: { id: true },
+      });
+      const allowedIds = new Set(allowedStudents.map((s) => s.id));
+
+      const invoices = await prisma.invoice.findMany({
+        where: {
+          id: { in: invoiceIds },
+          studentId: { in: Array.from(allowedIds) },
+          status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] },
+        },
+        include: { student: { include: { user: { select: { name: true } }, classroom: { select: { name: true } } } } },
+        orderBy: { dueDate: "asc" },
+      });
+      if (invoices.length === 0) {
+        return jsonError("No eligible unpaid sibling invoices found for this family.", 400);
+      }
+
+      const totalRemaining = r2(invoices.reduce((s, inv) => s + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount), 0));
+      if (!creditExcessToAdvance && amount > totalRemaining + 0.01) {
+        return jsonError(`Amount Rs.${amount} exceeds selected family balance Rs.${totalRemaining}.`, 400);
+      }
+
+      const batchPrefix = `FAM-${docYear()}-`;
+      const res = await prisma.$transaction(async (tx) => {
+        const existingBatches = await tx.payment.findMany({
+          where: { familyBatchNo: { startsWith: batchPrefix } },
+          select: { familyBatchNo: true },
+        });
+        const familyBatchNo = nextSeriesNo(existingBatches.map((b) => b.familyBatchNo || "").filter(Boolean), batchPrefix);
+        let budget = amount;
+        let payCount = await lastReceiptSeq(tx);
+        const createdPayments = [];
+        const lineBreakdown: Array<{ studentName: string; admissionNo: string; className: string; invoiceNo: string; title: string; applied: number; receiptNo: string }> = [];
+
+        for (let i = 0; i < invoices.length; i++) {
+          if (budget <= 0) break;
+          const meta = invoices[i];
+          const inv = await tx.invoice.findUniqueOrThrow({ where: { id: meta.id } });
+          const rem = Math.max(0, invoiceNetPayable(inv) - inv.paidAmount);
+          if (rem <= 0) continue;
+          const applyAmt = r2(Math.min(budget, rem));
+          budget = r2(budget - applyAmt);
+          payCount++;
+          const receiptNo = `RCPT-${docYear()}-${payCount}`;
+          const p = await tx.payment.create({
+            data: {
+              receiptNo,
+              invoiceId: inv.id,
+              amount: applyAmt,
+              method,
+              reference: reference
+                ? `${reference}${invoices.length > 1 ? `-${i + 1}` : ""}`
+                : `${method}-${Date.now().toString().slice(-6)}-${i + 1}`,
+              chequeNo,
+              chequeStatus: method === "CHEQUE" || method === "DD" ? "PENDING" : null,
+              pdcDate,
+              bankName,
+              familyBatchNo,
+              recordedById: session.id,
+            },
+          });
+          await changeInvoicePaid(tx, inv, applyAmt);
+          createdPayments.push(p);
+          lineBreakdown.push({
+            studentName: meta.student.user.name,
+            admissionNo: meta.student.admissionNo,
+            className: meta.student.classroom?.name || "—",
+            invoiceNo: meta.invoiceNo,
+            title: meta.title,
+            applied: applyAmt,
+            receiptNo,
+          });
+        }
+
+        if (budget > 0 && creditExcessToAdvance) {
+          await tx.studentProfile.update({
+            where: { id: primaryStudentId },
+            data: { advanceCredit: { increment: budget } },
+          });
+          const last = createdPayments[createdPayments.length - 1];
+          if (last) {
+            await tx.payment.update({ where: { id: last.id }, data: { advanceCredited: budget } });
+          }
+        }
+        return { familyBatchNo, createdPayments, lineBreakdown, excessCredited: budget };
+      });
+
+      await recordAudit(
+        session,
+        "FAMILY_PAYMENT_COLLECTED",
+        "Payment",
+        primaryStudentId,
+        `Family checkout ${res.familyBatchNo} for ${primary.user.name}'s household: Rs.${amount} across ${res.createdPayments.length} invoice(s) via ${method}.`
+      );
+      return jsonOk(res, 201);
     }
 
     // Quick Fee Counter: Collect ONE payment across MULTIPLE selected invoices for a student
@@ -544,6 +696,8 @@ async function POST_(request: NextRequest) {
                 : `${method}-${Date.now().toString().slice(-6)}-${i + 1}`,
               chequeNo,
               chequeStatus: method === "CHEQUE" || method === "DD" ? "PENDING" : null,
+              pdcDate,
+              bankName,
               recordedById: session.id,
             },
           });
@@ -656,6 +810,8 @@ async function POST_(request: NextRequest) {
           reference: reference || `${method}-${Date.now().toString().slice(-6)}`,
           chequeNo,
           chequeStatus: method === "CHEQUE" || method === "DD" ? "PENDING" : null,
+          pdcDate,
+          bankName,
           recordedById: session.id,
         },
       });

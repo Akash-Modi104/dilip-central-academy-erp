@@ -155,6 +155,7 @@ snapshot_dir="$(runuser -u "$service_user" -- mktemp -d "$backup_dir/pre-deploy/
 runuser -u "$service_user" -- bash -eu -c 'umask 077; source "$1"; sqlite_backup "$2" "$3"' \
   bash "$release/scripts/sqlite-backup.sh" "$db_file" "$snapshot_dir/database.sqlite"
 runuser -u "$service_user" -- sqlite3 -batch -bail "$db_file" ".timeout 15000" ".read '$migration'"
+runuser -u "$service_user" -- "$node_bin/node" "$release/scripts/apply-db-updates.mjs" "$db_file"
 
 cat > "$staging/service.conf" <<UNIT
 [Service]

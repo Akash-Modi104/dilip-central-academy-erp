@@ -16,13 +16,59 @@ function daysBetween(a: string, b: string): number {
   return Math.floor((new Date(b).getTime() - new Date(a).getTime()) / 86400000);
 }
 
-/** Late fines: Rs/day after the grace period, capped; never touches invoices whose fine was waived. */
-export async function runLateFines(): Promise<{ checked: number; updated: number; finePerDay: number }> {
+export interface LateFineSlab {
+  fromDay: number;
+  toDay: number;
+  type: "FIXED" | "PER_DAY";
+  amount: number;
+}
+
+export function parseLateFineSlabs(raw: string | null | undefined): LateFineSlab[] {
+  try {
+    const arr = JSON.parse(String(raw || "[]"));
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map((s) => ({
+        fromDay: Math.max(1, Math.round(Number(s?.fromDay) || 1)),
+        toDay: Math.max(1, Math.round(Number(s?.toDay) || 365)),
+        type: (s?.type === "PER_DAY" ? "PER_DAY" : "FIXED") as "FIXED" | "PER_DAY",
+        amount: Math.max(0, r2(Number(s?.amount) || 0)),
+      }))
+      .filter((s) => s.toDay >= s.fromDay && s.amount > 0)
+      .sort((a, b) => a.fromDay - b.fromDay);
+  } catch {
+    return [];
+  }
+}
+
+export function computeLateFineAmount(
+  daysLate: number,
+  cfg: { lateFineMode?: string | null; lateFinePerDay?: number; lateFineCap?: number; lateFineSlabsJson?: string | null }
+): number {
+  if (daysLate <= 0) return 0;
+  const cap = cfg.lateFineCap ?? 500;
+  if (cfg.lateFineMode === "SLAB") {
+    const slabs = parseLateFineSlabs(cfg.lateFineSlabsJson);
+    if (slabs.length > 0) {
+      let fine = 0;
+      const matched = slabs.find((s) => daysLate >= s.fromDay && daysLate <= s.toDay) || slabs[slabs.length - 1];
+      if (daysLate >= matched.fromDay) {
+        fine = matched.type === "PER_DAY" ? daysLate * matched.amount : matched.amount;
+      }
+      return r2(Math.min(cap, fine));
+    }
+  }
+  const perDay = cfg.lateFinePerDay ?? 20;
+  return r2(Math.min(cap, daysLate * perDay));
+}
+
+/** Late fines: Rs/day or slab-based after the grace period, capped; never touches invoices whose fine was waived. */
+export async function runLateFines(): Promise<{ checked: number; updated: number; finePerDay: number; mode: string }> {
   const today = todayISO();
   const cfg = await prisma.schoolConfig.findUnique({ where: { id: "default" } });
   const finePerDay = cfg?.lateFinePerDay ?? 20;
-  const cap = cfg?.lateFineCap ?? 500;
   const grace = cfg?.graceDays ?? 0;
+  const mode = cfg?.lateFineMode === "SLAB" ? "SLAB" : "FLAT";
   const overdue = await prisma.invoice.findMany({
     where: { dueDate: { lt: today }, fineWaived: false, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
   });
@@ -31,7 +77,7 @@ export async function runLateFines(): Promise<{ checked: number; updated: number
     if (invoiceNetPayable(inv) - inv.paidAmount <= 0.005) continue;
     const daysLate = daysBetween(inv.dueDate, today) - grace;
     if (daysLate <= 0) continue;
-    const fine = r2(Math.min(cap, daysLate * finePerDay));
+    const fine = computeLateFineAmount(daysLate, cfg || {});
     if (fine <= inv.lateFine) continue;
     // conditional update: skips this invoice if a payment or waiver changed it meanwhile
     const res = await prisma.invoice.updateMany({
@@ -40,7 +86,7 @@ export async function runLateFines(): Promise<{ checked: number; updated: number
     });
     updated += res.count;
   }
-  return { checked: overdue.length, updated, finePerDay };
+  return { checked: overdue.length, updated, finePerDay, mode };
 }
 
 /** Monthly invoices from the MONTHLY fee structures (per grade) + tagged bus fee. Skips anyone already billed. */
@@ -56,7 +102,7 @@ export async function runMonthlyInvoices(billingMonth: string): Promise<{ create
   });
   const billed = new Set(already.map((a) => a.studentId));
 
-  type Row = { stu: (typeof students)[number]; heads: { head: string; category: string; amount: number }[]; dueDay: number };
+  type Row = { stu: (typeof students)[number]; heads: { head: string; category: string; amount: number; gstRate: number; gstAmount: number }[]; dueDay: number };
   const rows: Row[] = [];
   let alreadyBilled = 0;
   let noFeeStructure = 0;
@@ -67,19 +113,27 @@ export async function runMonthlyInvoices(billingMonth: string): Promise<{ create
       continue;
     }
     const grade = stu.classroom!.gradeLevel;
-    const gradeStructs = structures.filter((f) => f.gradeLevel === grade);
-    const mine = gradeStructs.length > 0 ? gradeStructs : structures.filter((f) => f.gradeLevel.toLowerCase() === "all");
+    const stType = stu.studentType || "EXISTING";
+    const typeMatch = (f: (typeof structures)[number]) => !f.applicableTo || f.applicableTo === "ALL" || f.applicableTo === stType;
+    const gradeStructs = structures.filter((f) => f.gradeLevel === grade && typeMatch(f));
+    const mine = gradeStructs.length > 0 ? gradeStructs : structures.filter((f) => f.gradeLevel.toLowerCase() === "all" && typeMatch(f));
     if (mine.length === 0) {
       noFeeStructure++;
       missing.add(grade);
       continue;
     }
-    const heads = mine.map((f) => ({ head: `${monthLabel(billingMonth)} ${f.title}`, category: f.category, amount: f.amount }));
+    const heads = mine.map((f) => {
+      const gstRate = f.gstRate || 0;
+      const gstAmount = gstRate > 0 ? r2((f.amount * gstRate) / 100) : 0;
+      return { head: `${monthLabel(billingMonth)} ${f.title}`, category: f.category, amount: r2(f.amount + gstAmount), gstRate, gstAmount };
+    });
     if (stu.transportRoute && mine.some((f) => f.includeTransport)) {
       heads.push({
         head: `${monthLabel(billingMonth)} Transport — ${stu.transportRoute.routeCode}`,
         category: "TRANSPORT",
         amount: stu.transportRoute.monthlyFee,
+        gstRate: 0,
+        gstAmount: 0,
       });
     }
     rows.push({ stu, heads, dueDay: Math.min(28, Math.max(1, mine[0].dueDay || 10)) });

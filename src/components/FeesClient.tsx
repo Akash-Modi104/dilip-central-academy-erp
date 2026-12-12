@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { QuickCollect } from "./QuickCollect";
+import { EnterpriseFeeSuite } from "./EnterpriseFeeSuite";
 import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
@@ -114,6 +115,8 @@ interface FeeStructure {
   frequency: string;
   includeTransport: boolean;
   dueDay: number;
+  applicableTo?: string;
+  gstRate?: number;
 }
 
 interface StudentOption {
@@ -201,6 +204,7 @@ type TabKey =
   | "invoices"
   | "monthly_card"
   | "structures"
+  | "enterprise"
   | "cashier"
   | "reminders";
 
@@ -354,6 +358,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
     transportMonths: 1,
     discount: 0,
     applyAdvanceCredit: true,
+    payerType: "PARENT" as "PARENT" | "SPONSOR",
+    sponsorName: "",
     items: [{ head: "Monthly Tuition Fee", category: "TUITION", amount: 1500 }],
   });
 
@@ -365,6 +371,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
     frequency: "MONTHLY",
     includeTransport: true,
     dueDay: 10,
+    applicableTo: "ALL",
+    gstRate: 0,
   });
 
   const [expenseForm, setExpenseForm] = useState({
@@ -1190,6 +1198,9 @@ export function FeesClient({ user }: { user: SessionUser }) {
             { id: "invoices", label: "Invoices & Receipts" },
             { id: "monthly_card", label: "Apr–Mar Fee Card" },
             { id: "structures", label: `Fee Structures (${feeStructures.length})` },
+            ...(user.role === "ADMIN" || user.role === "ACCOUNTANT"
+              ? [{ id: "enterprise" as TabKey, label: "Caution, Store, PDC & Family" }]
+              : []),
             { id: "cashier", label: "Analytics, Cash & Expenses" },
             { id: "reminders", label: `Reminder Log (${reminders.length})` },
           ] as Array<{ id: TabKey; label: string }>
@@ -2077,6 +2088,14 @@ export function FeesClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
+      {tab === "enterprise" && (
+        <EnterpriseFeeSuite
+          schoolName={schoolConfig.schoolName}
+          userRole={user.role}
+          onChanged={() => void load()}
+        />
+      )}
+
       {/* TAB 3: FEE STRUCTURES */}
       {tab === "structures" && (
         <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -2102,6 +2121,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
                   frequency: "MONTHLY",
                   includeTransport: true,
                   dueDay: 10,
+                  applicableTo: "ALL",
+                  gstRate: 0,
                 });
                 setShowStructureModal(true);
               }}
@@ -2133,6 +2154,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
                             frequency: fs.frequency,
                             includeTransport: fs.includeTransport,
                             dueDay: fs.dueDay,
+                            applicableTo: fs.applicableTo || "ALL",
+                            gstRate: fs.gstRate || 0,
                           });
                           setShowStructureModal(true);
                         }}
@@ -2166,6 +2189,12 @@ export function FeesClient({ user }: { user: SessionUser }) {
                   </h3>
                   <div className="mt-1 text-xl font-bold text-indigo-700">
                     {formatCurrency(fs.amount)}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {fs.applicableTo && fs.applicableTo !== "ALL" && (
+                      <Badge variant="amber">{fs.applicableTo.replace(/_/g, " ")}</Badge>
+                    )}
+                    {(fs.gstRate || 0) > 0 && <Badge>+{fs.gstRate}% GST</Badge>}
                   </div>
                   {fs.includeTransport && (
                     <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
@@ -3404,6 +3433,45 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 )}
               </div>
 
+              {!bulkMode && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Bill Payer Type
+                    </label>
+                    <select
+                      value={invoiceForm.payerType}
+                      onChange={(e) =>
+                        setInvoiceForm({
+                          ...invoiceForm,
+                          payerType: e.target.value as "PARENT" | "SPONSOR",
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                    >
+                      <option value="PARENT">Parent / Guardian</option>
+                      <option value="SPONSOR">External Sponsor / Scholarship</option>
+                    </select>
+                  </div>
+                  {invoiceForm.payerType === "SPONSOR" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Sponsor / Funder Name *
+                      </label>
+                      <input
+                        required
+                        placeholder="e.g. e-Kalyan / Tata Trust"
+                        value={invoiceForm.sponsorName}
+                        onChange={(e) =>
+                          setInvoiceForm({ ...invoiceForm, sponsorName: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
                 type="submit"
                 className="w-full rounded-lg bg-indigo-600 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700"
@@ -3479,21 +3547,59 @@ export function FeesClient({ user }: { user: SessionUser }) {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Billing Frequency *
+                  </label>
+                  <select
+                    value={structureForm.frequency}
+                    onChange={(e) =>
+                      setStructureForm({ ...structureForm, frequency: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="MONTHLY">MONTHLY</option>
+                    <option value="QUARTERLY">QUARTERLY</option>
+                    <option value="ANNUAL">ANNUAL</option>
+                    <option value="ONE_TIME">ONE_TIME</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    GST Rate
+                  </label>
+                  <select
+                    value={structureForm.gstRate}
+                    onChange={(e) =>
+                      setStructureForm({ ...structureForm, gstRate: Number(e.target.value) })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value={0}>0% (Exempt Education)</option>
+                    <option value={5}>5% GST</option>
+                    <option value={12}>12% GST</option>
+                    <option value={18}>18% GST</option>
+                  </select>
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Billing Frequency *
+                  Student Template Applicability
                 </label>
                 <select
-                  value={structureForm.frequency}
+                  value={structureForm.applicableTo}
                   onChange={(e) =>
-                    setStructureForm({ ...structureForm, frequency: e.target.value })
+                    setStructureForm({ ...structureForm, applicableTo: e.target.value })
                   }
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
-                  <option value="MONTHLY">MONTHLY</option>
-                  <option value="QUARTERLY">QUARTERLY</option>
-                  <option value="ANNUAL">ANNUAL</option>
-                  <option value="ONE_TIME">ONE_TIME</option>
+                  <option value="ALL">All Active Students</option>
+                  <option value="NEW_ADMISSION">New Admissions Only</option>
+                  <option value="EXISTING">Existing / Continuing Students Only</option>
+                  <option value="STAFF_WARD">Staff Ward Fee Template</option>
+                  <option value="DAY_SCHOLAR">Day Scholars Only</option>
+                  <option value="HOSTELLER">Hostellers Only</option>
                 </select>
               </div>
               <label className="flex items-center gap-2 text-xs text-slate-700">

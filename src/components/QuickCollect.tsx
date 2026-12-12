@@ -2,9 +2,10 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { Search, Printer, Download, Send, CheckCircle2, RotateCcw, Banknote, Smartphone, Landmark, CreditCard, Receipt } from "lucide-react";
+import { Search, Printer, Download, Send, CheckCircle2, RotateCcw, Banknote, Smartphone, Landmark, Receipt, Users, FileCheck2 } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/format";
 import {
+  downloadFamilyReceiptPdf,
   downloadFeeReceiptPdf,
   downloadThermalFeeReceiptPdf,
   printThermalFeeReceipt,
@@ -15,19 +16,29 @@ type Result = { id: string; name: string; admissionNo: string; className: string
 type Due = {
   id: string; invoiceNo: string; title: string; dueDate: string; status: string;
   amount: number; discount: number; lateFine: number; paid: number; balance: number;
+  studentId?: string; studentName?: string; className?: string; admissionNo?: string;
   items: { head: string; amount: number }[];
+};
+type SiblingInfo = {
+  id: string; name: string; admissionNo: string; className: string; wallet: number; totalDue: number; dues: Due[];
 };
 type StudentInfo = {
   id: string; name: string; admissionNo: string; rollNumber: string | null; className: string;
   fatherName: string | null; phone: string | null; bus: string | null; wallet: number; status: string;
+  familyGroupId?: string | null; studentType?: string; cautionHeldTotal?: number;
 };
-type Done = { receipts: { id: string; receiptNo: string; invoiceId: string; amount: number }[]; total: number; method: string; extra: number; at: string; cancelled?: boolean };
+type Done = {
+  receipts: { id: string; receiptNo: string; invoiceId: string; amount: number }[];
+  total: number; method: string; extra: number; at: string; cancelled?: boolean;
+  familyBatchNo?: string;
+  familyLines?: Array<{ studentName: string; admissionNo: string; className: string; invoiceNo: string; title: string; applied: number; receiptNo: string }>;
+};
 
 const MODES = [
   { id: "CASH", label: "Cash", icon: Banknote },
   { id: "UPI", label: "UPI / QR", icon: Smartphone },
   { id: "BANK_TRANSFER", label: "Bank transfer", icon: Landmark },
-  { id: "CARD", label: "Card", icon: CreditCard },
+  { id: "CHEQUE", label: "Cheque / PDC", icon: FileCheck2 },
 ];
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const today = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
@@ -45,10 +56,15 @@ export function QuickCollect({
   const [searching, setSearching] = useState(false);
   const [student, setStudent] = useState<StudentInfo | null>(null);
   const [dues, setDues] = useState<Due[]>([]);
+  const [siblings, setSiblings] = useState<SiblingInfo[]>([]);
+  const [includeSiblings, setIncludeSiblings] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [amount, setAmount] = useState<string>("");
   const [mode, setMode] = useState("CASH");
   const [reference, setReference] = useState("");
+  const [chequeNo, setChequeNo] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [pdcDate, setPdcDate] = useState("");
   const [keepExtra, setKeepExtra] = useState(true);
   const [qr, setQr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,13 +114,21 @@ export function QuickCollect({
     }
     setStudent(d.student);
     setDues(d.dues);
+    setSiblings(d.siblings || []);
+    setIncludeSiblings(false);
     setPicked(new Set(d.dues.map((x: Due) => x.id))); // everything due is ticked by default
     setAmount(d.totalDue > 0 ? String(d.totalDue) : "");
     setResults([]);
     setDone(null);
   }
 
-  const selectedTotal = useMemo(() => r2(dues.filter((d) => picked.has(d.id)).reduce((t, d) => t + d.balance, 0)), [dues, picked]);
+  const activeDues = useMemo(() => {
+    if (!includeSiblings || siblings.length === 0) return dues;
+    const primaryTagged = dues.map((d) => ({ ...d, studentName: student?.name, className: student?.className, admissionNo: student?.admissionNo }));
+    return [...primaryTagged, ...siblings.flatMap((s) => s.dues)];
+  }, [dues, siblings, includeSiblings, student]);
+
+  const selectedTotal = useMemo(() => r2(activeDues.filter((d) => picked.has(d.id)).reduce((t, d) => t + d.balance, 0)), [activeDues, picked]);
   const amt = Number(amount) || 0;
   const extra = r2(Math.max(0, amt - selectedTotal));
   const short = r2(Math.max(0, selectedTotal - amt));
@@ -123,16 +147,32 @@ export function QuickCollect({
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setPicked(next);
-    const total = r2(dues.filter((d) => next.has(d.id)).reduce((t, d) => t + d.balance, 0));
+    const total = r2(activeDues.filter((d) => next.has(d.id)).reduce((t, d) => t + d.balance, 0));
+    setAmount(total > 0 ? String(total) : "");
+  }
+
+  function toggleFamilyMode(nextOn: boolean) {
+    setIncludeSiblings(nextOn);
+    const pool = nextOn
+      ? [...dues, ...siblings.flatMap((s) => s.dues)]
+      : dues;
+    const allIds = new Set(pool.map((d) => d.id));
+    setPicked(allIds);
+    const total = r2(pool.reduce((t, d) => t + d.balance, 0));
     setAmount(total > 0 ? String(total) : "");
   }
 
   function reset() {
     setStudent(null);
     setDues([]);
+    setSiblings([]);
+    setIncludeSiblings(false);
     setPicked(new Set());
     setAmount("");
     setReference("");
+    setChequeNo("");
+    setBankName("");
+    setPdcDate("");
     setMode("CASH");
     setDone(null);
     setReview(false);
@@ -148,36 +188,41 @@ export function QuickCollect({
     if (picked.size === 0) return setError("Tick at least one due to collect.");
     if (amt <= 0) return setError("Enter the amount received.");
     if (extra > 0 && !keepExtra) return setError(`Amount is ₹${extra} more than the dues ticked. Lower it, or keep the extra as advance.`);
+    if (mode === "CHEQUE" && chequeNo.trim().length < 3) return setError("Enter Cheque / DD number (min 3 characters).");
     setReview(true);
   }
 
   // How the amount will be applied: oldest ticked dues first
   const allocation = useMemo(() => {
     let left = amt;
-    return dues
+    return activeDues
       .filter((d) => picked.has(d.id))
       .map((d) => {
         const pay = r2(Math.max(0, Math.min(left, d.balance)));
         left = r2(left - pay);
         return { ...d, pay, remaining: r2(d.balance - pay) };
       });
-  }, [dues, picked, amt]);
+  }, [activeDues, picked, amt]);
 
   // Step 2: save after the cashier confirms
   async function collect() {
     if (!student) return;
     setError("");
     setBusy(true);
+    const isFamily = includeSiblings && siblings.length > 0;
     const res = await fetch("/api/payments", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        action: "collect_multiple",
+        action: isFamily ? "collect_family" : "collect_multiple",
         studentId: student.id,
-        invoiceIds: dues.filter((d) => picked.has(d.id)).map((d) => d.id),
+        invoiceIds: activeDues.filter((d) => picked.has(d.id)).map((d) => d.id),
         amount: amt,
         method: mode,
         reference: reference.trim() || undefined,
+        chequeNo: mode === "CHEQUE" ? chequeNo.trim() : undefined,
+        bankName: mode === "CHEQUE" ? bankName.trim() || undefined : undefined,
+        pdcDate: mode === "CHEQUE" && pdcDate ? pdcDate : undefined,
         creditExcessToAdvance: keepExtra,
       }),
     });
@@ -194,6 +239,8 @@ export function QuickCollect({
       method: mode,
       extra: d.excessCredited || 0,
       at: new Date().toISOString(),
+      familyBatchNo: d.familyBatchNo,
+      familyLines: d.lineBreakdown,
     });
     onCollected?.();
   }
@@ -230,7 +277,7 @@ export function QuickCollect({
   function buildConsolidatedReceipt(): FeeReceiptPdfOptions | null {
     if (!done || !student) return null;
     const matched = done.receipts
-      .map((r) => ({ r, inv: dues.find((x) => x.id === r.invoiceId) }))
+      .map((r) => ({ r, inv: activeDues.find((x) => x.id === r.invoiceId) }))
       .filter((x): x is { r: Done["receipts"][number]; inv: Due } => Boolean(x.inv));
     if (matched.length === 0) return null;
 
@@ -349,7 +396,35 @@ export function QuickCollect({
         <p className="mt-1 text-sm text-slate-600">
           {student.name} · {student.className} · {MODES.find((m) => m.id === done.method)?.label}
         </p>
-        <p className="mt-1 font-mono text-xs text-indigo-700">{done.receipts.map((r) => r.receiptNo).join(" · ")}</p>
+        <p className="mt-1 font-mono text-xs text-indigo-700">
+          {done.familyBatchNo ? `Family Batch ${done.familyBatchNo} · ` : ""}
+          {done.receipts.map((r) => r.receiptNo).join(" · ")}
+        </p>
+        {done.familyBatchNo && done.familyLines && done.familyLines.length > 0 && (
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() =>
+                void downloadFamilyReceiptPdf({
+                  schoolName: school.schoolName,
+                  udiseCode: school.udiseCode,
+                  familyBatchNo: done.familyBatchNo!,
+                  fatherName: student.fatherName,
+                  primaryStudent: student.name,
+                  method: done.method,
+                  reference: reference || chequeNo || null,
+                  paidAt: done.at,
+                  totalAmount: done.total,
+                  advanceCredited: done.extra,
+                  lines: done.familyLines!,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
+            >
+              <Users className="h-4 w-4" /> Download Consolidated Family Receipt PDF
+            </button>
+          </div>
+        )}
         {done.extra > 0 && <p className="mt-2 text-xs text-emerald-700">{formatCurrency(done.extra)} kept as advance for future fees.</p>}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
           <span className="font-medium text-slate-600">POS Roller Size:</span>
@@ -526,21 +601,48 @@ export function QuickCollect({
                   {student.fatherName ? ` · F: ${student.fatherName}` : ""}{student.bus ? ` · Bus ${student.bus}` : ""}
                 </div>
               </div>
-              {student.wallet > 0 && (
-                <span className="rounded-lg bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">Advance: {formatCurrency(student.wallet)}</span>
-              )}
+              <div className="flex flex-wrap gap-1.5">
+                {student.wallet > 0 && (
+                  <span className="rounded-lg bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">Advance: {formatCurrency(student.wallet)}</span>
+                )}
+                {(student.cautionHeldTotal || 0) > 0 && (
+                  <span className="rounded-lg bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700">Caution Held: {formatCurrency(student.cautionHeldTotal || 0)}</span>
+                )}
+                {student.studentType && student.studentType !== "EXISTING" && (
+                  <span className="rounded-lg bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">{student.studentType.replace("_", " ")}</span>
+                )}
+              </div>
             </div>
 
+            {siblings.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2 text-amber-900">
+                  <Users className="h-4 w-4 text-amber-700" />
+                  <span>
+                    <strong>{siblings.length} sibling{siblings.length > 1 ? "s" : ""} found:</strong>{" "}
+                    {siblings.map((s) => `${s.name} (${s.className}, Due ${formatCurrency(s.totalDue)})`).join(" · ")}
+                  </span>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-amber-900">
+                  <input type="checkbox" checked={includeSiblings} onChange={(e) => toggleFamilyMode(e.target.checked)} className="h-4 w-4" />
+                  Pay Whole Family Together
+                </label>
+              </div>
+            )}
+
             <label className="mt-3 block text-xs font-semibold text-slate-700">2. Dues to collect</label>
-            {dues.length === 0 ? (
+            {activeDues.length === 0 ? (
               <div className="mt-2 rounded-xl bg-emerald-50 p-4 text-sm font-medium text-emerald-800">No dues — all fees are paid.</div>
             ) : (
               <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                {dues.map((d) => (
+                {activeDues.map((d) => (
                   <label key={d.id} className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${picked.has(d.id) ? "bg-indigo-50/50" : ""}`}>
                     <input type="checkbox" checked={picked.has(d.id)} onChange={() => toggle(d.id)} className="h-4 w-4" />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-slate-900">{d.title}</div>
+                      <div className="truncate text-sm font-medium text-slate-900">
+                        {d.studentName ? <span className="mr-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">{d.studentName}</span> : null}
+                        {d.title}
+                      </div>
                       <div className="text-[11px] text-slate-500">
                         Due {formatDate(d.dueDate)}
                         {d.status === "OVERDUE" && <span className="ml-1 font-semibold text-rose-600">· overdue</span>}
@@ -575,7 +677,7 @@ export function QuickCollect({
             min={0}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            disabled={!student || dues.length === 0}
+            disabled={!student || activeDues.length === 0}
             className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xl font-bold text-slate-900 disabled:bg-slate-100"
           />
           {short > 0 && amt > 0 && <p className="mt-1 text-[11px] text-amber-700">Part payment: {formatCurrency(short)} will stay due (oldest dues are paid first).</p>}
@@ -608,7 +710,7 @@ export function QuickCollect({
               <div className="mt-1 text-[11px] text-slate-500">Parent scans and pays {formatCurrency(amt)} to {school.upiId}</div>
             </div>
           )}
-          {mode !== "CASH" && (
+          {mode !== "CASH" && mode !== "CHEQUE" && (
             <input
               value={reference}
               onChange={(e) => setReference(e.target.value)}
@@ -616,13 +718,45 @@ export function QuickCollect({
               className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
           )}
+          {mode === "CHEQUE" && (
+            <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+              <input
+                value={chequeNo}
+                onChange={(e) => setChequeNo(e.target.value)}
+                placeholder="Cheque / DD No. (required, min 3 chars)"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={bankName}
+                  onChange={(e) => setBankName(e.target.value)}
+                  placeholder="Issuing Bank (e.g. SBI)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="date"
+                  value={pdcDate}
+                  onChange={(e) => setPdcDate(e.target.value)}
+                  title="Optional Post-Dated Cheque (PDC) maturity date"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <p className="text-[10px] text-slate-500">Leave date blank for regular current cheque, or pick a future date for a Post-Dated Cheque (PDC).</p>
+            </div>
+          )}
 
           {error && <div className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>}
 
           <button
             type="button"
             onClick={startReview}
-            disabled={!student || busy || dues.length === 0 || amt <= 0 || (mode !== "CASH" && reference.trim().length < 4)}
+            disabled={
+              !student ||
+              busy ||
+              activeDues.length === 0 ||
+              amt <= 0 ||
+              (mode === "CHEQUE" ? chequeNo.trim().length < 3 : mode !== "CASH" && reference.trim().length < 4)
+            }
             className="mt-4 w-full rounded-xl bg-emerald-600 px-4 py-3.5 text-base font-bold text-white hover:bg-emerald-700 disabled:opacity-40"
           >
             {amt > 0 ? `Review & collect ${formatCurrency(amt)}` : "Collect"}

@@ -31,7 +31,6 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "announcements", null, `${request.method} /api/announcements${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
@@ -57,6 +56,14 @@ export async function POST(request: NextRequest) {
         author: { select: { id: true, name: true, role: true } },
       },
     });
+    await recordAudit(
+      session,
+      "ANNOUNCEMENT_PUBLISHED",
+      "Announcement",
+      announcement.id,
+      `Published "${title}" (${priority}, audience: ${audience}).`,
+      { operation: "CREATE", after: { title, audience, priority } }
+    );
 
     return jsonOk({ announcement }, 201);
   } catch (err) {
@@ -70,7 +77,6 @@ export async function DELETE(request: NextRequest) {
   if (csrfErr) return csrfErr;
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "announcements", null, `${request.method} /api/announcements${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const id = request.nextUrl.searchParams.get("id") || "";
@@ -84,6 +90,14 @@ export async function DELETE(request: NextRequest) {
     }
 
     await prisma.announcement.delete({ where: { id } });
+    await recordAudit(
+      session,
+      "ANNOUNCEMENT_DELETED",
+      "Announcement",
+      id,
+      `Deleted announcement "${existing.title}".`,
+      { operation: "DELETE", before: { title: existing.title, audience: existing.audience, priority: existing.priority } }
+    );
     return jsonOk({ ok: true });
   } catch (err) {
     console.error("DELETE /api/announcements error:", err);

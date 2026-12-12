@@ -71,7 +71,6 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "academics", null, `${request.method} /api/academics${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
@@ -95,6 +94,14 @@ export async function POST(request: NextRequest) {
           classTeacherId: body.classTeacherId ? String(body.classTeacherId) : null,
         },
       });
+      await recordAudit(
+        session,
+        "CLASSROOM_CREATED",
+        "Classroom",
+        classroom.id,
+        `Created classroom ${classroom.name} (${gradeLevel}-${section}, capacity ${classroom.capacity}).`,
+        { operation: "CREATE", after: { name: classroom.name, gradeLevel, section, capacity: classroom.capacity } }
+      );
       return jsonOk({ classroom }, 201);
     }
 
@@ -114,6 +121,14 @@ export async function POST(request: NextRequest) {
           description: body.description ? String(body.description) : null,
         },
       });
+      await recordAudit(
+        session,
+        "SUBJECT_CREATED",
+        "Subject",
+        subject.id,
+        `Created subject ${subject.code} — ${subject.name} (${department}).`,
+        { operation: "CREATE", after: { code: subject.code, name: subject.name, department, credits: subject.credits } }
+      );
       return jsonOk({ subject }, 201);
     }
 
@@ -127,11 +142,24 @@ export async function POST(request: NextRequest) {
           400
         );
       }
+      const prevAssign = await prisma.classSubject.findUnique({ where: { classroomId_subjectId: { classroomId, subjectId } } });
       const assignment = await prisma.classSubject.upsert({
         where: { classroomId_subjectId: { classroomId, subjectId } },
         update: { teacherId },
         create: { classroomId, subjectId, teacherId },
       });
+      await recordAudit(
+        session,
+        prevAssign ? "SUBJECT_TEACHER_UPDATED" : "SUBJECT_ASSIGNED",
+        "ClassSubject",
+        assignment.id,
+        `${prevAssign ? "Reassigned" : "Assigned"} subject in classroom ${classroomId} to teacher ${teacherId}.`,
+        {
+          operation: prevAssign ? "UPDATE" : "CREATE",
+          before: prevAssign ? { teacherId: prevAssign.teacherId } : null,
+          after: { classroomId, subjectId, teacherId },
+        }
+      );
       return jsonOk({ assignment }, 201);
     }
 
@@ -188,6 +216,14 @@ export async function POST(request: NextRequest) {
           teacher: { include: { user: { select: { name: true } } } },
         },
       });
+      await recordAudit(
+        session,
+        "TIMETABLE_SLOT_CREATED",
+        "TimetableSlot",
+        slot.id,
+        `Added ${slot.classroom.name} (${dayOfWeek} ${startTime}-${endTime}): ${slot.subject.name} by ${slot.teacher.user.name}.`,
+        { operation: "CREATE", after: { classroom: slot.classroom.name, subject: slot.subject.name, dayOfWeek, startTime, endTime } }
+      );
       return jsonOk({ slot }, 201);
     }
 
@@ -203,7 +239,6 @@ export async function DELETE(request: NextRequest) {
   if (csrfErr) return csrfErr;
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "academics", null, `${request.method} /api/academics${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const type = request.nextUrl.searchParams.get("type") || "";
@@ -214,12 +249,28 @@ export async function DELETE(request: NextRequest) {
       const ex = await prisma.timetableSlot.findUnique({ where: { id } });
       if (!ex) return jsonError("Timetable slot not found.", 404);
       await prisma.timetableSlot.delete({ where: { id } });
+      await recordAudit(
+        session,
+        "TIMETABLE_SLOT_DELETED",
+        "TimetableSlot",
+        id,
+        `Removed timetable slot (${ex.dayOfWeek} ${ex.startTime}-${ex.endTime}).`,
+        { operation: "DELETE", before: { dayOfWeek: ex.dayOfWeek, startTime: ex.startTime, endTime: ex.endTime } }
+      );
       return jsonOk({ ok: true });
     }
     if (type === "assign_subject") {
       const ex = await prisma.classSubject.findUnique({ where: { id } });
       if (!ex) return jsonError("Subject assignment not found.", 404);
       await prisma.classSubject.delete({ where: { id } });
+      await recordAudit(
+        session,
+        "SUBJECT_ASSIGNMENT_DELETED",
+        "ClassSubject",
+        id,
+        `Removed subject assignment (${ex.classroomId} / ${ex.subjectId}).`,
+        { operation: "DELETE", before: { classroomId: ex.classroomId, subjectId: ex.subjectId, teacherId: ex.teacherId } }
+      );
       return jsonOk({ ok: true });
     }
     return jsonError("Unsupported delete type.", 400);

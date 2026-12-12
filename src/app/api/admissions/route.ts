@@ -26,7 +26,6 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "admissions", null, `${request.method} /api/admissions${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
@@ -79,6 +78,14 @@ export async function POST(request: NextRequest) {
         status: "PENDING",
       },
     });
+    await recordAudit(
+      session,
+      "ADMISSION_CREATED",
+      "AdmissionApplication",
+      application.id,
+      `Logged admission inquiry ${applicationNo} for ${applicantName} (${applyingGrade}).`,
+      { operation: "CREATE", after: { applicationNo, applicantName, applyingGrade, category: application.category } }
+    );
 
     return jsonOk({ application }, 201);
   } catch (err) {

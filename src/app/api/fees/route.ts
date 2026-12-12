@@ -1,7 +1,7 @@
 import { withLock } from "@/lib/lock";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { parseMoney, isISODate, isYearMonth, FEE_CATEGORIES, EXPENSE_CATEGORIES, PAY_METHODS, STRUCTURE_FREQUENCIES } from "@/lib/money";
+import { parseMoney, isISODate, isYearMonth, FEE_CATEGORIES, EXPENSE_CATEGORIES, PAY_METHODS, STRUCTURE_FREQUENCIES, STRUCTURE_APPLICABLE_TO, GST_RATES } from "@/lib/money";
 import { docYear, lastInvoiceSeq, lastReceiptSeq, nextAdmissionNos, nextInvoiceNos } from "@/lib/sequence";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { recordAudit } from "@/lib/audit";
@@ -15,6 +15,9 @@ interface LineItemInput {
   head: string;
   category?: string;
   amount: number;
+  gstRate?: number;
+  gstAmount?: number;
+  catalogItemId?: string | null;
 }
 
 export async function GET(request: NextRequest) {
@@ -328,6 +331,8 @@ async function POST_(request: NextRequest) {
       const frequency = String(body.frequency || "MONTHLY").toUpperCase();
       const includeTransport = body.includeTransport !== false;
       const dueDay = Math.min(28, Math.max(1, Math.round(Number(body.dueDay) || 10)));
+      const applicableTo = String(body.applicableTo || "ALL").toUpperCase();
+      const gstRate = Number(body.gstRate || 0);
       if (!title || amount === null) {
         return jsonError("Valid fee title and positive amount (up to ₹1,00,00,000) are required.", 400);
       }
@@ -336,6 +341,12 @@ async function POST_(request: NextRequest) {
       }
       if (!(STRUCTURE_FREQUENCIES as readonly string[]).includes(frequency)) {
         return jsonError("Frequency must be MONTHLY, QUARTERLY, ANNUAL, or ONE_TIME.", 400);
+      }
+      if (!(STRUCTURE_APPLICABLE_TO as readonly string[]).includes(applicableTo)) {
+        return jsonError("Invalid student template applicability.", 400);
+      }
+      if (!(GST_RATES as readonly number[]).includes(gstRate)) {
+        return jsonError("GST rate must be 0, 5, 12, or 18%.", 400);
       }
       const structure = await prisma.feeStructure.create({
         data: {
@@ -346,6 +357,8 @@ async function POST_(request: NextRequest) {
           frequency,
           includeTransport,
           dueDay,
+          applicableTo,
+          gstRate,
         },
       });
       await recordAudit(
@@ -353,7 +366,8 @@ async function POST_(request: NextRequest) {
         "FEE_STRUCTURE_CREATED",
         "FeeStructure",
         structure.id,
-        `Added fee structure "${title}" (Rs.${amount}, ${frequency}).`
+        `Added fee structure "${title}" (Rs.${amount}, ${frequency}, for ${applicableTo}${gstRate ? `, GST ${gstRate}%` : ""}).`,
+        { operation: "CREATE", after: { title, gradeLevel, category, amount, frequency, applicableTo, gstRate } }
       );
       return jsonOk({ feeStructure: structure }, 201);
     }
@@ -365,6 +379,8 @@ async function POST_(request: NextRequest) {
       const frequency = String(body.frequency || "MONTHLY").toUpperCase();
       const amount = parseMoney(body.amount);
       const dueDay = Math.min(28, Math.max(1, Math.round(Number(body.dueDay) || 10)));
+      const applicableTo = String(body.applicableTo || "ALL").toUpperCase();
+      const gstRate = Number(body.gstRate || 0);
       if (!id || !title || amount === null) {
         return jsonError("Valid structure ID, title, and positive amount are required.", 400);
       }
@@ -373,6 +389,12 @@ async function POST_(request: NextRequest) {
       }
       if (!(STRUCTURE_FREQUENCIES as readonly string[]).includes(frequency)) {
         return jsonError("Frequency must be MONTHLY, QUARTERLY, ANNUAL, or ONE_TIME.", 400);
+      }
+      if (!(STRUCTURE_APPLICABLE_TO as readonly string[]).includes(applicableTo)) {
+        return jsonError("Invalid student template applicability.", 400);
+      }
+      if (!(GST_RATES as readonly number[]).includes(gstRate)) {
+        return jsonError("GST rate must be 0, 5, 12, or 18%.", 400);
       }
       const exists = await prisma.feeStructure.findUnique({ where: { id } });
       if (!exists) return jsonError("Fee structure not found.", 404);
@@ -386,8 +408,18 @@ async function POST_(request: NextRequest) {
           frequency,
           includeTransport: Boolean(body.includeTransport),
           dueDay,
+          applicableTo,
+          gstRate,
         },
       });
+      await recordAudit(
+        session,
+        "FEE_STRUCTURE_UPDATED",
+        "FeeStructure",
+        id,
+        `Updated fee structure "${title}" (Rs.${amount}, ${frequency}, ${applicableTo}).`,
+        { operation: "UPDATE", before: { ...exists }, after: { ...structure } }
+      );
       return jsonOk({ feeStructure: structure });
     }
 
@@ -397,7 +429,17 @@ async function POST_(request: NextRequest) {
       }
       const id = String(body.id || "");
       if (!id) return jsonError("Structure ID is required.", 400);
+      const ex = await prisma.feeStructure.findUnique({ where: { id } });
+      if (!ex) return jsonError("Fee structure not found.", 404);
       await prisma.feeStructure.delete({ where: { id } });
+      await recordAudit(
+        session,
+        "FEE_STRUCTURE_DELETED",
+        "FeeStructure",
+        id,
+        `Deleted fee structure "${ex.title}" (${ex.gradeLevel}, Rs.${ex.amount}).`,
+        { operation: "DELETE", before: { ...ex } }
+      );
       return jsonOk({ ok: true });
     }
 
@@ -411,17 +453,23 @@ async function POST_(request: NextRequest) {
         Math.min(100, Number(body.siblingDiscount) || 0)
       );
       const rteQuota = Boolean(body.rteQuota);
+      const studentType = body.studentType ? String(body.studentType).toUpperCase() : undefined;
+      if (studentType && !["NEW_ADMISSION", "EXISTING", "STAFF_WARD", "HOSTELLER", "DAY_SCHOLAR"].includes(studentType)) {
+        return jsonError("Invalid student fee category type.", 400);
+      }
       if (!studentId) return jsonError("Student ID is required.", 400);
+      const beforeStu = await prisma.studentProfile.findUnique({ where: { id: studentId }, select: { siblingDiscount: true, rteQuota: true, studentType: true } });
       const stu = await prisma.studentProfile.update({
         where: { id: studentId },
-        data: { siblingDiscount, rteQuota },
+        data: { siblingDiscount, rteQuota, ...(studentType ? { studentType } : {}) },
       });
       await recordAudit(
         session,
         "STUDENT_CONCESSION_UPDATED",
         "StudentProfile",
         studentId,
-        `Updated concession: RTE=${rteQuota}, Discount=${siblingDiscount}%.`
+        `Updated concession: RTE=${rteQuota}, Discount=${siblingDiscount}%${studentType ? `, Type=${studentType}` : ""}.`,
+        { operation: "UPDATE", before: beforeStu, after: { siblingDiscount, rteQuota, studentType: stu.studentType } }
       );
       return jsonOk({ student: stu });
     }
@@ -430,7 +478,7 @@ async function POST_(request: NextRequest) {
     if (action === "auto_apply_late_fines") {
       const r = await runLateFines();
       await recordAudit(session, "LATE_FINES_SYNCED", "Invoice", null,
-        `Late fines updated on ${r.updated} of ${r.checked} overdue invoices (Rs.${r.finePerDay}/day).`);
+        `Late fines (${r.mode}) updated on ${r.updated} of ${r.checked} overdue invoices.`);
       return jsonOk({ ok: true, count: r.checked, updatedCount: r.updated });
     }
     if (action === "run_monthly_invoices") {
@@ -442,6 +490,13 @@ async function POST_(request: NextRequest) {
     }
     if (action === "run_reminders") {
       const r = await runReminders(session.id);
+      await recordAudit(
+        session,
+        "FEE_REMINDERS_PREPARED",
+        "FeeReminder",
+        null,
+        `Prepared fee reminders: ${r.emailed} emailed, ${r.toSend} queued for WhatsApp.`
+      );
       return jsonOk({ ok: true, ...r });
     }
 
@@ -746,6 +801,11 @@ async function POST_(request: NextRequest) {
     const includeTaggedTransport = Boolean(body.includeTaggedTransport);
     const applyAdvanceCredit = Boolean(body.applyAdvanceCredit);
     const allowDuplicate = Boolean(body.allowDuplicate);
+    const payerType = body.payerType === "SPONSOR" ? "SPONSOR" : "PARENT";
+    const sponsorName = payerType === "SPONSOR" ? String(body.sponsorName || "").trim().slice(0, 120) || null : null;
+    if (payerType === "SPONSOR" && !sponsorName) {
+      return jsonError("Sponsor / Scholarship funder name is required when billed to Sponsor.", 400);
+    }
 
     const rawItems: LineItemInput[] =
       Array.isArray(body.items) && body.items.length > 0
@@ -802,11 +862,18 @@ async function POST_(request: NextRequest) {
 
     const lineItems: LineItemInput[] = rawItems
       .filter((it) => Number(it.amount) > 0)
-      .map((it) => ({
-        head: String(it.head || title),
-        category: String(it.category || category),
-        amount: Number(it.amount),
-      }));
+      .map((it) => {
+        const rate = (GST_RATES as readonly number[]).includes(Number(it.gstRate || 0)) ? Number(it.gstRate || 0) : 0;
+        const base = Number(it.amount);
+        const gstAmt = rate > 0 ? r2((base * rate) / 100) : 0;
+        return {
+          head: String(it.head || title) + (rate > 0 ? ` (+${rate}% GST)` : ""),
+          category: String(it.category || category),
+          amount: r2(base + gstAmt),
+          gstRate: rate,
+          gstAmount: gstAmt,
+        };
+      });
 
     if (includeTaggedTransport && student.transportRoute) {
       lineItems.push({
@@ -852,6 +919,8 @@ async function POST_(request: NextRequest) {
           discount,
           paidAmount: creditUsed,
           dueDate,
+          payerType,
+          sponsorName,
           status:
             net === 0
               ? "WAIVED"

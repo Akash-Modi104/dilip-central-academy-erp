@@ -61,11 +61,24 @@ export async function POST(request: NextRequest) {
       if (!isISODate(date)) {
         return jsonError("Holiday date must be a valid YYYY-MM-DD date.", 400);
       }
+      const existingHoliday = await prisma.holiday.findUnique({ where: { date } });
       const holiday = await prisma.holiday.upsert({
         where: { date },
         update: { title, type: String(body.type || "STATE_HOLIDAY"), description: body.description || null },
         create: { date, title, type: String(body.type || "STATE_HOLIDAY"), description: body.description || null },
       });
+      await recordAudit(
+        session,
+        existingHoliday ? "HOLIDAY_UPDATED" : "HOLIDAY_ADDED",
+        "Holiday",
+        holiday.id,
+        `${existingHoliday ? "Updated" : "Added"} holiday ${title} (${date}, ${holiday.type}).`,
+        {
+          operation: existingHoliday ? "UPDATE" : "CREATE",
+          before: existingHoliday ? { date: existingHoliday.date, title: existingHoliday.title, type: existingHoliday.type } : null,
+          after: { date: holiday.date, title: holiday.title, type: holiday.type },
+        }
+      );
       return jsonOk({ holiday }, 201);
     }
 
@@ -172,7 +185,7 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   const csrfErr = assertSameOrigin(request);
   if (csrfErr) return csrfErr;
-  const { errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
   if (errorResponse) return errorResponse;
 
   try {
@@ -181,6 +194,14 @@ export async function DELETE(request: NextRequest) {
     const existingHol = await prisma.holiday.findUnique({ where: { id } });
     if (!existingHol) return jsonError("Holiday not found.", 404);
     await prisma.holiday.delete({ where: { id } });
+    await recordAudit(
+      session,
+      "HOLIDAY_DELETED",
+      "Holiday",
+      id,
+      `Removed holiday "${existingHol.title}" (${existingHol.date}).`,
+      { operation: "DELETE", before: { date: existingHol.date, title: existingHol.title, type: existingHol.type } }
+    );
     return jsonOk({ ok: true });
   } catch (err) {
     console.error("DELETE /api/front-office error:", err);

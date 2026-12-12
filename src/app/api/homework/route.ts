@@ -49,7 +49,6 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "homework", null, `${request.method} /api/homework${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const { body, errorResponse: bodyErr } = await parseJsonBody(request);
@@ -86,6 +85,14 @@ export async function POST(request: NextRequest) {
         teacher: { include: { user: { select: { name: true } } } },
       },
     });
+    await recordAudit(
+      session,
+      "HOMEWORK_POSTED",
+      "Homework",
+      homework.id,
+      `Posted homework "${title}" for ${homework.classroom.name} (${homework.subject.name}, due ${dueDate}).`,
+      { operation: "CREATE", after: { title, classroom: homework.classroom.name, subject: homework.subject.name, dueDate } }
+    );
 
     return jsonOk({ homework }, 201);
   } catch (err) {
@@ -99,7 +106,6 @@ export async function DELETE(request: NextRequest) {
   if (csrfErr) return csrfErr;
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "TEACHER"]);
   if (errorResponse) return errorResponse;
-  void recordAudit(session, `API_${request.method}`, "homework", null, `${request.method} /api/homework${request.nextUrl?.search || ""} by ${session.name}`);
 
   try {
     const id = request.nextUrl.searchParams.get("id") || "";
@@ -113,6 +119,14 @@ export async function DELETE(request: NextRequest) {
       return jsonError("You can only delete your own homework assignments.", 403);
     }
     await prisma.homework.delete({ where: { id } });
+    await recordAudit(
+      session,
+      "HOMEWORK_DELETED",
+      "Homework",
+      id,
+      `Deleted homework "${existing.title}" (due ${existing.dueDate}).`,
+      { operation: "DELETE", before: { title: existing.title, dueDate: existing.dueDate } }
+    );
     return jsonOk({ ok: true });
   } catch (err) {
     console.error("DELETE /api/homework error:", err);

@@ -386,6 +386,10 @@ export async function POST(request: NextRequest) {
           ekalyanId: optStr(body.ekalyanId, 60),
           boardRegNo: optStr(body.boardRegNo, 60),
           siblingDiscount: Number(body.siblingDiscount) || 0,
+          studentType: ["NEW_ADMISSION", "EXISTING", "STAFF_WARD", "HOSTELLER", "DAY_SCHOLAR"].includes(String(body.studentType || "").toUpperCase())
+            ? String(body.studentType).toUpperCase()
+            : "NEW_ADMISSION",
+          familyGroupId: optStr(body.familyGroupId, 30)?.toUpperCase() || null,
           classroomId: optStr(body.classroomId, 64),
           parentId: optStr(body.parentId, 64),
           transportRouteId: optStr(body.transportRouteId, 64),
@@ -403,7 +407,8 @@ export async function POST(request: NextRequest) {
       "STUDENT_ENROLLED",
       "StudentProfile",
       student.id,
-      `Enrolled ${name} (${admissionNo})`
+      `Enrolled ${name} (${admissionNo}, ${student.studentType})`,
+      { operation: "CREATE", after: { name, admissionNo, studentType: student.studentType, classroom: student.classroom?.name || null } }
     );
 
     return jsonOk({ student }, 201);

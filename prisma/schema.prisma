@@ -22,6 +22,8 @@ model SchoolConfig {
   lateFinePerDay  Float    @default(20)
   lateFineCap     Float    @default(500)  // max late fine per invoice
   graceDays       Int      @default(0)    // days after due date before fines start
+  lateFineMode    String   @default("FLAT") // FLAT | SLAB
+  lateFineSlabsJson String @default("[{\"fromDay\":1,\"toDay\":15,\"type\":\"FIXED\",\"amount\":50},{\"fromDay\":16,\"toDay\":30,\"type\":\"FIXED\",\"amount\":150},{\"fromDay\":31,\"toDay\":365,\"type\":\"FIXED\",\"amount\":300}]")
   concessionApprovalLimit Float @default(500) // discounts/waivers above this by an Accountant/Admin need Principal approval
   accountantExpenseLimit  Float @default(5000) // expenses, receipt reversals, and voids above this by Accountant require Principal/Admin
   // Automatic jobs: each has its own on/off switch in Settings, and all start OFF
@@ -175,6 +177,8 @@ model StudentProfile {
   boardRegNo       String?
   siblingDiscount  Float    @default(0) // percentage 0..100
   advanceCredit    Float    @default(0) // advance / excess fee balance carried forward
+  familyGroupId    String?  // links siblings in the same household for consolidated checkout
+  studentType      String   @default("EXISTING") // NEW_ADMISSION | EXISTING | STAFF_WARD | HOSTELLER | DAY_SCHOLAR
   enrollmentStatus String   @default("ACTIVE") // ACTIVE | PENDING | GRADUATED | WITHDRAWN | TC_ISSUED
   admissionDate    DateTime @default(now())
 
@@ -185,13 +189,14 @@ model StudentProfile {
   transportRouteId String?
   transportRoute   TransportRoute? @relation(fields: [transportRouteId], references: [id])
 
-  attendances   Attendance[]
-  grades        Grade[]
-  invoices      Invoice[]
-  reminders     FeeReminder[]
-  certificates  Certificate[]
-  libraryIssues LibraryIssue[]
-  gatePasses    GatePass[]
+  attendances     Attendance[]
+  grades          Grade[]
+  invoices        Invoice[]
+  reminders       FeeReminder[]
+  certificates    Certificate[]
+  libraryIssues   LibraryIssue[]
+  gatePasses      GatePass[]
+  cautionDeposits CautionDeposit[]
 }
 
 model AdmissionApplication {
@@ -323,6 +328,8 @@ model FeeStructure {
   frequency        String  @default("MONTHLY") // MONTHLY | QUARTERLY | ANNUAL | ONE_TIME
   includeTransport Boolean @default(true)
   dueDay           Int     @default(10)
+  applicableTo     String  @default("ALL") // ALL | NEW_ADMISSION | EXISTING | STAFF_WARD | HOSTELLER | DAY_SCHOLAR
+  gstRate          Float   @default(0) // GST % (0 = Exempt Education, 5 / 12 / 18 for taxable items)
 }
 
 model Invoice {
@@ -340,6 +347,8 @@ model Invoice {
   parentInvoiceId String? // set on instalments split from another invoice
   dueDate      String // YYYY-MM-DD
   status       String    @default("UNPAID") // UNPAID | PARTIAL | PAID | OVERDUE | WAIVED | VOID
+  payerType    String    @default("PARENT") // PARENT | SPONSOR
+  sponsorName  String?   // External scholarship / NGO / employer sponsor name
   voidReason   String?
   voidedAt     DateTime?
   createdAt    DateTime  @default(now())
@@ -353,32 +362,38 @@ model Invoice {
 }
 
 model InvoiceItem {
-  id        String @id @default(cuid())
-  invoiceId String
-  head      String // e.g. "Tuition Fee", "Bus Route BUS-R1 (Lalpur - Kanke)"
-  category  String @default("TUITION")
-  amount    Float
+  id            String  @id @default(cuid())
+  invoiceId     String
+  head          String // e.g. "Tuition Fee", "Bus Route BUS-R1 (Lalpur - Kanke)"
+  category      String  @default("TUITION")
+  amount        Float
+  gstRate       Float   @default(0)
+  gstAmount     Float   @default(0)
+  catalogItemId String?
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 }
 
 model Payment {
-  id           String   @id @default(cuid())
-  receiptNo    String   @unique
-  invoiceId    String
-  amount       Float
-  method       String   @default("UPI") // UPI | CASH | CHEQUE | DD | BANK_TRANSFER | CARD | ONLINE
-  reference    String?
-  chequeNo     String?
-  chequeStatus String?  // CLEARED | PENDING | BOUNCED
-  advanceCredited Float @default(0) // part of the money received that went to the student's advance wallet
-  status       String   @default("ACTIVE") // ACTIVE | REVERSED (receipt kept for audit, excluded from totals)
-  reversedAt   DateTime?
-  reversedById String?
+  id            String   @id @default(cuid())
+  receiptNo     String   @unique
+  invoiceId     String
+  amount        Float
+  method        String   @default("UPI") // UPI | CASH | CHEQUE | DD | BANK_TRANSFER | CARD | ONLINE
+  reference     String?
+  chequeNo      String?
+  chequeStatus  String?  // CLEARED | PENDING | BOUNCED
+  pdcDate       String?  // YYYY-MM-DD maturity date for Post-Dated Cheques
+  bankName      String?  // Issuing bank name for Cheque / DD
+  familyBatchNo String?  // Groups multi-sibling consolidated payment receipts (e.g. FAM-2026-0001)
+  advanceCredited Float  @default(0) // part of the money received that went to the student's advance wallet
+  status        String   @default("ACTIVE") // ACTIVE | REVERSED (receipt kept for audit, excluded from totals)
+  reversedAt    DateTime?
+  reversedById  String?
   reverseReason String?
-  depositId    String?  // bank deposit slip this cash/cheque went into
-  paidAt       DateTime @default(now())
-  recordedById String?
+  depositId     String?  // bank deposit slip this cash/cheque went into
+  paidAt        DateTime @default(now())
+  recordedById  String?
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 }
@@ -551,17 +566,28 @@ model ExpenseRecord {
 }
 
 model AuditLog {
-  id        String   @id @default(cuid())
-  actorId   String?
-  actorName String
-  actorRole String
-  action    String   // e.g. "FEE_WAIVER", "GRADE_UPDATE", "TC_ISSUED", "CLASS_PROMOTION"
-  entity    String   // e.g. "Invoice", "Grade", "Certificate"
-  entityId  String?
-  details   String
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  actorId        String?
+  actorName      String
+  actorRole      String
+  operation      String   @default("OTHER") // CREATE | UPDATE | DELETE | EXPORT | AUTH | SYSTEM | OTHER
+  action         String   // e.g. "FEE_WAIVER", "GRADE_UPDATE", "TC_ISSUED", "CLASS_PROMOTION"
+  entity         String   // e.g. "Invoice", "Grade", "Certificate"
+  entityId       String?
+  details        String
+  beforeData     String?  // JSON snapshot before update/delete
+  afterData      String?  // JSON snapshot after create/update
+  changesSummary String?  // Human-readable diff e.g. "fee: ₹1200 → ₹1400; route: — → BUS-R1"
+  ipAddress      String?
+  userAgent      String?
+  path           String?
+  createdAt      DateTime @default(now())
 
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entity, createdAt])
+  @@index([operation, createdAt])
 }
 
 // A server-side record for each individually signed-out session.
@@ -643,4 +669,63 @@ model JobRun {
   runKey    String   @unique // e.g. AUTO_INVOICE:2026-12
   result    String
   createdAt DateTime @default(now())
+}
+
+// Refundable security / caution deposit liability ledger (held separately from tuition revenue until forfeited/adjusted)
+model CautionDeposit {
+  id              String    @id @default(cuid())
+  receiptNo       String    @unique // CD-2026-0001
+  studentId       String
+  amount          Float
+  method          String    @default("CASH") // CASH | UPI | BANK_TRANSFER | CHEQUE | DD
+  reference       String?
+  receivedAt      DateTime  @default(now())
+  status          String    @default("HELD") // HELD | ADJUSTED | REFUNDED | PARTIAL_REFUND
+  deductionAmount Float     @default(0) // deducted against pending dues / damage at TC
+  deductionReason String?
+  refundAmount    Float     @default(0)
+  refundMethod    String?
+  refundRef       String?
+  settledAt       DateTime?
+  settledBy       String?
+  notes           String?
+  createdById     String
+  createdBy       String
+  createdAt       DateTime  @default(now())
+
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId, status])
+}
+
+// School store / uniform / book / diary catalog linked to Fee Counter & Accounts GST summary
+model FeeCatalogItem {
+  id        String   @id @default(cuid())
+  sku       String   @unique // ITEM-001
+  name      String
+  category  String   @default("UNIFORM") // UNIFORM | BOOKS | OTHER
+  unitPrice Float
+  gstRate   Float    @default(0) // 0 | 5 | 12 | 18
+  stockQty  Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Archived photo + OCR scan batch from paper registers, cash memos, and accession books
+model RegisterScanBatch {
+  id                 String   @id @default(cuid())
+  batchNo            String   @unique // MIG-2026-0001
+  registerType       String   // STUDENTS | OPENING_DUES | FEE_MEMOS | LIBRARY_BOOKS
+  title              String
+  sourceImageDataUrl String   @default("")
+  extractedText      String   @default("")
+  parsedCount        Int      @default(0)
+  importedCount      Int      @default(0)
+  skippedCount       Int      @default(0)
+  status             String   @default("IMPORTED") // SCANNED | IMPORTED
+  notes              String?
+  importedById       String
+  importedByName     String
+  createdAt          DateTime @default(now())
 }

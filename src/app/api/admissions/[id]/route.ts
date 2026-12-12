@@ -84,6 +84,7 @@ export async function PATCH(
             aadhaarMasked: app.aadhaarMasked,
             previousSchool: app.previousSchool,
             classroomId,
+            studentType: "NEW_ADMISSION",
             enrollmentStatus: "ACTIVE",
           },
         });
@@ -124,7 +125,12 @@ export async function PATCH(
       id,
       `Marked ${app.applicantName} as ${status}${
         entranceScore !== undefined ? ` (Score: ${entranceScore})` : ""
-      }.`
+      }.`,
+      {
+        operation: "UPDATE",
+        before: { status: app.status, entranceScore: app.entranceScore, notes: app.notes },
+        after: { status: updated.status, entranceScore: updated.entranceScore, notes: updated.notes },
+      }
     );
 
     return jsonOk({ application: updated });
