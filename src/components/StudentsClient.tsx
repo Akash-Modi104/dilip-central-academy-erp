@@ -1083,6 +1083,14 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                     >
                       360° Profile <ExternalLink className="h-3 w-3" />
                     </Link>
+                    {user.role !== "STUDENT" && user.role !== "PARENT" && (
+                      <Link
+                        href={`/documents?scope=STUDENT&studentId=${selected.id}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#6d1832] hover:bg-rose-100"
+                      >
+                        Docs Vault <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    )}
                   </div>
                 </div>
               </div>

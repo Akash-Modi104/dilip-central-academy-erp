@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { setSessionCookie } from "@/lib/auth";
@@ -7,6 +9,7 @@ import { gradeRank, isValidEmail, sortByClassName } from "@/lib/validation";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { resolveDocumentsRoot } from "@/lib/system-paths";
 
 export async function GET() {
   const { session, errorResponse } = await requireSession();
@@ -330,6 +333,11 @@ export async function POST(request: NextRequest) {
               })
               .map((s) => s.id);
 
+      const studentDocsToClean = await prisma.schoolDocument.findMany({
+        where: { scope: "STUDENT" },
+        select: { storageKey: true },
+      });
+
       await prisma.$transaction(
         async (tx) => {
           await tx.feeApproval.deleteMany({});
@@ -372,6 +380,16 @@ export async function POST(request: NextRequest) {
         },
         { timeout: 30000 }
       );
+
+      if (studentDocsToClean.length > 0) {
+        try {
+          const docsRoot = resolveDocumentsRoot();
+          for (const d of studentDocsToClean) {
+            const p = path.join(docsRoot, path.basename(d.storageKey));
+            if (fs.existsSync(p)) fs.unlinkSync(p);
+          }
+        } catch {}
+      }
 
       await recordAudit(
         session,

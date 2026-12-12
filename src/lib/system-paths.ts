@@ -25,3 +25,10 @@ export function resolveBackupRoot(): string {
     return localFallback;
   }
 }
+
+/** Resolve writable vault directory for uploaded Indian/Jharkhand compliance documents. */
+export function resolveDocumentsRoot(): string {
+  const preferred = process.env.DOCUMENTS_DIR || path.join(resolveBackupRoot(), "documents");
+  fs.mkdirSync(preferred, { recursive: true });
+  return preferred;
+}

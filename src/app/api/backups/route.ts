@@ -92,6 +92,7 @@ async function generateAllExportZip() {
     homeworks,
     announcements,
     auditLogs,
+    schoolDocuments,
   ] = await Promise.all([
     prisma.schoolConfig.findUnique({ where: { id: "default" } }),
     prisma.classroom.findMany({ orderBy: { name: "asc" } }),
@@ -176,6 +177,7 @@ async function generateAllExportZip() {
     }),
     prisma.announcement.findMany({ orderBy: { publishedAt: "desc" } }),
     prisma.auditLog.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.schoolDocument.findMany({ orderBy: { createdAt: "desc" } }),
   ]);
 
   const snapshot = {
@@ -198,6 +200,7 @@ async function generateAllExportZip() {
       libraryIssues: libraryIssues.length,
       gatePasses: gatePasses.length,
       auditLogs: auditLogs.length,
+      schoolDocuments: schoolDocuments.length,
     },
     data: {
       schoolConfig,
@@ -225,6 +228,7 @@ async function generateAllExportZip() {
       homeworks,
       announcements,
       auditLogs,
+      schoolDocuments,
     },
   };
 

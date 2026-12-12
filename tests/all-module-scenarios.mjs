@@ -399,6 +399,186 @@ async function main() {
       (libTeaD.data?.profile?.leaves || []).length === 0
   );
 
+  // 12C) INDIAN, JHARKHAND & FUTURE CBSE DOCUMENTS VAULT + MAGIC-BYTE CHECK + RBAC
+  async function apiForm(who, pathUrl, formData) {
+    const headers = { Origin: B };
+    if (jars[who]) headers.Cookie = jars[who];
+    const res = await fetch(B + pathUrl, {
+      method: "POST",
+      headers,
+      body: formData,
+      redirect: "manual",
+    });
+    let data = null;
+    const text = await res.text();
+    try { data = JSON.parse(text); } catch { data = text; }
+    return { status: res.status, data };
+  }
+
+  const validPdfBytes = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n", "utf8");
+  const validPngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+
+  const unauthDocRes = await api("pub", "GET", "/api/documents");
+  const libDocRes = await api("lib", "GET", "/api/documents");
+  ok(
+    "DocumentsVault",
+    "unauthenticated (401) and LIBRARIAN (403) blocked from Document Vault",
+    unauthDocRes.status === 401 && libDocRes.status === 403
+  );
+
+  const admDocsCatalog = await api("admin", "GET", "/api/documents?scope=SCHOOL");
+  const stuTpls = (admDocsCatalog.data?.templates?.STUDENT || []).map((t) => t.code);
+  const teaTpls = (admDocsCatalog.data?.templates?.TEACHER || []).map((t) => t.code);
+  const schTpls = (admDocsCatalog.data?.templates?.SCHOOL || []).map((t) => t.code);
+  ok(
+    "DocumentsVault",
+    "catalog includes Jharkhand (JharSewa/e-Kalyan/JTET), UDISE+ & Future CBSE (SARAS/OASIS/Takeover) + CUSTOM_DOCUMENT",
+    admDocsCatalog.status === 200 &&
+      stuTpls.includes("JH_CASTE_CERT") &&
+      stuTpls.includes("EKALYAN_PASSBOOK") &&
+      stuTpls.includes("CBSE_LOC_REG_SLIP") &&
+      stuTpls.includes("CUSTOM_DOCUMENT") &&
+      teaTpls.includes("JTET_CTET_CERT") &&
+      teaTpls.includes("CBSE_CBP_50HRS") &&
+      schTpls.includes("CBSE_LAND_CERTIFICATE") &&
+      schTpls.includes("TAKEOVER_NOC_BALANCE_AUDIT")
+  );
+
+  // Magic-byte attack disguised as PNG must be rejected (400)
+  const fakeFd = new FormData();
+  fakeFd.set("scope", "STUDENT");
+  fakeFd.set("templateCode", "BIRTH_CERT");
+  fakeFd.set("studentId", stu1Id);
+  fakeFd.set("file", new Blob(["<html><script>alert(1)</script></html>"], { type: "image/png" }), "evil.png");
+  const fakeUp = await apiForm("admin", "/api/documents", fakeFd);
+  ok("DocumentsVault", "disguised HTML/script spoofed as image/png rejected by magic-byte check (400)", fakeUp.status === 400);
+
+  // Custom extra document requires title >= 3 chars
+  const emptyCustomFd = new FormData();
+  emptyCustomFd.set("scope", "SCHOOL");
+  emptyCustomFd.set("templateCode", "CUSTOM_DOCUMENT");
+  emptyCustomFd.set("title", "");
+  emptyCustomFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "extra.pdf");
+  const emptyCustomRes = await apiForm("admin", "/api/documents", emptyCustomFd);
+  ok("DocumentsVault", "CUSTOM_DOCUMENT without custom title rejected (400)", emptyCustomRes.status === 400);
+
+  // Upload Jharkhand Caste Certificate (PDF) & Extra Custom Student Document (PNG)
+  const jhCasteFd = new FormData();
+  jhCasteFd.set("scope", "STUDENT");
+  jhCasteFd.set("templateCode", "JH_CASTE_CERT");
+  jhCasteFd.set("studentId", stu1Id);
+  jhCasteFd.set("documentNo", `JHCST-${ts}`);
+  jhCasteFd.set("issuedBy", "CO Mandu, JharSewa");
+  jhCasteFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "jh_caste_cert.pdf");
+  const jhCasteUp = await apiForm("admin", "/api/documents", jhCasteFd);
+  const casteDocId = jhCasteUp.data?.document?.id || "";
+
+  const extraStuFd = new FormData();
+  extraStuFd.set("scope", "STUDENT");
+  extraStuFd.set("templateCode", "CUSTOM_DOCUMENT");
+  extraStuFd.set("studentId", stu1Id);
+  extraStuFd.set("title", "District Archery Championship Merit");
+  extraStuFd.set("documentNo", `ARCH-${ts}`);
+  extraStuFd.set("file", new Blob([validPngBytes], { type: "image/png" }), "archery_merit.png");
+  const extraStuUp = await apiForm("admin", "/api/documents", extraStuFd);
+  const extraStuDocId = extraStuUp.data?.document?.id || "";
+
+  // Accountant uploads Future CBSE School Land / Takeover Compliance PDF
+  const cbseLandFd = new FormData();
+  cbseLandFd.set("scope", "SCHOOL");
+  cbseLandFd.set("templateCode", "CBSE_LAND_CERTIFICATE");
+  cbseLandFd.set("documentNo", `SARAS-LAND-${ts}`);
+  cbseLandFd.set("issuedBy", "CO & Sub-Registrar Ramgarh");
+  cbseLandFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "cbse_appendix_x_land.pdf");
+  const cbseLandUp = await apiForm("acc", "/api/documents", cbseLandFd);
+  const cbseLandDocId = cbseLandUp.data?.document?.id || "";
+
+  const takeoverFd = new FormData();
+  takeoverFd.set("scope", "SCHOOL");
+  takeoverFd.set("templateCode", "TAKEOVER_NOC_BALANCE_AUDIT");
+  takeoverFd.set("documentNo", `ACQ-${ts}`);
+  takeoverFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "takeover_audit_pack.pdf");
+  const takeoverUp = await apiForm("admin", "/api/documents", takeoverFd);
+
+  ok(
+    "DocumentsVault",
+    "student Jharkhand PDF, student extra PNG & school CBSE/Takeover PDF upload cleanly (201)",
+    jhCasteUp.status === 201 &&
+      extraStuUp.status === 201 &&
+      cbseLandUp.status === 201 &&
+      takeoverUp.status === 201 &&
+      Boolean(casteDocId && extraStuDocId && cbseLandDocId)
+  );
+
+  // Accountant cannot verify; Principal verifies Caste Cert; Principal cannot delete verified doc; Principal rejects CBSE Land w/ reason
+  const accVerifyBlock = await api("acc", "PATCH", `/api/documents/${cbseLandDocId}`, { action: "verify" });
+  const priVerifyOk = await api("principal", "PATCH", `/api/documents/${casteDocId}`, { action: "verify" });
+  const priDelVerifiedBlock = await api("principal", "DELETE", `/api/documents/${casteDocId}`);
+  const priRejectOk = await api("principal", "PATCH", `/api/documents/${cbseLandDocId}`, {
+    action: "reject",
+    rejectionReason: "CO counter-signature stamp missing on page 2",
+  });
+  ok(
+    "DocumentsVault",
+    "Accountant blocked from verify (403), Principal verifies & locks doc against Principal delete (403), and Reject requires reason",
+    accVerifyBlock.status === 403 &&
+      priVerifyOk.status === 200 &&
+      priVerifyOk.data?.document?.verificationStatus === "VERIFIED" &&
+      priDelVerifiedBlock.status === 403 &&
+      priRejectOk.status === 200 &&
+      priRejectOk.data?.document?.verificationStatus === "REJECTED"
+  );
+
+  // Teacher RBAC on Documents Vault & file streaming endpoint
+  const teaWrongStuFd = new FormData();
+  teaWrongStuFd.set("scope", "STUDENT");
+  teaWrongStuFd.set("templateCode", "BIRTH_CERT");
+  teaWrongStuFd.set("studentId", stu1Id);
+  teaWrongStuFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "birth.pdf");
+  const teaWrongStuUp = await apiForm("teacher", "/api/documents", teaWrongStuFd);
+
+  const teaWrongDocDownload = await fetch(`${B}/api/documents/${casteDocId}/file`, {
+    headers: { Cookie: jars.teacher },
+  });
+
+  const teaPeerFd = new FormData();
+  teaPeerFd.set("scope", "TEACHER");
+  teaPeerFd.set("templateCode", "CBSE_CBP_50HRS");
+  teaPeerFd.set("teacherId", peerTeacherId);
+  teaPeerFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "cbp.pdf");
+  const teaPeerUp = await apiForm("teacher", "/api/documents", teaPeerFd);
+
+  const teaSelfFd = new FormData();
+  teaSelfFd.set("scope", "TEACHER");
+  teaSelfFd.set("templateCode", "CBSE_CBP_50HRS");
+  teaSelfFd.set("teacherId", selfTeacherId);
+  teaSelfFd.set("file", new Blob([validPdfBytes], { type: "application/pdf" }), "self_cbp_50hrs.pdf");
+  const teaSelfUp = await apiForm("teacher", "/api/documents", teaSelfFd);
+
+  const admFileDown = await fetch(`${B}/api/documents/${casteDocId}/file?download=1`, {
+    headers: { Cookie: jars.admin },
+  });
+  const admProfAfterDoc = await api("admin", "GET", `/api/profiles?type=STUDENT&id=${stu1Id}`);
+
+  ok(
+    "DocumentsVault",
+    "TEACHER blocked on unassigned student upload/file (403) & peer faculty upload (403), allowed own CBSE 50h CPD (201), file stream & 360° dossier link work",
+    teaWrongStuUp.status === 403 &&
+      teaWrongDocDownload.status === 403 &&
+      teaPeerUp.status === 403 &&
+      teaSelfUp.status === 201 &&
+      admFileDown.status === 200 &&
+      admFileDown.headers.get("x-content-type-options") === "nosniff" &&
+      (admProfAfterDoc.data?.profile?.documents || []).some((d) => d.id === casteDocId && d.verificationStatus === "VERIFIED")
+  );
+
+  // Clean up unverified extra student doc (admin delete) -> deleted file must return 404
+  const admDelExtra = await api("admin", "DELETE", `/api/documents/${extraStuDocId}`);
+  const deadFileRes = await fetch(`${B}/api/documents/${extraStuDocId}/file`, {
+    headers: { Cookie: jars.admin },
+  });
+  ok("DocumentsVault", "Admin deletes uploaded document cleanly and removes file (404)", admDelExtra.status === 200 && deadFileRes.status === 404);
+
   // 13) PRODUCTION GO-LIVE SCENARIOS (Safe Delete Class/Subject + Fresh Start Reset)
   const delOccupiedCls = await api("admin", "DELETE", `/api/academics?type=classroom&id=${clsBId}`);
   ok("GoLive", "deleting classroom with student blocked (409)", delOccupiedCls.status === 409);

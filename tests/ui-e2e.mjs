@@ -818,6 +818,47 @@ async function main() {
       await sleep(200);
     });
 
+    await step("Documents Vault (/documents): Jharkhand + Future CBSE templates, Custom Extra upload, Verify, Vault PDF & Mobile 390px UI", async () => {
+      await browser.goto("/documents");
+      await browser.waitForText("Predefined Optional Checklist", 8000);
+      await browser.checkHorizontalOverflow("Documents Desktop Student");
+
+      // Check School (Jharkhand & CBSE) tab + Future CBSE SARAS & Takeover filters
+      await browser.clickButton("School (Jharkhand & CBSE)");
+      await browser.clickButton("CBSE / SARAS");
+      await browser.waitForText("CBSE Appendix X Land Certificate", 6000);
+      await browser.clickButton("Extra & Takeover");
+      await browser.waitForText("School Takeover Due-Diligence Pack", 6000);
+
+      // Upload a Custom / Extra School Document directly via modal UI
+      await browser.clickButton("Add Custom / Extra Document");
+      await browser.waitForText("Upload Indian / Jharkhand / CBSE Document", 6000);
+      await browser.fillInput('input[placeholder*="Karate"]', "CBSE SARAS Building Sanction Plan");
+      await browser.fillInput('input[placeholder*="JHRC"]', "CBSE-UI-2026-09");
+      await browser.eval(`
+        const inp = document.querySelector('div.fixed.z-50 input[type="file"]');
+        if (!inp) throw new Error("Document file input missing");
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0x45, 0x4f, 0x46])], "saras_plan.pdf", { type: "application/pdf" }));
+        inp.files = dt.files;
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+      `);
+      await browser.clickButton("Upload Document");
+      await browser.waitForText("CBSE SARAS Building Sanction Plan", 8000);
+      await browser.clickButton("Verify");
+      await browser.waitForText("VERIFIED", 8000);
+
+      const beforeVaultPdf = new Set(browser.listDownloads());
+      await browser.clickButton("Vault PDF");
+      await browser.waitForNewDownload(beforeVaultPdf, ".pdf");
+
+      await browser.setViewport(390, 844, true);
+      await sleep(250);
+      await browser.checkHorizontalOverflow("Documents Mobile 390px");
+      await browser.setViewport(1440, 960, false);
+      await sleep(200);
+    });
+
     await step("Fees UI: QuickCollect search status, discount ₹/%, POS print + PDFs, Data behind KPIs, visit all tabs, Add & Delete Fee Structure", async () => {
       await browser.goto("/fees");
       await browser.waitForText("Collect fees");

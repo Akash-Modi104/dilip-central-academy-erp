@@ -63,6 +63,7 @@ model User {
   parentProfile  ParentProfile?
   announcements  Announcement[]
   auditLogs      AuditLog[]
+  principalDocuments SchoolDocument[] @relation("PrincipalDocumentUser")
 }
 
 model Classroom {
@@ -112,6 +113,7 @@ model TeacherProfile {
   substitutions   StaffLeave[]    @relation("LeaveSubstitute")
   payrolls        PayrollRecord[]
   homeworks       Homework[]
+  documents       SchoolDocument[]
 }
 
 model ParentProfile {
@@ -199,6 +201,7 @@ model StudentProfile {
   libraryIssues   LibraryIssue[]
   gatePasses      GatePass[]
   cautionDeposits CautionDeposit[]
+  documents       SchoolDocument[]
 }
 
 model AdmissionApplication {
@@ -756,4 +759,45 @@ model FraudAlertReview {
   reviewedAt   DateTime @default(now())
 
   @@index([status, severity])
+}
+
+// Uploaded school, student, teacher & principal compliance/identity documents (Indian & Jharkhand context)
+model SchoolDocument {
+  id                 String    @id @default(cuid())
+  scope              String    // STUDENT | TEACHER | PRINCIPAL | SCHOOL
+  studentId          String?
+  teacherId          String?
+  principalUserId    String?
+  templateCode       String    // Predefined catalog code or CUSTOM_DOCUMENT
+  title              String
+  category           String    @default("GENERAL")
+  documentNo         String?
+  issuedBy           String?
+  issueDate          String?   // YYYY-MM-DD
+  expiryDate         String?   // YYYY-MM-DD
+  notes              String?
+  fileName           String
+  mimeType           String    // application/pdf | image/jpeg | image/png | image/webp
+  fileSize           Int
+  sha256             String
+  storageKey         String    @unique
+  verificationStatus String    @default("UPLOADED") // UPLOADED | VERIFIED | REJECTED
+  rejectionReason    String?
+  verifiedById       String?
+  verifiedByName     String?
+  verifiedAt         DateTime?
+  uploadedById       String
+  uploadedByName     String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  student       StudentProfile? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  teacher       TeacherProfile? @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  principalUser User?           @relation("PrincipalDocumentUser", fields: [principalUserId], references: [id], onDelete: Cascade)
+
+  @@index([scope, studentId])
+  @@index([scope, teacherId])
+  @@index([scope, principalUserId])
+  @@index([templateCode])
+  @@index([verificationStatus])
 }

@@ -5,6 +5,41 @@ import { invoiceNetPayable } from "@/lib/format";
 import { r2 } from "@/lib/fee-ledger";
 import { recordAudit } from "@/lib/audit";
 import { compareClassNames } from "@/lib/validation";
+import { canAccessDocumentVault, canViewDocument, loadDocumentContext } from "@/lib/document-auth";
+
+function mapProfileDoc(d: {
+  id: string;
+  templateCode: string;
+  title: string;
+  category: string;
+  documentNo: string | null;
+  issuedBy: string | null;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  verificationStatus: string;
+  uploadedByName: string;
+  verifiedByName: string | null;
+  verifiedAt: Date | null;
+  createdAt: Date;
+}) {
+  return {
+    id: d.id,
+    templateCode: d.templateCode,
+    title: d.title,
+    category: d.category,
+    documentNo: d.documentNo,
+    issuedBy: d.issuedBy,
+    fileName: d.fileName,
+    mimeType: d.mimeType,
+    fileSize: d.fileSize,
+    verificationStatus: d.verificationStatus,
+    uploadedByName: d.uploadedByName,
+    verifiedByName: d.verifiedByName,
+    verifiedAt: d.verifiedAt,
+    createdAt: d.createdAt,
+  };
+}
 
 async function getTeacherAllowedClassIds(teacherProfileId: string | null): Promise<string[]> {
   if (!teacherProfileId) return [];
@@ -85,6 +120,8 @@ export async function GET(request: NextRequest) {
 
         const isOwnOrChildFinancial = (role === "STUDENT" && stu.id === session.studentProfileId) || (role === "PARENT" && session.childIds.includes(stu.id));
         const includeMoney = canSeeStudentMoney || isOwnOrChildFinancial;
+        const docCtx = await loadDocumentContext(session);
+        const canSeeStudentDocs = canAccessDocumentVault(role);
 
         const [
           attendances,
@@ -96,6 +133,7 @@ export async function GET(request: NextRequest) {
           invoices,
           cautionDeposits,
           auditLogs,
+          rawStudentDocs,
         ] = await Promise.all([
           canSeeAttendanceDetail
             ? prisma.attendance.findMany({
@@ -170,6 +208,12 @@ export async function GET(request: NextRequest) {
                 where: { entity: "StudentProfile", entityId: stu.id },
                 orderBy: { createdAt: "desc" },
                 take: 15,
+              })
+            : Promise.resolve([]),
+          canSeeStudentDocs
+            ? prisma.schoolDocument.findMany({
+                where: { scope: "STUDENT", studentId: stu.id },
+                orderBy: { createdAt: "desc" },
               })
             : Promise.resolve([]),
         ]);
@@ -277,6 +321,8 @@ export async function GET(request: NextRequest) {
             canSeeAcademics: canSeeStudentAcademics,
             canSeeSensitiveIds: canSeeStudentSensitiveIds,
             canSeeAudit: role === "ADMIN",
+            canSeeDocuments: canSeeStudentDocs,
+            canUploadDocuments: canSeeStudentDocs,
           },
           profile: {
             id: stu.id,
@@ -415,6 +461,9 @@ export async function GET(request: NextRequest) {
               actorName: l.actorName,
               createdAt: l.createdAt,
             })),
+            documents: rawStudentDocs
+              .filter((d) => canViewDocument(session, { ...d, student: { classroomId: stu.classroomId } }, docCtx))
+              .map(mapProfileDoc),
           },
         });
       }
@@ -465,8 +514,10 @@ export async function GET(request: NextRequest) {
         const canSeeSalary = role === "ADMIN" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
         const canSeeLeaves = role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
         const canSeeContact = role !== "STUDENT" && role !== "PARENT";
+        const canSeeTeacherDocs = role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
+        const docCtx = await loadDocumentContext(session);
 
-        const [leaves, payrolls, auditLogs] = await Promise.all([
+        const [leaves, payrolls, auditLogs, rawTeacherDocs] = await Promise.all([
           canSeeLeaves
             ? prisma.staffLeave.findMany({
                 where: { teacherId: t.id },
@@ -489,6 +540,12 @@ export async function GET(request: NextRequest) {
                 take: 15,
               })
             : Promise.resolve([]),
+          canSeeTeacherDocs
+            ? prisma.schoolDocument.findMany({
+                where: { scope: "TEACHER", teacherId: t.id },
+                orderBy: { createdAt: "desc" },
+              })
+            : Promise.resolve([]),
         ]);
 
         await recordAudit(session, "PROFILE_360_VIEWED", "TeacherProfile", t.id, `Viewed 360° profile for faculty ${t.user.name} (${t.employeeId}).`, {
@@ -503,6 +560,8 @@ export async function GET(request: NextRequest) {
             canSeeLeaves,
             canSeeContact,
             canSeeAudit: role === "ADMIN",
+            canSeeDocuments: canSeeTeacherDocs,
+            canUploadDocuments: role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId),
           },
           profile: {
             id: t.id,
@@ -588,6 +647,9 @@ export async function GET(request: NextRequest) {
               details: l.details,
               createdAt: l.createdAt,
             })),
+            documents: rawTeacherDocs
+              .filter((d) => canViewDocument(session, d, docCtx))
+              .map(mapProfileDoc),
           },
         });
       }
@@ -614,6 +676,7 @@ export async function GET(request: NextRequest) {
         const canSeeGovernance = role === "ADMIN" || role === "PRINCIPAL";
         const canSeeAudit = role === "ADMIN" || isSelfPrincipal;
 
+        const canSeePrincipalDocs = role === "ADMIN" || role === "PRINCIPAL";
         const [
           schoolConfig,
           announcements,
@@ -621,6 +684,7 @@ export async function GET(request: NextRequest) {
           reviewedLeavesCount,
           schoolStats,
           auditLogs,
+          rawPrincipalDocs,
         ] = await Promise.all([
           prisma.schoolConfig.findUnique({
             where: { id: "default" },
@@ -671,6 +735,12 @@ export async function GET(request: NextRequest) {
                 take: 15,
               })
             : Promise.resolve([]),
+          canSeePrincipalDocs
+            ? prisma.schoolDocument.findMany({
+                where: { scope: "PRINCIPAL", principalUserId: principalUser.id },
+                orderBy: { createdAt: "desc" },
+              })
+            : Promise.resolve([]),
         ]);
 
         await recordAudit(session, "PROFILE_360_VIEWED", "User", principalUser.id, `Viewed 360° profile for Principal ${principalUser.name}.`, {
@@ -688,6 +758,8 @@ export async function GET(request: NextRequest) {
             canSeeGovernance,
             canSeeAudit,
             canSeeSignatureStatus: canSeeGovernance,
+            canSeeDocuments: canSeePrincipalDocs,
+            canUploadDocuments: canSeePrincipalDocs,
           },
           profile: {
             id: principalUser.id,
@@ -745,6 +817,7 @@ export async function GET(request: NextRequest) {
               details: l.details,
               createdAt: l.createdAt,
             })),
+            documents: rawPrincipalDocs.map(mapProfileDoc),
           },
         });
       }

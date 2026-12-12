@@ -13,11 +13,13 @@ import {
   Download,
   ExternalLink,
   FileBadge2,
+  FolderCheck,
   GraduationCap,
   Lock,
   Mail,
   Phone,
   ShieldCheck,
+  Upload,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -25,6 +27,8 @@ import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
+import { DocumentUploadModal } from "./DocumentUploadModal";
+import { CUSTOM_DOCUMENT_CODE, computeChecklistSummary, type DocumentScope } from "@/lib/documents";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { downloadPdfTable, inrPdf } from "@/lib/download";
 import type { SessionUser, UserRole } from "@/lib/auth";
@@ -514,6 +518,7 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
               role={user.role}
               subSection={subSection}
               setSubSection={setSubSection}
+              onRefresh={() => void loadProfileDetail("STUDENT", detail.profile.id)}
             />
           ) : detail.type === "TEACHER" ? (
             <Teacher360View
@@ -522,6 +527,7 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
               role={user.role}
               subSection={subSection}
               setSubSection={setSubSection}
+              onRefresh={() => void loadProfileDetail("TEACHER", detail.profile.id)}
             />
           ) : (
             <Principal360View
@@ -530,6 +536,7 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
               role={user.role}
               subSection={subSection}
               setSubSection={setSubSection}
+              onRefresh={() => void loadProfileDetail("PRINCIPAL", detail.profile.id)}
             />
           )}
         </div>
@@ -547,23 +554,140 @@ function KV({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+function ProfileDocumentsSection({
+  scope,
+  targetId,
+  documents,
+  canUpload,
+  role,
+  onUploaded,
+}: {
+  scope: DocumentScope;
+  targetId: string;
+  documents: any[];
+  canUpload: boolean;
+  role: UserRole;
+  onUploaded: () => void;
+}) {
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const summary = computeChecklistSummary(scope, documents);
+  const vaultUrl =
+    scope === "STUDENT"
+      ? `/documents?scope=STUDENT&studentId=${targetId}`
+      : scope === "TEACHER"
+      ? `/documents?scope=TEACHER&teacherId=${targetId}`
+      : `/documents?scope=PRINCIPAL&principalUserId=${targetId}`;
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 shadow-xs">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900">
+            <FolderCheck className="h-4 w-4 text-indigo-600" />
+            Uploaded Documents ({documents.length})
+          </h3>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Predefined coverage: {summary.uploadedSlots}/{summary.totalPredefined} optional Indian/Jharkhand/CBSE templates · {summary.customCount} custom extra
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href={vaultUrl}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Checklist &amp; Vault <ExternalLink className="h-3 w-3" />
+          </Link>
+          {canUpload && (
+            <button
+              type="button"
+              onClick={() => setUploadOpen(true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4c0f22]"
+            >
+              <Upload className="h-3.5 w-3.5" /> Upload / Extra Doc
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-2 text-xs">
+        {documents.map((d: any) => (
+          <div
+            key={d.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-slate-900">{d.title}</span>
+                <Badge variant={statusVariant(d.verificationStatus)}>{d.verificationStatus}</Badge>
+                {d.templateCode === CUSTOM_DOCUMENT_CODE && <Badge variant="sky">Extra</Badge>}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                {d.fileName} ({Math.max(1, Math.round(d.fileSize / 1024))} KB)
+                {d.documentNo ? ` · Ref: ${d.documentNo}` : ""}
+                {` · Uploaded ${formatDateTime(d.createdAt)} by ${d.uploadedByName}`}
+                {d.verifiedAt && d.verifiedByName ? ` · Verified ${formatDateTime(d.verifiedAt)} by ${d.verifiedByName}` : ""}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <a
+                href={`/api/documents/${d.id}/file`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Open
+              </a>
+              <a
+                href={`/api/documents/${d.id}/file?download=1`}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Download
+              </a>
+            </div>
+          </div>
+        ))}
+        {documents.length === 0 && (
+          <p className="py-4 text-center text-slate-400">
+            No documents uploaded yet. Use &quot;Upload / Extra Doc&quot; or open the full Indian/Jharkhand/CBSE checklist above.
+          </p>
+        )}
+      </div>
+
+      <DocumentUploadModal
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        onUploaded={onUploaded}
+        userRole={role}
+        defaultScope={scope}
+        defaultStudentId={scope === "STUDENT" ? targetId : undefined}
+        defaultTeacherId={scope === "TEACHER" ? targetId : undefined}
+        defaultPrincipalUserId={scope === "PRINCIPAL" ? targetId : undefined}
+        lockedScopeAndTarget
+      />
+    </div>
+  );
+}
+
 function Student360View({
   profile: p,
   permissions,
   role,
   subSection,
   setSubSection,
+  onRefresh,
 }: {
   profile: any;
   permissions: Record<string, boolean>;
   role: UserRole;
   subSection: string;
   setSubSection: (v: string) => void;
+  onRefresh: () => void;
 }) {
   const sections: Array<[string, string]> = [
     ["overview", "Personal & Guardians"],
     ...(role !== "LIBRARIAN" ? ([["academics", `Attendance (${p.attSummary?.ratePct ?? "—"}%) & Exams`]] as Array<[string, string]>) : []),
     ["campus", `Certificates (${(p.certificates || []).length}) · Library (${(p.libraryIssues || []).length}) · Gate`],
+    ...(permissions.canSeeDocuments ? ([["documents", `Documents (${(p.documents || []).length})`]] as Array<[string, string]>) : []),
     ...(permissions.canSeeMoney && p.feeSummary ? ([["fees", `Fees & Receipts (Due ${formatCurrency(p.feeSummary.totalOutstanding)})`]] as Array<[string, string]>) : []),
     ...(permissions.canSeeAudit ? ([["audit", `Audit Trail (${(p.auditLogs || []).length})`]] as Array<[string, string]>) : []),
   ];
@@ -866,6 +990,17 @@ function Student360View({
         </div>
       )}
 
+      {subSection === "documents" && permissions.canSeeDocuments && (
+        <ProfileDocumentsSection
+          scope="STUDENT"
+          targetId={p.id}
+          documents={p.documents || []}
+          canUpload={Boolean(permissions.canUploadDocuments)}
+          role={role}
+          onUploaded={onRefresh}
+        />
+      )}
+
       {subSection === "audit" && permissions.canSeeAudit && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <h3 className="mb-3 text-sm font-bold text-slate-900">Recent Profile Audit Events</h3>
@@ -893,16 +1028,19 @@ function Teacher360View({
   role,
   subSection,
   setSubSection,
+  onRefresh,
 }: {
   profile: any;
   permissions: Record<string, boolean>;
   role: UserRole;
   subSection: string;
   setSubSection: (v: string) => void;
+  onRefresh: () => void;
 }) {
   const sections: Array<[string, string]> = [
     ["overview", "Faculty Bio & Classes"],
     ["timetable", `Timetable (${(t.timetableSlots || []).length}) & Homework`],
+    ...(permissions.canSeeDocuments ? ([["documents", `Documents (${(t.documents || []).length})`]] as Array<[string, string]>) : []),
     ...(permissions.canSeeLeaves ? ([["leaves", `Leaves (${(t.leaves || []).length})`]] as Array<[string, string]>) : []),
     ...(permissions.canSeeSalary && t.compensation ? ([["payroll", "Salary & Payslips"]] as Array<[string, string]>) : []),
     ...(permissions.canSeeAudit ? ([["audit", `Audit Trail (${(t.auditLogs || []).length})`]] as Array<[string, string]>) : []),
@@ -1113,6 +1251,17 @@ function Teacher360View({
         </div>
       )}
 
+      {subSection === "documents" && permissions.canSeeDocuments && (
+        <ProfileDocumentsSection
+          scope="TEACHER"
+          targetId={t.id}
+          documents={t.documents || []}
+          canUpload={Boolean(permissions.canUploadDocuments)}
+          role={role}
+          onUploaded={onRefresh}
+        />
+      )}
+
       {subSection === "audit" && permissions.canSeeAudit && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <h3 className="mb-3 text-sm font-bold text-slate-900">Recent Actions by {t.name}</h3>
@@ -1140,16 +1289,19 @@ function Principal360View({
   role,
   subSection,
   setSubSection,
+  onRefresh,
 }: {
   profile: any;
   permissions: Record<string, boolean>;
   role: UserRole;
   subSection: string;
   setSubSection: (v: string) => void;
+  onRefresh: () => void;
 }) {
   const sections: Array<[string, string]> = [
     ["overview", "Leadership & School"],
     ["governance", `Circulars (${(pr.announcements || []).length})${permissions.canSeeGovernance ? ` & Certificates (${(pr.certificatesIssued || []).length})` : ""}`],
+    ...(permissions.canSeeDocuments ? ([["documents", `Documents (${(pr.documents || []).length})`]] as Array<[string, string]>) : []),
     ...(permissions.canSeeAudit ? ([["audit", `Activity Trail (${(pr.auditLogs || []).length})`]] as Array<[string, string]>) : []),
   ];
 
@@ -1263,6 +1415,17 @@ function Principal360View({
             </div>
           )}
         </div>
+      )}
+
+      {subSection === "documents" && permissions.canSeeDocuments && (
+        <ProfileDocumentsSection
+          scope="PRINCIPAL"
+          targetId={pr.id}
+          documents={pr.documents || []}
+          canUpload={Boolean(permissions.canUploadDocuments)}
+          role={role}
+          onUploaded={onRefresh}
+        />
       )}
 
       {subSection === "audit" && permissions.canSeeAudit && (

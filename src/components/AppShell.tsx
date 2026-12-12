@@ -30,6 +30,7 @@ import {
   ScanText,
   Activity,
   UserCheck,
+  FolderCheck,
 } from "lucide-react";
 import { ProductTour } from "./ProductTour";
 import { trackClientActivity } from "@/lib/client-audit";
@@ -110,6 +111,13 @@ const NAV_ITEMS: NavItem[] = [
     label: "Certificates & TC",
     icon: FileBadge2,
     roles: ["PRINCIPAL", "ADMIN", "STUDENT", "PARENT"],
+  },
+  {
+    href: "/documents",
+    label: "Documents Vault",
+    mobileLabel: "Docs",
+    icon: FolderCheck,
+    roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "TEACHER"],
   },
   {
     href: "/transport",
