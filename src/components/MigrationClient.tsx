@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Camera,
   CheckCircle2,
@@ -315,7 +316,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                   p.dayWindow,
                   p.title,
                   p.owner,
-                  p.checklist.join(" • "),
+                  `ENTER NOW: ${p.enterNow.join(" • ")} | SKIP FOR LATER: ${p.skipForLater.join(" • ")} | WORKS IMMEDIATELY: ${p.worksImmediately}`,
                 ]),
               })
             }
@@ -635,25 +636,52 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       )}
 
       {tab === "plan" && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {REGISTER_MIGRATION_PLAN.map((phase) => (
-            <div key={phase.phase} className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <Badge variant="amber">{phase.phase} · {phase.dayWindow}</Badge>
-                <span className="text-[11px] font-semibold text-slate-500">{phase.owner}</span>
+        <div className="space-y-4">
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-950">
+            <strong className="text-sm font-bold">Zero-Hiccup Go-Live Rule (Next-Day Usable):</strong>{" "}
+            You do <strong>not</strong> need to fill every module or old paper receipt on Day 1. Complete <strong>Steps 0 to 4</strong> in order and your Fee Counter, Receipts, WhatsApp Reminders, and Student Search work cleanly from the next morning. Attendance, HR Payroll, Exams, and Library can be switched on in Week 2 or Month 1 without blocking anything.
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {REGISTER_MIGRATION_PLAN.map((phase) => (
+              <div key={phase.phase} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
+                <div>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <Badge variant="amber">{phase.phase} · {phase.dayWindow}</Badge>
+                    <span className="text-[11px] font-semibold text-slate-500">{phase.owner}</span>
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900">{phase.title}</h3>
+                  <p className="mt-1 text-xs text-slate-600">{phase.goal}</p>
+                  <div className="mt-3 space-y-2 border-t border-slate-100 pt-2.5 text-xs">
+                    <div>
+                      <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800">Enter Now (Required)</div>
+                      <ul className="space-y-1 text-slate-700">
+                        {phase.enterNow.map((item, i) => (
+                          <li key={i} className="flex items-start gap-2">
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-2">
+                      <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">Safely Skip For Later</div>
+                      <ul className="space-y-0.5 text-[11px] text-slate-600">
+                        {phase.skipForLater.map((item, i) => (
+                          <li key={i}>• {item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                  <span className="text-[11px] font-semibold text-indigo-700">✓ Works Immediately: {phase.worksImmediately}</span>
+                  <Link href={phase.href} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100">
+                    {phase.actionLabel} →
+                  </Link>
+                </div>
               </div>
-              <h3 className="text-sm font-bold text-slate-900">{phase.title}</h3>
-              <p className="mt-1 text-xs text-slate-600">{phase.goal}</p>
-              <ul className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 text-xs text-slate-700">
-                {phase.checklist.map((item, i) => (
-                  <li key={i} className="flex items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
 

@@ -53,83 +53,140 @@ export interface MigrationPhase {
   dayWindow: string;
   title: string;
   owner: string;
+  href: string;
+  actionLabel: string;
   goal: string;
-  checklist: string[];
+  enterNow: string[];
+  skipForLater: string[];
+  worksImmediately: string;
 }
 
 export const REGISTER_MIGRATION_PLAN: MigrationPhase[] = [
   {
-    phase: "Phase 0",
-    dayWindow: "Day 0 (Evening Cutoff)",
-    title: "Paper Register Cutoff & Cash Tally Freeze",
-    owner: "Owner / Admin + Accountant",
-    goal: "Draw a clean cutoff line across every physical register so nothing gets entered twice.",
-    checklist: [
-      "Draw a red ink cutoff line in Cash Book, Fee Memos book, and Admission Register after closing day collection.",
-      "Note down the exact last Paper Receipt No. (e.g. Memo #1842) and last Admission No. (e.g. DCA-2026-701).",
-      "Count physical cash in drawer + pending cheques (including Post-Dated Cheques / PDC dates) and sign off Day-0 closing balance.",
-    ],
-  },
-  {
-    phase: "Phase 1",
-    dayWindow: "Day 1 Morning",
-    title: "Setup Masters, Classes, Bus Routes & Fee Templates",
+    phase: "Step 0 · Clean Start",
+    dayWindow: "Before Day 1 (15 mins)",
+    title: "Remove / Replace Dummy Data Safely",
     owner: "Owner / Admin",
-    goal: "Ensure every class, bus route, fee structure (New vs Existing/Staff Ward), and late fine slab exists before student import.",
-    checklist: [
-      "Verify Classes (Nursery–Class X) in Academics & Bus Routes (with monthly bus fee) in Transport.",
-      "Add Fee Structures (Tuition, Exam, Annual, Lab) tagged to All / New Admission / Existing / Staff Ward.",
-      "Add Uniforms/Books Store items in Fee Catalog and configure Flat or Slab Late Fines in Settings.",
+    href: "/settings",
+    actionLabel: "Open Settings & Backups",
+    goal: "Never mix dummy demo students or test rupees with real school accounts.",
+    enterNow: [
+      "First take a safety snapshot in School Settings -> Data Backup (Download DB Snapshot).",
+      "Keep your Admin login, School Config, and Classrooms structure; clear dummy test students, dummy invoices, dummy payments, and dummy books before real entry.",
+      "Draw a red-ink cutoff line in physical Fee Register & Cash Book and note last Paper Receipt No.",
     ],
+    skipForLater: [
+      "Do NOT re-enter old graduated/TC students from previous years.",
+      "Do NOT enter last year's already-paid fee receipts.",
+    ],
+    worksImmediately: "Clean zeroed ledgers ready for real opening balances.",
   },
   {
-    phase: "Phase 2",
-    dayWindow: "Day 1–2",
-    title: "Digitize Student Admission & Class Registers (Photo + OCR)",
-    owner: "Clerk / Principal",
-    goal: "Bring all active students class-by-class from bound admission & attendance registers into ERP.",
-    checklist: [
-      "Photograph each register page in bright even light (keep camera flat above the page, avoid shadows).",
-      "Upload page images in the OCR Scanner below (grayscale + high-contrast auto-improves faded ink).",
-      "Run Local OCR (zero cloud upload), verify Admission No., Name, Father Name, Class, Mobile, Bus Route, and Opening Arrear side-by-side.",
-      "Import batch by class; ERP archives the original register photo with batch ID (MIG-2026-XXXX) for future audit.",
+    phase: "Step 1 · Foundation",
+    dayWindow: "Day 1 Morning (45 mins)",
+    title: "School Identity, Signatures & Staff Passwords",
+    owner: "Owner / Admin + Principal",
+    href: "/settings",
+    actionLabel: "Open School Settings",
+    goal: "Set up official branding, late fine rules, UPI QR, and secure staff logins.",
+    enterNow: [
+      "Enter School Name, Address, UDISE Code, Affiliation No (leave blank if N/A), Academic Session (2026-27), and School UPI ID.",
+      "Choose Late Fine rule (Flat Rs./Day or Day-Bracket Slabs) and Accountant concession approval limit.",
+      "Create real staff accounts (Principal, Accountant) and draw/upload digital signatures.",
     ],
+    skipForLater: [
+      "Automatic nightly cron switches can stay OFF for Week 1 while staff learn manual billing.",
+      "Leave SMTP email blank if not using automated email.",
+    ],
+    worksImmediately: "Official PDF letterheads, UPI QR code generation, and role-based login security.",
   },
   {
-    phase: "Phase 3",
-    dayWindow: "Day 2–3",
-    title: "Migrate Opening Dues, Advance/Caution Deposits & Recent Fee Memos",
-    owner: "Accountant",
-    goal: "Load exact unpaid fee arrears, held security/caution deposits, and current-session fee memos.",
-    checklist: [
-      "Upload Fee Register / Defaulter Book pages -> select 'Opening Fee Dues / Arrears' -> import pending balances per student.",
-      "Upload carbon-copy Fee Memo sheets from current session -> import historical receipts with original Memo No. referenced.",
-      "Enter any Caution / Security Deposits held per student so TC refund settlement balances automatically later.",
-      "Record any Post-Dated Cheques (PDC) in hand with maturity date & bank name.",
+    phase: "Step 2 · Structure",
+    dayWindow: "Day 1 Noon (20 mins)",
+    title: "Classrooms & Bus Routes Only",
+    owner: "Owner / Admin",
+    href: "/academics",
+    actionLabel: "Open Academics / Transport",
+    goal: "Create the buckets students will be placed into.",
+    enterNow: [
+      "Confirm all active Classes & Sections (Nursery - A through Class X - B) and room capacities.",
+      "Add active Bus Routes with route code (e.g. BUS-R1) and monthly bus fee in Transport & Bus.",
     ],
+    skipForLater: [
+      "SKIP Subjects, Class-Teacher Mapping, and Period Timetable for Week 2/Month 1 — Fees & Attendance do NOT wait on timetable!",
+    ],
+    worksImmediately: "Class capacity tracking and automatic bus fee calculation.",
   },
   {
-    phase: "Phase 4",
-    dayWindow: "Day 3–4",
-    title: "Migrate Library Accession Books & Link Sibling Families",
-    owner: "Librarian + Accountant",
-    goal: "Complete remaining non-tuition books and link household siblings.",
-    checklist: [
-      "Scan Library Accession Register pages -> import books, authors, shelf numbers, and copy counts.",
-      "Click 'Auto-Link Siblings' in Fees Counter / Advance tab to group brothers/sisters for 1-click Family Receipts.",
+    phase: "Step 3 · Next-Day Ready",
+    dayWindow: "Day 1 Afternoon (2–3 hrs)",
+    title: "Active Students + Unpaid Opening Arrears",
+    owner: "Clerk / Principal / Admin",
+    href: "/students",
+    actionLabel: "Open Students / OCR Import",
+    goal: "Load active students class-by-class using Register Photo OCR or CSV so the school counter works TOMORROW morning.",
+    enterNow: [
+      "Enter or OCR-scan only essential fields: Admission No., Student Name, Father Name, Class, 10-digit Guardian Mobile, Bus Route, RTE / Sibling %, and Opening Arrear Rs. (if unpaid).",
+      "Tag Student Fee Group (Existing / New Admission / Staff Ward) for accurate billing templates.",
     ],
+    skipForLater: [
+      "SKIP APAAR ID, UDISE PEN, Blood Group, Mother Occupation, and Photos on Day 1 — edit them anytime later without blocking billing.",
+    ],
+    worksImmediately: "Fee Counter Search, Gate Passes, Bonafide Certificates, and Daily Attendance are 100% USABLE NEXT MORNING!",
   },
   {
-    phase: "Phase 5",
-    dayWindow: "Day 5–7 (Cutover)",
-    title: "Parallel Check, Trial Balance Sign-Off & Go Live",
-    owner: "Owner / Admin + Accountant",
-    goal: "Prove ERP rupee totals match physical registers before retiring paper memos.",
-    checklist: [
-      "Compare ERP Accounts > Financial Statements (Trial Balance & Receivables) against physical Defaulter Register total.",
-      "Run counter receipts in ERP alongside paper book for 3 days; check Day-End Cash Register at 4 PM each day.",
-      "Export a verified SQLite Backup + take daily encrypted backups from Settings > Data Backup.",
+    phase: "Step 4 · Start Counter",
+    dayWindow: "Day 2 Morning (30 mins)",
+    title: "Fee Structures, Sibling Links & Pending Cheques",
+    owner: "Accountant + Admin",
+    href: "/fees",
+    actionLabel: "Open Fees & Collection",
+    goal: "Start issuing live POS & A4 fee receipts from Day 2 morning with zero hiccups.",
+    enterNow: [
+      "Add Monthly Tuition & Annual Fee Structures in Fees -> Fee Structures.",
+      "Click 'Auto-Link Siblings' once in Fees -> Caution, Store, PDC & Family.",
+      "Enter any Held Caution Deposits and Unmatured Post-Dated Cheques (PDCs) currently in drawer.",
     ],
+    skipForLater: [
+      "SKIP Uniform/Book Store inventory and historical paid cash memos unless needed for tax/audit.",
+    ],
+    worksImmediately: "POS 58/80mm & A4 Receipts, Consolidated Family Receipts, WhatsApp Fee Reminders, Day-End Cash Register, and Bank Deposit Slips.",
+  },
+  {
+    phase: "Step 5 · Week 2 Expansion",
+    dayWindow: "Week 2 (When Counter Is Stable)",
+    title: "Daily Attendance, Staff HR & Certificates / TC",
+    owner: "Principal + Teachers",
+    href: "/attendance",
+    actionLabel: "Open Attendance & HR",
+    goal: "Turn on non-finance campus routines once fee collection is smooth.",
+    enterNow: [
+      "Teachers open Attendance -> pick Class -> mark Absent/Late (uses Day 1 student list immediately).",
+      "Add Teacher profiles in Staff HR & Payroll when ready to track CL/SL/EL leave and run end-of-month EPF/PT payroll.",
+      "Issue TC / Bonafide / Character Certificates with automatic fee & caution deposit clearance checks.",
+    ],
+    skipForLater: [
+      "Leave Payroll and Leave Balances for month-end if starting mid-month.",
+    ],
+    worksImmediately: "Live daily attendance %, instant absentee WhatsApp alerts, and dues-verified TC issuance.",
+  },
+  {
+    phase: "Step 6 · Month 1 Full ERP",
+    dayWindow: "Month 1+ (No Rush)",
+    title: "Timetable, Homework, Exams, Library & Financial Statements",
+    owner: "Principal + Librarian + Accountant",
+    href: "/exams",
+    actionLabel: "Open Exams / Library / Accounts",
+    goal: "Activate remaining modules at your own pace without disrupting daily billing.",
+    enterNow: [
+      "Assign Subjects & Timetable in Academics, then post Homework & Schedule Exams -> Enter Marks -> Download JAC/CBSE Marksheets.",
+      "Scan Library Accession Register via OCR to enable book lending + automatic Rs.10/day fines.",
+      "Review Accounts -> Trial Balance / P&L / Balance Sheet / GST Summary & export Tally XML for your CA.",
+    ],
+    skipForLater: [
+      "Turn on automatic monthly invoice / late fine switches in Settings only after 1 full month of manual review.",
+    ],
+    worksImmediately: "100% end-to-end automated school ERP + CA-ready financial statements.",
   },
 ];
 

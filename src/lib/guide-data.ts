@@ -679,8 +679,65 @@ const WF_LIBRARIAN_DESK: RoleWorkflow = {
   ],
 };
 
+const WF_GO_LIVE_ORDER: RoleWorkflow = {
+  id: "go-live-data-order",
+  badge: "Start Here · Day 1 Order",
+  title: "School Go-Live & Data Entry Order (Replace Dummy Data Without Hiccups)",
+  shortTitle: "Go-Live Order & Data Setup",
+  summary:
+    "Exact order to replace dummy data and enter real school records so the Fee Counter, Receipts & Student Search start working NEXT MORNING—without needing to fill every module on Day 1.",
+  hindiSummary:
+    "डमी डेटा हटाकर असली स्कूल डेटा सही क्रम में भरने का आसान तरीका—ताकि पहले दिन सिर्फ जरूरी जानकारी डालते ही अगले दिन सुबह से फीस काउंटर व रसीदें बिना किसी रुकावट के चालू हो जाएं।",
+  href: "/migration",
+  actionLabel: "Open Migration & Go-Live Plan",
+  icon: Database,
+  importantNote:
+    "You do NOT need Timetable, Exams, Library, HR Payroll, or old paid receipts on Day 1. Follow Steps 0 → 4 in order for next-day counter readiness.",
+  steps: [
+    {
+      stepTitle: "Step 0 & 1 (Before Day 1 / Day 1 Morning): Clean Dummy Data + School Settings",
+      instruction:
+        "Take a safety DB Snapshot in School Settings -> Data Backup. Clear dummy test students/invoices/receipts while keeping Admin login & Classes. Then update School Name, UDISE, Session, School UPI ID, Late Fine Mode (Flat or Slabs), Staff Logins, and Digital Signatures.",
+      hindiTip:
+        "सबसे पहले 'Data Backup' से एक बैकअप लें। डमी छात्र व रसीदें हटाकर स्कूल का नाम, UDISE, सेशन, UPI ID, लेट फाइन नियम और स्टाफ पासवर्ड व डिजिटल सिग्नेचर सेट करें।",
+      clickHint: "School Settings -> Data Backup -> School Config -> Fee Rules -> Signatures",
+      whatHappens: "Official PDFs, UPI QR codes, and secure logins are immediately ready.",
+      screenshot: "/images/guide-shots/settings-overview.jpg",
+      caption: "Step 1 — School Settings, Fee Rules & Backups",
+    },
+    {
+      stepTitle: "Step 2 & 3 (Day 1): Verify Classes, Bus Routes & Active Students (Next-Day Ready)",
+      instruction:
+        "Confirm Classes in 'Academics' (skip Subjects & Timetable for now) and Bus Routes in 'Transport'. Next, enter/scan ONLY active students via 'Students' or 'Register Migration (OCR)' with Admission No., Name, Father Name, Class, Mobile, Bus Route, RTE/Sibling %, and any unpaid Opening Arrear. Skip APAAR/Blood Group/old passed-out students for now.",
+      hindiTip:
+        "पहले क्लासरूम (Nursery–Class X) और बस रूट जांचें (टाइमटेबल बाद में बना सकते हैं)। फिर सिर्फ मौजूदा सक्रिय छात्रों का नाम, पिता का नाम, क्लास, मोबाइल, बस रूट व पिछला बकाया 'Students' या 'Register Migration (OCR)' से डालें।",
+      clickHint: "Academics -> Transport -> Register Migration (OCR) / Students",
+      whatHappens: "Fee Counter Search, Gate Passes, Bonafide Certificates & Daily Attendance start working the very next morning.",
+      screenshot: "/images/guide-shots/students-register.jpg",
+      caption: "Step 2 — Active Student Master & OCR Register Import",
+    },
+    {
+      stepTitle: "Step 4–6 (Day 2 Counter + Week 2/Month 1 Optional Rollout)",
+      instruction:
+        "On Day 2, add Monthly/Annual Fee Structures, click 'Auto-Link Siblings', and record any Held Caution Deposits or Pending PDC Cheques. Do NOT type last year's already-paid receipts! Turn on Attendance & HR Payroll in Week 2, and Timetable/Exams/Library/Financial Statements in Month 1.",
+      hindiTip:
+        "दूसरे दिन से 'Fees' में मासिक/सालाना फीस स्ट्रक्चर डालकर POS/A4 रसीदें काटना शुरू करें। पिछले साल की भरी हुई पुरानी रसीदें टाइप करने की जरूरत नहीं है। हाजिरी, सैलरी, परीक्षा व लाइब्रेरी दूसरे हफ्ते या अगले महीने आराम से शुरू करें।",
+      clickHint: "Fees -> Fee Structures -> Caution/Store/PDC/Family -> Collect Fees",
+      whatHappens: "Zero hiccups: daily fee counter runs cleanly while academic modules roll out gradually.",
+      screenshot: "/images/guide-shots/fees-quick-collect.jpg",
+      caption: "Step 3 — Live Fee Counter, Family Receipts & Gradual ERP Rollout",
+    },
+  ],
+  buttons: [
+    { buttonName: "Migration Plan PDF", whereIsIt: "Register Migration Header", colorCue: "rose", whatItDoes: "Downloads the complete 6-step Enter Now vs Skip For Later checklist.", hindiMeaning: "किस क्रम में डेटा डालना है इसकी पूरी PDF चेकलिस्ट डाउनलोड करता है।", undoOrRule: "Read-only printable checklist." },
+    { buttonName: "Run Local OCR", whereIsIt: "Register Migration Scanner", colorCue: "indigo", whatItDoes: "Reads uploaded paper register photos locally without external APIs.", hindiMeaning: "रजिस्टर की फोटो से नाम व नंबर पढ़कर टेबल में भरता है।", undoOrRule: "Verify rows side-by-side before clicking Import." },
+    { buttonName: "Auto-Link Siblings", whereIsIt: "Fees -> Caution, Store, PDC & Family", colorCue: "emerald", whatItDoes: "Groups brothers/sisters automatically for 1-receipt Family Checkout.", hindiMeaning: "एक ही परिवार के बच्चों को आपस में जोड़ता है ताकि एक साथ फीस जमा हो सके।", undoOrRule: "Safe to re-run anytime." },
+  ],
+};
+
 export const WORKFLOWS_BY_ROLE: Record<RoleKey, RoleWorkflow[]> = {
   ACCOUNTANT: [
+    WF_GO_LIVE_ORDER,
     WF_COLLECT_POS,
     WF_INVOICES_DEMAND,
     WF_ACCOUNTS_ANALYTICS,
@@ -688,6 +745,7 @@ export const WORKFLOWS_BY_ROLE: Record<RoleKey, RoleWorkflow[]> = {
     WF_CAMPUS_OPS,
   ],
   PRINCIPAL: [
+    WF_GO_LIVE_ORDER,
     WF_PRINCIPAL_DASH_ADMISSIONS_CERTS,
     WF_STUDENTS_FULL,
     WF_ATTENDANCE_ABSENTEE,
@@ -705,6 +763,7 @@ export const WORKFLOWS_BY_ROLE: Record<RoleKey, RoleWorkflow[]> = {
     WF_LIBRARIAN_DESK,
   ],
   ADMIN: [
+    WF_GO_LIVE_ORDER,
     WF_ADMIN_OWNER_CONTROLS,
     WF_ACCOUNTS_ANALYTICS,
     WF_COLLECT_POS,
