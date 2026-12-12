@@ -122,7 +122,7 @@ export async function GET(request: NextRequest) {
     const [periodPayments, openInvoices, periodExpenses, periodPayroll, heldWallets, allCautionHeld, periodSettledCaution, periodRefunds] =
       await Promise.all([
         prisma.payment.findMany({
-          where: { ...COUNTED_PAYMENT, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
+          where: { ...COUNTED_PAYMENT, method: { not: "PAPER_RECORD" }, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
           include: {
             invoice: {
               select: {

@@ -62,12 +62,27 @@ class CDPBrowser {
     if (!fs.existsSync(CHROME_BIN)) {
       throw new Error(`Chrome binary not found at ${CHROME_BIN}`);
     }
+    const defaultPrefDir = path.join(this.profileDir, "Default");
+    fs.mkdirSync(defaultPrefDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(defaultPrefDir, "Preferences"),
+      JSON.stringify({
+        credentials_enable_service: false,
+        profile: {
+          password_manager_enabled: false,
+          password_manager_leak_detection: false,
+        },
+      })
+    );
     const args = [
       "--headless=new",
+      "--incognito",
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
       "--disable-background-networking",
+      "--no-first-run",
+      "--no-default-browser-check",
       "--remote-debugging-port=0",
       `--user-data-dir=${this.profileDir}`,
       "--window-size=1440,960",
@@ -124,10 +139,14 @@ class CDPBrowser {
     await this.send("Runtime.enable");
     await this.send("DOM.enable");
     await this.send("Network.enable");
+    const targetInfo = await this.send("Target.getTargetInfo").catch(() => null);
     await this.send("Browser.setDownloadBehavior", {
       behavior: "allow",
       downloadPath: this.downloadDir,
       eventsEnabled: true,
+      ...(targetInfo?.targetInfo?.browserContextId
+        ? { browserContextId: targetInfo.targetInfo.browserContextId }
+        : {}),
     });
     await this.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `
@@ -217,6 +236,10 @@ class CDPBrowser {
   }
 
   async setViewport(width, height, mobile = false) {
+    if (!mobile && width === 1440 && height === 960) {
+      await this.send("Emulation.clearDeviceMetricsOverride");
+      return;
+    }
     await this.send("Emulation.setDeviceMetricsOverride", {
       width,
       height,
@@ -264,19 +287,26 @@ class CDPBrowser {
   }
 
   async clickMouseAt(x, y) {
-    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    const px = Math.round(x);
+    const py = Math.round(y);
+    await this.send("Page.bringToFront").catch(() => {});
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: px, y: py });
+    await sleep(40);
     await this.send("Input.dispatchMouseEvent", {
       type: "mousePressed",
-      x,
-      y,
+      x: px,
+      y: py,
       button: "left",
+      buttons: 1,
       clickCount: 1,
     });
+    await sleep(40);
     await this.send("Input.dispatchMouseEvent", {
       type: "mouseReleased",
-      x,
-      y,
+      x: px,
+      y: py,
       button: "left",
+      buttons: 0,
       clickCount: 1,
     });
     await sleep(180);
@@ -331,17 +361,20 @@ class CDPBrowser {
         const avail = els.filter((e) => !e.closest("aside")).map((e) => norm(e.innerText) + "[" + Math.round(e.getBoundingClientRect().width) + "x" + Math.round(e.getBoundingClientRect().height) + "]").filter(Boolean).slice(0, 25);
         return { err: "button/link not found: " + match + " at " + location.pathname + " | mainButtons=" + JSON.stringify(avail) };
       }
-      hit.scrollIntoView({ block: "center", inline: "center" });
+      const r0 = hit.getBoundingClientRect();
+      if (r0.top < 0 || r0.bottom > window.innerHeight || r0.left < 0 || r0.right > window.innerWidth) {
+        hit.scrollIntoView({ block: "center", inline: "center" });
+      }
       const r = hit.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       const atPt = document.elementFromPoint(cx, cy);
-      const occluded = atPt && hit !== atPt && !hit.contains(atPt) && !atPt.contains(hit);
+      const occluded = !atPt || (hit !== atPt && !hit.contains(atPt) && !atPt.contains(hit));
       return {
         x: cx,
         y: cy,
         disabled: !!hit.disabled,
-        occludedBy: occluded ? (atPt.tagName + "." + String(atPt.className || "").slice(0, 60) + " text=" + (atPt.innerText || "").slice(0, 30)) : null
+        occludedBy: occluded ? (atPt ? (atPt.tagName + "." + String(atPt.className || "").slice(0, 60) + " text=" + (atPt.innerText || "").slice(0, 30)) : "OUTSIDE_VIEWPORT") : null
       };
     `);
     if (pos?.err) throw new Error(pos.err);
@@ -349,6 +382,7 @@ class CDPBrowser {
     if (pos.occludedBy) {
       throw new Error(`Button "${textMatch}" is covered at (${Math.round(pos.x)},${Math.round(pos.y)}) by ${pos.occludedBy}`);
     }
+    this.lastClick = { text: textMatch, x: Math.round(pos.x), y: Math.round(pos.y) };
     await sleep(80);
     await this.clickMouseAt(pos.x, pos.y);
   }
@@ -476,6 +510,21 @@ async function loginAs(browser, email, password = "password123", deskLabel = "")
 }
 
 async function logoutViaUI(browser) {
+  await browser.eval(`
+    window.__logoutDiag = { domClicks: 0, mEvents: [] };
+    const b = document.querySelector('button[data-tour="header-logout"]');
+    b?.addEventListener('click', () => { window.__logoutDiag.domClicks++; }, true);
+    for (const ev of ['pointerdown', 'mousedown', 'mouseup', 'click']) {
+      window.addEventListener(ev, (e) => {
+        if (window.__logoutDiag.mEvents.length < 12) {
+          window.__logoutDiag.mEvents.push({
+            t: ev, x: Math.round(e.clientX), y: Math.round(e.clientY),
+            tag: e.target?.tagName, txt: (e.target?.innerText || '').slice(0, 20)
+          });
+        }
+      }, true);
+    }
+  `);
   await browser.clickButton("Logout", { exact: true });
   try {
     await browser.waitUntil(`window.location.pathname === "/login"`, 8000);
@@ -486,15 +535,22 @@ async function logoutViaUI(browser) {
       const pt = r ? document.elementFromPoint(r.left + r.width/2, r.top + r.height/2) : null;
       return {
         href: location.href,
+        hasFocus: document.hasFocus(),
         scrollY: window.scrollY,
+        scrollX: window.scrollX,
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        vvScale: window.visualViewport?.scale,
+        domClicks: window.__logoutDiag?.domClicks,
+        mEvents: window.__logoutDiag?.mEvents,
+        lastClick: ${JSON.stringify(browser.lastClick || null)},
         rect: r ? { l: r.left, t: r.top, w: r.width, h: r.height } : null,
         ptTag: pt?.tagName,
         ptText: (pt?.innerText || "").slice(0, 30),
-        bodyEnd: (document.body.innerText || "").slice(0, 200)
       };
     `).catch(() => ({}));
     throw new Error(
-      `${e.message} | diag=${JSON.stringify(diag)} | dialogs=${JSON.stringify(browser.dialogsSeen)} | authEvents=${JSON.stringify(browser.authEvents.slice(-5))}`
+      `${e.message} | diag=${JSON.stringify(diag)} | authEvents=${JSON.stringify(browser.authEvents.slice(-5))}`
     );
   }
   await sleep(300);
@@ -909,10 +965,11 @@ async function main() {
       await browser.waitForText("Jharkhand & National Holidays");
       await sleep(300);
       await browser.clickButton("Issue Gate Pass");
+      await browser.fillByLabel("Pass Type", "VISITOR");
       await browser.fillInput('input[placeholder="Guardian / Visitor Name"]', "Ramesh UI Visitor");
       await browser.fillInput('input[placeholder="Phone (+91)"]', "9835111222");
       await browser.fillInput('input[placeholder="Purpose"]', "UI Enquiry");
-      await browser.clickButton("Issue Gate Pass", { within: ".fixed" });
+      await browser.clickButton("Issue Gate Pass", { within: "div.fixed.z-50" });
       await browser.waitForText("Ramesh UI Visitor", 8000);
       await browser.clickButton("Mark Out");
       await sleep(300);
@@ -1120,9 +1177,9 @@ async function main() {
       await browser.waitForText("Demo data cleared", 12000);
 
       await browser.goto("/students");
-      await sleep(500);
+      await browser.waitForText("No student records match your filter.", 8000);
       const stuTxt = await browser.bodyText();
-      assert.ok(stuTxt.includes("0") || stuTxt.includes("No students"), "Students still present after Fresh Start");
+      assert.equal(/DCA-\d+/i.test(stuTxt), false, "Dummy students still present after Fresh Start");
 
       await browser.goto("/academics");
       await browser.waitForText("Class V");

@@ -161,7 +161,7 @@ export async function GET(request: NextRequest) {
     const totalCollected = activeInvoices.reduce((s, inv) => s + inv.paidAmount, 0);
     const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
 
-    const counterPayments = todayPayments.filter((p) => p.method !== "ADVANCE_CREDIT");
+    const counterPayments = todayPayments.filter((p) => p.method !== "ADVANCE_CREDIT" && p.method !== "PAPER_RECORD");
     const byMethod = counterPayments.reduce<Record<string, number>>((acc, p) => {
       acc[p.method] = r2((acc[p.method] || 0) + p.amount + (p.advanceCredited || 0));
       return acc;

@@ -44,6 +44,7 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
     }>
   >([]);
   const [modal, setModal] = useState<"holiday" | "pass" | null>(null);
+  const [formError, setFormError] = useState("");
   const [holPage, setHolPage] = useState(1);
   const [passPage, setPassPage] = useState(1);
   const [holidayForm, setHolidayForm] = useState({
@@ -80,29 +81,37 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
 
   async function submitHoliday(e: React.FormEvent) {
     e.preventDefault();
+    setFormError("");
     const res = await fetch("/api/front-office", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "add_holiday", ...holidayForm }),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       setModal(null);
       setHolidayForm({ date: "", title: "", type: "STATE_HOLIDAY", description: "" });
       void load();
+    } else {
+      setFormError(d.error || "Failed to add holiday.");
     }
   }
 
   async function submitPass(e: React.FormEvent) {
     e.preventDefault();
+    setFormError("");
     const res = await fetch("/api/front-office", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "create_gate_pass", ...passForm }),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       setModal(null);
       setPassForm({ ...passForm, visitorName: "", purpose: "" });
       void load();
+    } else {
+      setFormError(d.error || "Failed to issue gate pass.");
     }
   }
 
@@ -150,7 +159,10 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
             <>
               <button
                 type="button"
-                onClick={() => setModal("pass")}
+                onClick={() => {
+                  setFormError("");
+                  setModal("pass");
+                }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
               >
                 <ShieldCheck className="h-3.5 w-3.5" /> Issue Gate Pass
@@ -158,7 +170,10 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
               {(user.role === "ADMIN" || user.role === "PRINCIPAL") && (
                 <button
                   type="button"
-                  onClick={() => setModal("holiday")}
+                  onClick={() => {
+                    setFormError("");
+                    setModal("holiday");
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Holiday
@@ -260,6 +275,11 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
               </button>
             </div>
             <form onSubmit={submitHoliday} className="space-y-3">
+              {formError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Holiday Date *</label>
                 <input
@@ -319,6 +339,11 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
               </button>
             </div>
             <form onSubmit={submitPass} className="space-y-3">
+              {formError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Pass Type *</label>
                 <select
@@ -335,7 +360,7 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
               {passForm.passType === "STUDENT_EARLY_LEAVE" && (
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Student *</label>
-                  <StudentPicker value={passForm.studentId} onChange={(val) => setPassForm({ ...passForm, studentId: val })} />
+                  <StudentPicker activeOnly value={passForm.studentId} onChange={(val) => setPassForm({ ...passForm, studentId: val })} />
                 </div>
               )}
               <div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import {
   Plus,
@@ -211,9 +211,38 @@ type TabKey =
   | "reminders";
 
 export function FeesClient({ user }: { user: SessionUser }) {
-  const [tab, setTab] = useState<TabKey>(
-    user.role === "ADMIN" || user.role === "ACCOUNTANT" ? "quick" : "invoices"
+  const staff = user.role === "ADMIN" || user.role === "ACCOUNTANT";
+  const allowedTabs: TabKey[] = staff
+    ? ["quick", "invoices", "reminders", "counter", "enterprise", "setup", "structures", "monthly_card", "cashier"]
+    : ["invoices", "monthly_card"];
+  const [tab, setTabState] = useState<TabKey>(staff ? "quick" : "invoices");
+  // tab lives in the URL: refresh keeps it, Back/Forward move between tabs
+  const setTab = useCallback(
+    (next: TabKey, push = false) => {
+      if (!allowedTabs.includes(next)) return;
+      setTabState(next);
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("tab") !== next) {
+          url.searchParams.set("tab", next);
+          window.history[push ? "pushState" : "replaceState"]({ tab: next }, "", url);
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [staff]
   );
+  const goTab = (next: TabKey) => setTab(next, true);
+  useEffect(() => {
+    const fromUrl = () => {
+      const t = new URL(window.location.href).searchParams.get("tab") as TabKey | null;
+      if (t && allowedTabs.includes(t)) setTabState(t);
+    };
+    fromUrl();
+    window.addEventListener("popstate", fromUrl);
+    return () => window.removeEventListener("popstate", fromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staff]);
   const [schoolConfig, setSchoolConfig] = useState<{
     schoolName: string;
     udiseCode: string;
@@ -297,11 +326,9 @@ export function FeesClient({ user }: { user: SessionUser }) {
   const [bulkMode, setBulkMode] = useState(false);
 
   // Multi-month collection state (FY Apr 2026 - Mar 2027)
-  const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
+  const [quickStudentId, setQuickStudentId] = useState<string | null>(null);
   // Review box shown before any counter payment is saved
   const [confirmBox, setConfirmBox] = useState<{ title: string; lines: Array<[string, string]>; note?: string; onConfirm: () => void } | null>(null);
-  const [multiMonthIncludeBus, setMultiMonthIncludeBus] = useState(true);
-  const [multiMonthCollecting, setMultiMonthCollecting] = useState(false);
 
   const [annualForm, setAnnualForm] = useState({
     targetScope: "CLASSROOM" as "STUDENT" | "CLASSROOM" | "ALL_SCHOOL",
@@ -911,67 +938,6 @@ export function FeesClient({ user }: { user: SessionUser }) {
     setTimeout(() => setCopiedId(null), 1800);
   }
 
-  async function collectMultiMonths() {
-    if (!counterStudent || selectedMonths.length === 0) return;
-    if ((counterMethod === "CHEQUE" || counterMethod === "DD") && !counterChequeNo.trim()) {
-      setBanner({ text: "Enter Cheque / DD number before collecting.", isError: true });
-      return;
-    }
-    setMultiMonthCollecting(true);
-    setBanner(null);
-    const res = await fetch("/api/payments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "collect_multi_month",
-        studentId: counterStudent.id,
-        months: selectedMonths,
-        method: counterMethod,
-        reference: counterRef.trim() || undefined,
-        chequeNo: counterChequeNo.trim() || undefined,
-        includeTransport: multiMonthIncludeBus,
-      }),
-    });
-    const data = await res.json();
-    setMultiMonthCollecting(false);
-    if (!res.ok) {
-      setBanner({ text: data.error || "Multi-month collection failed.", isError: true });
-      return;
-    }
-
-    const consolidatedReceipt: FeeReceiptPdfOptions = {
-      schoolName: schoolConfig.schoolName,
-      udiseCode: schoolConfig.udiseCode,
-      invoiceNo: data.invoiceSummary,
-      receiptNo: data.masterReceiptNo,
-      studentName: data.studentName,
-      fatherName: data.fatherName,
-      admissionNo: data.admissionNo,
-      className: data.className,
-      title: `Multi-Month Fee Collection (${selectedMonths.length} months)`,
-      items: data.combinedItems,
-      grossAmount: data.totalGross,
-      discount: data.totalDiscount,
-      lateFine: data.totalFine,
-      paidAmount: data.totalPaid,
-      totalPaidOnInvoice: data.totalPaid,
-      balance: 0,
-      method: counterMethod,
-      reference: counterChequeNo || counterRef || "Counter",
-      paidAt: new Date().toISOString(),
-    };
-    await downloadFeeReceiptPdf(consolidatedReceipt);
-
-    setCounterRef("");
-    setCounterChequeNo("");
-    setBanner({
-      text: `Collected ${formatCurrency(data.totalPaid)} across ${data.settled.length} month(s) (${data.masterReceiptNo})${
-        data.skipped.length > 0 ? ` · Skipped already paid: ${data.skipped.join(", ")}` : ""
-      }. A4 Receipt downloaded — print ${posWidth}mm POS roll below if needed.`,
-      receipt: consolidatedReceipt,
-    });
-    void load();
-  }
 
   async function handleGenerateAnnualFees(e: React.FormEvent) {
     e.preventDefault();
@@ -1061,7 +1027,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
         <div data-tour="fees-actions" className="no-print flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setTab("setup")}
+            onClick={() => goTab("setup")}
             className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
           >
             Easy 4-Step Setup
@@ -1211,38 +1177,53 @@ export function FeesClient({ user }: { user: SessionUser }) {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div data-tour="fees-tabs-strip" className="no-print mb-5 flex gap-2 overflow-x-auto border-b border-slate-200 pb-3 sm:flex-wrap sm:overflow-visible">
-        {(
-          [
-            ...(user.role === "ADMIN" || user.role === "ACCOUNTANT"
-              ? [{ id: "quick" as TabKey, label: "Collect Fees" }, { id: "setup" as TabKey, label: "Easy 4-Step Setup" }]
-              : []),
-            { id: "counter", label: "Advance & Concessions Counter" },
-            { id: "invoices", label: "Invoices & Receipts" },
-            { id: "monthly_card", label: "Apr–Mar Fee Card" },
-            { id: "structures", label: `Fee Structures (${feeStructures.length})` },
-            ...(user.role === "ADMIN" || user.role === "ACCOUNTANT"
-              ? [{ id: "enterprise" as TabKey, label: "Caution, Store, PDC & Family" }]
-              : []),
-            { id: "cashier", label: "Analytics, Cash & Expenses" },
-            { id: "reminders", label: `Reminder Log (${reminders.length})` },
-          ] as Array<{ id: TabKey; label: string }>
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              tab === t.id
-                ? "bg-indigo-600 text-white shadow-xs"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {t.label}
-          </button>
+      {/* Tabs — grouped by job, remembered in the URL (?tab=) so refresh and Back keep your place */}
+      <nav data-tour="fees-tabs-strip" aria-label="Fees sections" className="no-print mb-5 flex flex-wrap gap-x-5 gap-y-3 border-b border-slate-200 pb-3">
+        {(staff
+          ? [
+              { group: "Daily work", tabs: [
+                { id: "quick" as TabKey, label: "Collect fees" },
+                { id: "invoices" as TabKey, label: "Invoices & receipts" },
+                { id: "reminders" as TabKey, label: `Reminders${reminders.length ? ` (${reminders.length})` : ""}` },
+              ] },
+              { group: "Adjustments", tabs: [
+                { id: "counter" as TabKey, label: "Concessions & advance" },
+                { id: "enterprise" as TabKey, label: "Caution · Store · PDC · Family" },
+              ] },
+              { group: "Setup & reports", tabs: [
+                { id: "setup" as TabKey, label: "Fee setup" },
+                { id: "structures" as TabKey, label: `Fee structures (${feeStructures.length})` },
+                { id: "monthly_card" as TabKey, label: "Student statement" },
+                { id: "cashier" as TabKey, label: "Cash & analytics" },
+              ] },
+            ]
+          : [
+              { group: "", tabs: [
+                { id: "invoices" as TabKey, label: "Fees & receipts" },
+                { id: "monthly_card" as TabKey, label: "Fee card (Apr–Mar)" },
+              ] },
+            ]
+        ).map((g) => (
+          <div key={g.group || "all"} className="min-w-0">
+            {g.group && <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">{g.group}</div>}
+            <div className="flex flex-wrap gap-1.5">
+              {g.tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-current={tab === t.id ? "page" : undefined}
+                  onClick={() => goTab(t.id)}
+                  className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    tab === t.id ? "bg-indigo-600 text-white shadow-xs" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
-      </div>
+      </nav>
 
       {tab === "quick" && (
         <QuickCollect
@@ -1253,6 +1234,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
             upiPayeeName: schoolConfig.upiPayeeName,
           }}
           onCollected={() => void load()}
+          initialStudentId={quickStudentId}
         />
       )}
 
@@ -1443,118 +1425,23 @@ export function FeesClient({ user }: { user: SessionUser }) {
               )}
             </div>
 
-            {/* 2B. Multi-Month Advance / Quarter Fee Collector */}
+            {/* 2B. Months (regular or advance) are collected on the live fee card, so there is one way to collect */}
             {counterStudent && (
-              <div className="rounded-xl border border-indigo-200 bg-white p-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-900">
-                      Multi-Month Advance / Quarter Collection (FY 2026–27)
-                    </h2>
-                    <p className="text-[11px] text-slate-500">
-                      Select any combination of months — Tuition + Tagged Bus Route + Waiver auto-calculated into 1 Receipt
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {[
-                      { name: "Q1 (Apr-Jun)", m: ["2026-04", "2026-05", "2026-06"] },
-                      { name: "Q2 (Jul-Sep)", m: ["2026-07", "2026-08", "2026-09"] },
-                      { name: "Q3 (Oct-Dec)", m: ["2026-10", "2026-11", "2026-12"] },
-                      { name: "Q4 (Jan-Mar)", m: ["2027-01", "2027-02", "2027-03"] },
-                    ].map((preset) => (
-                      <button
-                        key={preset.name}
-                        type="button"
-                        onClick={() => setSelectedMonths(preset.m)}
-                        className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
-                      >
-                        {preset.name}
-                      </button>
-                    ))}
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+                <div className="text-xs text-indigo-950">
+                  <div className="text-sm font-semibold">Collect monthly or advance months</div>
+                  Open {counterStudent.user.name}&apos;s fee card: it shows every month (paid, due, not billed), works out the amount as you tick months, and can use the advance balance.
                 </div>
-
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-                  {ACADEMIC_MONTHS.map((mo) => {
-                    const inv = invoices.find(
-                      (i) =>
-                        i.student.id === counterStudent.id &&
-                        i.billingMonth === mo.ym &&
-                        i.category === "TUITION" &&
-                        i.status !== "VOID"
-                    );
-                    const isPaid = inv && (inv.status === "PAID" || inv.status === "WAIVED");
-                    const isChecked = selectedMonths.includes(mo.ym);
-                    return (
-                      <button
-                        key={mo.ym}
-                        type="button"
-                        disabled={Boolean(isPaid)}
-                        onClick={() =>
-                          setSelectedMonths((prev) =>
-                            prev.includes(mo.ym)
-                              ? prev.filter((x) => x !== mo.ym)
-                              : [...prev, mo.ym].sort()
-                          )
-                        }
-                        className={`rounded-lg border px-2 py-2 text-center text-xs font-semibold transition ${
-                          isPaid
-                            ? "cursor-not-allowed border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : isChecked
-                            ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
-                            : inv
-                            ? "border-amber-300 bg-amber-50 text-amber-800 hover:border-indigo-400"
-                            : "border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300"
-                        }`}
-                      >
-                        <div>{mo.label}</div>
-                        <div className="text-[10px] font-normal opacity-80">
-                          {isPaid ? "Paid" : inv ? "Due" : "New"}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <label className="flex items-center gap-2 text-xs text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={multiMonthIncludeBus}
-                      onChange={(e) => setMultiMonthIncludeBus(e.target.checked)}
-                    />
-                    Include Tagged Bus Fee per month
-                    {counterStudent.transportRoute
-                      ? ` (${counterStudent.transportRoute.routeCode} · ${formatCurrency(
-                          counterStudent.transportRoute.monthlyFee
-                        )}/mo)`
-                      : " (None tagged)"}
-                  </label>
-                  <button
-                    type="button"
-                    disabled={selectedMonths.length === 0 || multiMonthCollecting}
-                    onClick={() => {
-                      if (!counterStudent || selectedMonths.length === 0) return;
-                      setConfirmBox({
-                        title: "Check before saving",
-                        lines: [
-                          ["Student", `${counterStudent.user.name} · ${counterStudent.admissionNo}`],
-                          ["Months", selectedMonths.join(", ")],
-                          ["Bus fee included", multiMonthIncludeBus && counterStudent.transportRoute ? `Yes (${counterStudent.transportRoute.routeCode})` : "No"],
-                          ["Mode", `${counterMethod}${counterRef.trim() ? ` · ${counterRef.trim()}` : ""}`],
-                        ],
-                        note: "Months already paid are skipped automatically. Nothing is saved until you press Confirm.",
-                        onConfirm: () => void collectMultiMonths(),
-                      });
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <CreditCard className="h-3.5 w-3.5" />
-                    {multiMonthCollecting
-                      ? "Collecting..."
-                      : `Review & collect ${selectedMonths.length} month(s)`}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickStudentId(counterStudent.id);
+                    setTab("quick");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  <CreditCard className="h-3.5 w-3.5" /> Open fee card
+                </button>
               </div>
             )}
           </div>

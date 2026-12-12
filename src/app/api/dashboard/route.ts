@@ -72,7 +72,7 @@ export async function GET() {
         prisma.attendance.findMany({ where: { date: today } }),
         prisma.invoice.findMany({ where: { status: { not: "VOID" } } }),
         prisma.payment.findMany({
-          where: { status: "ACTIVE", method: { not: "ADVANCE_CREDIT" }, paidAt: { gte: todayStart } },
+          where: { status: "ACTIVE", method: { notIn: ["ADVANCE_CREDIT", "PAPER_RECORD"] }, paidAt: { gte: todayStart } },
           select: { amount: true, advanceCredited: true },
         }),
         prisma.expenseRecord.findMany(),
@@ -253,7 +253,7 @@ export async function GET() {
         prisma.expenseRecord.findMany(),
         prisma.payrollRecord.findMany({ select: { status: true, netPay: true } }),
         prisma.payment.findMany({
-          where: { status: "ACTIVE", method: { not: "ADVANCE_CREDIT" }, paidAt: { gte: todayStart } },
+          where: { status: "ACTIVE", method: { notIn: ["ADVANCE_CREDIT", "PAPER_RECORD"] }, paidAt: { gte: todayStart } },
           select: { amount: true, advanceCredited: true },
         }),
         prisma.feeApproval.count({ where: { status: "PENDING" } }),

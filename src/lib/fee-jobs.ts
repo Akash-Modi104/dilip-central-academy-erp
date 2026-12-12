@@ -101,6 +101,59 @@ export function resolveStructuresForStudent<
   return eligible.filter((f) => (specificCats.has(f.category) ? f.applicableTo === stType : !f.applicableTo || f.applicableTo === "ALL"));
 }
 
+export type MonthlyCharge = {
+  title: string;
+  heads: { head: string; category: string; amount: number; gstRate: number; gstAmount: number }[];
+  gross: number;
+  discount: number;
+  net: number;
+  dueDate: string;
+};
+
+type ChargeStudent = {
+  studentType: string | null;
+  rteQuota: boolean;
+  siblingDiscount: number;
+  classroom: { gradeLevel: string } | null;
+  transportRoute: { routeCode: string; monthlyFee: number } | null;
+};
+
+/**
+ * The ONE place a month's fee is worked out (tuition heads from the MONTHLY fee setup + GST + tagged bus fee,
+ * minus RTE / sibling concession). Used by the monthly bill run, the fee card preview and the counter, so the
+ * amount shown is always the amount charged. Returns null when no monthly fee is set for the class.
+ */
+export function buildMonthlyCharge<S extends { frequency?: string; gradeLevel: string; category: string; applicableTo?: string | null; title: string; amount: number; gstRate?: number | null; includeTransport?: boolean; dueDay?: number | null }>(
+  stu: ChargeStudent,
+  structures: S[],
+  ym: string
+): MonthlyCharge | null {
+  if (!stu.classroom) return null;
+  const monthly = structures.filter((f) => !f.frequency || f.frequency === "MONTHLY");
+  const mine = resolveStructuresForStudent(monthly, stu.classroom.gradeLevel, stu.studentType || "EXISTING");
+  if (mine.length === 0) return null;
+  const heads = mine.map((f) => {
+    const gstRate = f.gstRate || 0;
+    const gstAmount = gstRate > 0 ? r2((f.amount * gstRate) / 100) : 0;
+    return { head: `${monthLabel(ym)} ${f.title}`, category: f.category, amount: r2(f.amount + gstAmount), gstRate, gstAmount };
+  });
+  if (stu.transportRoute && mine.some((f) => f.includeTransport !== false)) {
+    heads.push({ head: `${monthLabel(ym)} Transport — ${stu.transportRoute.routeCode}`, category: "TRANSPORT", amount: stu.transportRoute.monthlyFee, gstRate: 0, gstAmount: 0 });
+  }
+  const gross = r2(heads.reduce((t, h) => t + h.amount, 0));
+  const tuition = r2(heads.filter((h) => h.category !== "TRANSPORT").reduce((t, h) => t + h.amount, 0));
+  const discount = stu.rteQuota ? gross : stu.siblingDiscount > 0 ? r2((tuition * stu.siblingDiscount) / 100) : 0;
+  const dueDay = Math.min(28, Math.max(1, mine[0].dueDay || 10));
+  return {
+    title: `${monthLabel(ym)} Fees${stu.transportRoute && heads.some((h) => h.category === "TRANSPORT") ? ` + Bus (${stu.transportRoute.routeCode})` : ""}${stu.rteQuota ? " (RTE Waiver)" : ""}`,
+    heads,
+    gross,
+    discount,
+    net: r2(Math.max(0, gross - discount)),
+    dueDate: `${ym}-${String(dueDay).padStart(2, "0")}`,
+  };
+}
+
 /** Monthly invoices from the MONTHLY fee structures (per grade & student type) + tagged bus fee. Skips anyone already billed. */
 export async function runMonthlyInvoices(billingMonth: string): Promise<{ created: number; alreadyBilled: number; noFeeStructure: number; gradesWithoutStructure: string[] }> {
   const structures = await prisma.feeStructure.findMany({ where: { frequency: "MONTHLY" } });
@@ -114,7 +167,7 @@ export async function runMonthlyInvoices(billingMonth: string): Promise<{ create
   });
   const billed = new Set(already.map((a) => a.studentId));
 
-  type Row = { stu: (typeof students)[number]; heads: { head: string; category: string; amount: number; gstRate: number; gstAmount: number }[]; dueDay: number };
+  type Row = { stu: (typeof students)[number]; charge: MonthlyCharge };
   const rows: Row[] = [];
   let alreadyBilled = 0;
   let noFeeStructure = 0;
@@ -124,52 +177,33 @@ export async function runMonthlyInvoices(billingMonth: string): Promise<{ create
       alreadyBilled++;
       continue;
     }
-    const grade = stu.classroom!.gradeLevel;
-    const stType = stu.studentType || "EXISTING";
-    const mine = resolveStructuresForStudent(structures, grade, stType);
-    if (mine.length === 0) {
+    if (stu.feeStartMonth && billingMonth < stu.feeStartMonth) continue; // joined later in the session
+    const charge = buildMonthlyCharge(stu, structures, billingMonth);
+    if (!charge) {
       noFeeStructure++;
-      missing.add(grade);
+      missing.add(stu.classroom!.gradeLevel);
       continue;
     }
-    const heads = mine.map((f) => {
-      const gstRate = f.gstRate || 0;
-      const gstAmount = gstRate > 0 ? r2((f.amount * gstRate) / 100) : 0;
-      return { head: `${monthLabel(billingMonth)} ${f.title}`, category: f.category, amount: r2(f.amount + gstAmount), gstRate, gstAmount };
-    });
-    if (stu.transportRoute && mine.some((f) => f.includeTransport)) {
-      heads.push({
-        head: `${monthLabel(billingMonth)} Transport — ${stu.transportRoute.routeCode}`,
-        category: "TRANSPORT",
-        amount: stu.transportRoute.monthlyFee,
-        gstRate: 0,
-        gstAmount: 0,
-      });
-    }
-    rows.push({ stu, heads, dueDay: Math.min(28, Math.max(1, mine[0].dueDay || 10)) });
+    rows.push({ stu, charge });
   }
   const gradesWithoutStructure = [...missing].sort();
   if (rows.length === 0) return { created: 0, alreadyBilled, noFeeStructure, gradesWithoutStructure };
 
   const nos = await nextInvoiceNos(rows.length);
   for (let i = 0; i < rows.length; i++) {
-    const { stu, heads, dueDay } = rows[i];
-    const gross = r2(heads.reduce((t, h) => t + h.amount, 0));
-    const tuition = r2(heads.filter((h) => h.category !== "TRANSPORT").reduce((t, h) => t + h.amount, 0));
-    const discount = stu.rteQuota ? gross : stu.siblingDiscount > 0 ? r2((tuition * stu.siblingDiscount) / 100) : 0;
-    const dueDate = `${billingMonth}-${String(dueDay).padStart(2, "0")}`;
+    const { stu, charge } = rows[i];
     await prisma.invoice.create({
       data: {
         invoiceNo: nos[i],
         studentId: stu.id,
-        title: `${monthLabel(billingMonth)} Fees${stu.transportRoute ? ` + Bus (${stu.transportRoute.routeCode})` : ""}${stu.rteQuota ? " (RTE Waiver)" : ""}`,
+        title: charge.title,
         category: "TUITION",
         billingMonth,
-        amount: gross,
-        discount,
-        dueDate,
-        status: invoiceStatus({ amount: gross, discount, lateFine: 0, paidAmount: 0, dueDate, status: "UNPAID" }),
-        items: { create: heads },
+        amount: charge.gross,
+        discount: charge.discount,
+        dueDate: charge.dueDate,
+        status: invoiceStatus({ amount: charge.gross, discount: charge.discount, lateFine: 0, paidAmount: 0, dueDate: charge.dueDate, status: "UNPAID" }),
+        items: { create: charge.heads },
       },
     });
   }

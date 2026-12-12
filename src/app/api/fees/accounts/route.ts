@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
       const date = validDate(q.get("date")) || today;
       const [payments, expenses, refunds, deposits, opening] = await Promise.all([
         prisma.payment.findMany({
-          where: { ...COUNTED_PAYMENT, paidAt: { gte: dayStart(date), lte: dayEnd(date) } },
+          where: { ...COUNTED_PAYMENT, method: { not: "PAPER_RECORD" }, paidAt: { gte: dayStart(date), lte: dayEnd(date) } },
           include: { invoice: { select: { invoiceNo: true, title: true, student: { select: { admissionNo: true, user: { select: { name: true } } } } } } },
           orderBy: { paidAt: "asc" },
         }),
@@ -121,7 +121,7 @@ export async function GET(request: NextRequest) {
       }
       const [payments, expenses, refunds] = await Promise.all([
         prisma.payment.findMany({
-          where: { ...COUNTED_PAYMENT, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
+          where: { ...COUNTED_PAYMENT, method: { not: "PAPER_RECORD" }, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
           include: { invoice: { select: { category: true, items: { select: { category: true, amount: true } } } } },
         }),
         prisma.expenseRecord.findMany({ where: { expenseDate: { gte: from, lte: to } } }),
@@ -306,7 +306,7 @@ export async function GET(request: NextRequest) {
       const to = validDate(q.get("to")) || today;
       const [payments, expenses, refunds] = await Promise.all([
         prisma.payment.findMany({
-          where: { ...COUNTED_PAYMENT, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
+          where: { ...COUNTED_PAYMENT, method: { not: "PAPER_RECORD" }, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
           include: { invoice: { select: { invoiceNo: true, category: true, items: { select: { category: true, amount: true } }, student: { select: { admissionNo: true, user: { select: { name: true } } } } } } },
           orderBy: { paidAt: "asc" },
         }),
@@ -377,7 +377,7 @@ export async function GET(request: NextRequest) {
           },
         }),
         prisma.payment.findMany({
-          where: { ...COUNTED_PAYMENT, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
+          where: { ...COUNTED_PAYMENT, method: { not: "PAPER_RECORD" }, paidAt: { gte: dayStart(from), lte: dayEnd(to) } },
           include: {
             invoice: {
               select: {

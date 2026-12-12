@@ -177,6 +177,8 @@ model StudentProfile {
   boardRegNo       String?
   siblingDiscount  Float    @default(0) // percentage 0..100
   advanceCredit    Float    @default(0) // advance / excess fee balance carried forward
+  feeStartMonth    String?  // YYYY-MM first month billable this session (new admission / joined mid-year)
+  feeSetupStatus   String?  // null = not asked yet | DONE | SKIPPED (paper-register / new-admission fee setup)
   familyGroupId    String?  // links siblings in the same household for consolidated checkout
   studentType      String   @default("EXISTING") // NEW_ADMISSION | EXISTING | STAFF_WARD | HOSTELLER | DAY_SCHOLAR
   enrollmentStatus String   @default("ACTIVE") // ACTIVE | PENDING | GRADUATED | WITHDRAWN | TC_ISSUED
