@@ -386,11 +386,16 @@ export function FeesClient({ user }: { user: SessionUser }) {
     expenseDate: new Date().toISOString().slice(0, 10),
   });
 
-  async function load() {
+  async function load(focusStructureId?: string) {
     const res = await fetch("/api/fees");
     const data = await res.json();
     if (data.schoolConfig) setSchoolConfig(data.schoolConfig);
-    setFeeStructures(data.feeStructures || []);
+    const nextStructures: FeeStructure[] = data.feeStructures || [];
+    setFeeStructures(nextStructures);
+    if (focusStructureId) {
+      const idx = nextStructures.findIndex((f) => f.id === focusStructureId);
+      if (idx >= 0) setStructPage(Math.floor(idx / 9) + 1);
+    }
     setReminders(data.reminders || []);
     setExpenses(data.expenses || []);
     setClassrooms(data.classrooms || []);
@@ -867,7 +872,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       setEditingStructureId(null);
       setStructureForm({ ...structureForm, title: "" });
       setBanner({ text: prev ? "Fee structure updated and audited." : "Fee structure created and audited." });
-      void load();
+      void load(d.feeStructure?.id);
     } else {
       setBanner({ text: d.error || "Failed to save fee structure.", isError: true });
     }

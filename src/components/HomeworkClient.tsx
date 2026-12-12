@@ -23,7 +23,9 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
   const [hwPage, setHwPage] = useState(1);
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string }>>([]);
   const [subjects, setSubjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [classSubjects, setClassSubjects] = useState<Array<{ classroomId: string; subjectId: string }>>([]);
   const [showCreate, setShowCreate] = useState(false);
+  const [formError, setFormError] = useState("");
   const [form, setForm] = useState({
     classroomId: "",
     subjectId: "",
@@ -40,11 +42,15 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
     setItems(data.homeworks || []);
     setClassrooms(data.classrooms || []);
     setSubjects(data.subjects || []);
+    const links: Array<{ classroomId: string; subjectId: string }> = data.classSubjects || [];
+    setClassSubjects(links);
     if (!form.classroomId && data.classrooms?.[0]) {
+      const firstRoomId = links[0]?.classroomId || data.classrooms[0].id;
+      const roomLink = links.find((l) => l.classroomId === firstRoomId);
       setForm((p) => ({
         ...p,
-        classroomId: data.classrooms[0].id,
-        subjectId: data.subjects?.[0]?.id || "",
+        classroomId: firstRoomId,
+        subjectId: roomLink?.subjectId || "",
       }));
     }
   }
@@ -54,17 +60,31 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const roomSubjectIds = new Set(
+    classSubjects.filter((cs) => cs.classroomId === form.classroomId).map((cs) => cs.subjectId)
+  );
+  const availableSubjects =
+    roomSubjectIds.size > 0
+      ? subjects.filter((s) => roomSubjectIds.has(s.id))
+      : classSubjects.length > 0
+      ? []
+      : subjects;
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    setFormError("");
     const res = await fetch("/api/homework", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(form),
     });
+    const d = await res.json().catch(() => ({}));
     if (res.ok) {
       setShowCreate(false);
       setForm({ ...form, title: "", description: "" });
       void load();
+    } else {
+      setFormError(d.error || "Failed to publish homework.");
     }
   }
 
@@ -144,14 +164,25 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
               </button>
             </div>
             <form onSubmit={submit} className="space-y-3">
+              {formError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Classroom *</label>
                   <select
                     value={form.classroomId}
-                    onChange={(e) =>
-                      setForm({ ...form, classroomId: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const nextRoom = e.target.value;
+                      const linked = classSubjects.find((cs) => cs.classroomId === nextRoom);
+                      setForm({
+                        ...form,
+                        classroomId: nextRoom,
+                        subjectId: linked?.subjectId || (classSubjects.length > 0 ? "" : subjects[0]?.id || ""),
+                      });
+                    }}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     {classrooms.map((c) => (
@@ -170,11 +201,15 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
                     }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    {subjects.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
+                    {availableSubjects.length === 0 ? (
+                      <option value="">No subject mapped to this class</option>
+                    ) : (
+                      availableSubjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>

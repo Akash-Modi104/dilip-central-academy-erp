@@ -25,7 +25,7 @@ export async function GET() {
       where = { classroomId: { in: classIds } };
     }
 
-    const [homeworks, classrooms, subjects] = await Promise.all([
+    const [homeworks, classrooms, subjects, classSubjects] = await Promise.all([
       prisma.homework.findMany({
         where,
         include: {
@@ -37,9 +37,10 @@ export async function GET() {
       }),
       prisma.classroom.findMany({ orderBy: { name: "asc" } }).then(sortByClassName),
       prisma.subject.findMany({ orderBy: { name: "asc" } }),
+      prisma.classSubject.findMany({ select: { classroomId: true, subjectId: true } }),
     ]);
 
-    return jsonOk({ homeworks, classrooms, subjects });
+    return jsonOk({ homeworks, classrooms, subjects, classSubjects });
   } catch (err) {
     console.error("GET /api/homework error:", err);
     return jsonError("Failed to fetch homework.", 500);

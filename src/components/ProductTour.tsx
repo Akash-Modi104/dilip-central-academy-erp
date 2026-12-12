@@ -1041,7 +1041,7 @@ export function ProductTour({
             {/* Floating Tour Callout Card */}
             <div
               ref={cardRef}
-              className="fixed z-[9999] overflow-visible rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl transition-all duration-200"
+              className="fixed z-[9999] overflow-visible rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl transition-shadow duration-150"
               style={{ width: cardWidth, left: cardLeft, top: cardTop }}
             >
               {/* Directional Pointer Arrow */}
