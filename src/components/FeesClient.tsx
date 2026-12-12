@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Edit3,
   BarChart3,
+  Compass,
   X,
 } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -398,6 +399,15 @@ export function FeesClient({ user }: { user: SessionUser }) {
     for (const id of Array.from(new Set(open))) void loadStudent(id);
     setInvRefresh((n) => n + 1);
   }
+
+  useEffect(() => {
+    const onSwitchTab = (ev: Event) => {
+      const next = (ev as CustomEvent<{ tab?: TabKey }>).detail?.tab;
+      if (next) setTab(next);
+    };
+    window.addEventListener("dca:fees-switch-tab", onSwitchTab);
+    return () => window.removeEventListener("dca:fees-switch-tab", onSwitchTab);
+  }, []);
 
   // Load ONE student's profile + invoices (instead of every invoice in the school)
   async function loadStudent(id: string) {
@@ -1026,6 +1036,20 @@ export function FeesClient({ user }: { user: SessionUser }) {
         <div data-tour="fees-actions" className="no-print flex flex-wrap items-center gap-2">
           <button
             type="button"
+            data-tour="fees-btn-tour"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent("dca:start-tour", { detail: { mode: "fees_deep" } })
+              )
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Fees Full Tour
+          </button>
+          <button
+            type="button"
+            data-tour="fees-btn-reminders"
             onClick={() => setShowReminderBox(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
           >
@@ -1034,6 +1058,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
           </button>
           <button
             type="button"
+            data-tour="fees-btn-annual"
             onClick={() => setShowAnnualModal(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
           >
@@ -1042,6 +1067,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
           </button>
           <button
             type="button"
+            data-tour="fees-btn-billclass"
             onClick={() => {
               setBulkMode(true);
               setShowCreateInvoice(true);
@@ -1053,6 +1079,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
           </button>
           <button
             type="button"
+            data-tour="fees-btn-newinvoice"
             onClick={() => {
               setBulkMode(false);
               setShowCreateInvoice(true);
@@ -1121,7 +1148,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       )}
 
       {/* KPI Row */}
-      <div className="no-print mb-5 grid gap-4 sm:grid-cols-4">
+      <div data-tour="fees-kpi-row" className="no-print mb-5 grid gap-4 sm:grid-cols-4">
         <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
           <div className="text-xs font-medium uppercase text-slate-500">Net Billed</div>
           <div className="mt-1 text-xl font-bold text-slate-900">
@@ -1153,7 +1180,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       </div>
 
       {/* Tabs */}
-      <div className="no-print mb-5 flex gap-2 overflow-x-auto border-b border-slate-200 pb-3 sm:flex-wrap sm:overflow-visible">
+      <div data-tour="fees-tabs-strip" className="no-print mb-5 flex gap-2 overflow-x-auto border-b border-slate-200 pb-3 sm:flex-wrap sm:overflow-visible">
         {(
           [
             ...(user.role === "ADMIN" || user.role === "ACCOUNTANT"
@@ -1198,7 +1225,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       {tab === "counter" && (
         <div className="grid gap-6 lg:grid-cols-5">
           <div className="space-y-4 lg:col-span-3">
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div data-tour="fees-tab-counter-student" className="rounded-xl border border-slate-200 bg-white p-5">
               <h2 className="mb-3 text-sm font-semibold text-slate-900">
                 1. Find student
               </h2>
@@ -1488,7 +1515,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
           </div>
 
           {/* Right Side: Multi-Invoice Payment Box */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-2">
+          <div data-tour="fees-tab-counter-paybox" className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-2">
             <h2 className="mb-3 text-sm font-semibold text-slate-900">
               3. Collect Payment ({selectedInvoiceIds.length} selected)
             </h2>
@@ -1606,8 +1633,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
       {/* TAB 1: INVOICES */}
       {tab === "invoices" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div data-tour="fees-monthly-toolbar" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <div data-tour="fees-inv-search" className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               <div className="relative w-full sm:w-auto sm:min-w-[200px]">
                 <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
                 <input
@@ -1646,9 +1673,10 @@ export function FeesClient({ user }: { user: SessionUser }) {
               </select>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div data-tour="fees-inv-exports" className="flex flex-wrap gap-2">
               <button
                 type="button"
+                data-tour="fees-inv-fines"
                 onClick={() => void syncLateFines()}
                 className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
               >
@@ -1732,7 +1760,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div data-tour="fees-inv-table" className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -1935,7 +1963,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       {/* TAB 2: APR-MAR MONTHLY FEE CARD */}
       {tab === "monthly_card" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+          <div data-tour="fees-monthly-toolbar" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-wrap items-center gap-3">
               <StudentPicker
                 value={selectedCardStudentId}
@@ -1992,7 +2020,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
             )}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <div data-tour="fees-monthly-grid" className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {ACADEMIC_MONTHS.map((m) => {
               const monthInvs = selectedStudentInvoices.filter(
                 (i) => i.billingMonth === m.ym
@@ -2063,6 +2091,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
             </div>
             <button
               type="button"
+              data-tour="fees-struct-add"
               onClick={() => {
                 setEditingStructureId(null);
                 setStructureForm({
@@ -2081,7 +2110,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
               <Plus className="h-3.5 w-3.5" /> Add Fee Structure
             </button>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div data-tour="fees-struct-grid" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {paginateSlice(feeStructures, structPage, 9).rows.map((fs) => (
               <div
                 key={fs.id}
@@ -2163,7 +2192,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
         <div className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Class-Wise Collection Breakdown */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div data-tour="fees-cash-class" className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-indigo-600" />
@@ -2256,7 +2285,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div data-tour="fees-cash-register" className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">
@@ -2339,7 +2368,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div data-tour="fees-cash-expenses" className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-slate-900">
                   School Expense &amp; Vendor Ledger
@@ -2426,7 +2455,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
 
       {/* TAB 5: REMINDERS LOG */}
       {tab === "reminders" && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div data-tour="fees-reminders-log" className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="mb-3 text-sm font-semibold text-slate-900">
             Fee Reminder Messages ({reminders.length})
           </h2>

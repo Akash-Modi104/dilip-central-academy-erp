@@ -475,7 +475,7 @@ export function QuickCollect({
     <div className="grid gap-5 lg:grid-cols-5">
       {/* Left: find student + dues */}
       <div className="space-y-4 lg:col-span-3">
-        <div className="relative rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div data-tour="fees-qc-search" className="relative rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <label className="text-xs font-semibold text-slate-700">1. Find student</label>
           <div className="relative mt-2">
             <Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-slate-400" />
@@ -559,7 +559,7 @@ export function QuickCollect({
 
       {/* Right: payment */}
       <div className="lg:col-span-2">
-        <div className="sticky top-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div data-tour="fees-qc-payment" className="sticky top-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
           <label className="text-xs font-semibold text-slate-700">3. Payment</label>
           <div className="mt-2 rounded-xl bg-slate-50 p-3">
             <div className="flex items-center justify-between text-sm text-slate-600">

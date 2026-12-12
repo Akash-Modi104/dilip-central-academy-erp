@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Compass,
   Languages,
-  MapPin,
   Sparkles,
   X,
 } from "lucide-react";
@@ -17,6 +16,7 @@ import type { SessionUser, UserRole } from "@/lib/auth";
 export interface TourStep {
   id: string;
   route?: string; // if provided, navigating to this step auto-opens that route
+  feesTab?: "quick" | "counter" | "invoices" | "monthly_card" | "structures" | "cashier" | "reminders";
   target: string; // matches [data-tour="..."]
   fallbackTarget?: string;
   title: string;
@@ -367,6 +367,246 @@ const ROLE_TOUR_STEPS: Partial<Record<UserRole, TourStep[]>> = {
   ],
 };
 
+const FEES_DEEP_TOUR: TourStep[] = [
+  {
+    id: "fees-intro",
+    route: "/fees",
+    target: "fees-actions",
+    fallbackTarget: "page-header",
+    title: "Fee & Collection Top Action Bar",
+    description:
+      "Every key billing action sits in one bar: Reminders, Annual Fees, Class Monthly Billing (+Bus), and Custom Invoices. Let's walk through each button one-by-one!",
+    hindi:
+      "यहाँ ऊपर सभी मुख्य फीस बटन हैं — रिमाइंडर, सालाना फीस, मासिक क्लास बिल (+बस) और नया बिल। आइए हर एक बटन को विस्तार से देखें!",
+  },
+  {
+    id: "fees-btn-reminders",
+    route: "/fees",
+    target: "fees-btn-reminders",
+    title: "Button: 'Fee reminders' (1-Click WhatsApp)",
+    description:
+      "Click to prepare polite, overdue, or final-notice fee reminders in English or हिंदी for All unpaid or Overdue students, ready for 1-click WhatsApp sending.",
+    hindi:
+      "'Fee reminders' दबाकर सभी या बकायादारों के लिए अंग्रेजी/हिंदी में एक क्लिक में व्हाट्सएप रिमाइंडर तैयार करें।",
+  },
+  {
+    id: "fees-btn-annual",
+    route: "/fees",
+    target: "fees-btn-annual",
+    title: "Button: 'Annual Fees' (Session Billing)",
+    description:
+      "Bill an entire class for Annual / Admission / Exam / Lab / Sports / Books / Hostel fees at once. Already-billed students for the selected year are automatically skipped.",
+    hindi:
+      "'Annual Fees' से पूरी क्लास का सालाना/एडमिशन/परीक्षा/किताब/यूनिफॉर्म शुल्क एक साथ बनाएं। पहले से बिल हुए छात्र अपने आप छूट जाते हैं।",
+  },
+  {
+    id: "fees-btn-billclass",
+    route: "/fees",
+    target: "fees-btn-billclass",
+    title: "Button: 'Bill Class (+Bus)'",
+    description:
+      "Generates monthly tuition invoices for every active student in a classroom and automatically adds each student's tagged Bus Route fee (preventing double-billing).",
+    hindi:
+      "'Bill Class (+Bus)' से किसी क्लास की महीने की ट्यूशन फीस और प्रत्येक छात्र का बस किराया एक क्लिक में जुड़ जाता है।",
+  },
+  {
+    id: "fees-btn-newinvoice",
+    route: "/fees",
+    target: "fees-btn-newinvoice",
+    title: "Button: '+ New Invoice' (Custom Bill)",
+    description:
+      "Create an individual itemized fee bill for one student with custom fee heads (ID Card, Transfer Fee, Picnic, Fine, etc.), due date, and notes.",
+    hindi:
+      "'+ New Invoice' से किसी एक छात्र का अलग कस्टम बिल (जैसे ID कार्ड, एग्जाम या अतिरिक्त शुल्क) कई आइटम के साथ बनाएं।",
+  },
+  {
+    id: "fees-kpi-row",
+    route: "/fees",
+    target: "fees-kpi-row",
+    title: "Live Fee KPIs Strip",
+    description:
+      "Track school-wide Net Billed, Total Collected, Outstanding balance (with due invoice count), and Today's Counter total at a glance.",
+    hindi:
+      "यहाँ स्कूल का कुल बिल, कुल वसूली, बकाया (और बकाया बिल गिनती) तथा आज काउंटर पर जमा रकम तुरंत दिखती है।",
+  },
+  {
+    id: "fees-tabs-strip",
+    route: "/fees",
+    target: "fees-tabs-strip",
+    title: "7 Fee & Collection Workspaces",
+    description:
+      "Switch smoothly between Instant Collect, Advance/Concessions & Multi-Month, Invoices & Receipts, Apr–Mar Fee Card, Fee Structures, Cash/Expenses, and Reminder Log.",
+    hindi:
+      "इन 7 टैब्स से तुरंत फीस जमा, एडवांस/मल्टी-मंथ, रसीदें, सालाना कार्ड, फीस रेट, डे-एंड कैश और रिमाइंडर लॉग खोलें।",
+  },
+  {
+    id: "fees-qc-search",
+    route: "/fees",
+    feesTab: "quick",
+    target: "fees-qc-search",
+    title: "Collect Fees (Tab 1): 1. Find Student",
+    description:
+      "Type student name, admission no, roll no, father's name, or mobile. Selecting a student loads all pending dues, advance wallet balance, and bus tag.",
+    hindi:
+      "Collect Fees टैब में नाम, एडमिशन नंबर, रोल नंबर, पिता का नाम या मोबाइल लिखकर छात्र चुनें — सारा बकाया तुरंत दिख जाएगा।",
+  },
+  {
+    id: "fees-qc-payment",
+    route: "/fees",
+    feesTab: "quick",
+    target: "fees-qc-payment",
+    title: "Collect Fees: Amount, Mode, UPI QR & Confirm",
+    description:
+      "Choose Cash / UPI QR (live scan) / Bank / Cheque, optionally carry extra to Advance Wallet, then click 'Review & collect' to double-check before printing 58/80mm POS or A4 receipts (or WhatsApp/Cancel).",
+    hindi:
+      "रकम और माध्यम (Cash/UPI/Cheque) चुनें, ज़्यादा रकम वॉलेट में रखें, और रसीद सेव करने से पहले Review पर जांचें। सेव के बाद POS, A4 PDF, WhatsApp या Cancel बटन मिलते हैं।",
+  },
+  {
+    id: "fees-counter-student",
+    route: "/fees",
+    feesTab: "counter",
+    target: "fees-tab-counter-student",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Advance & Concessions Counter (Tab 2): Wallet & Multi-Month",
+    description:
+      "Pick a student to view their Advance Wallet, apply RTE (100% waiver) or Sibling (10%) discounts, or scroll below to pick Q1–Q4 presets & multiple Apr–Mar months at once (+Bus).",
+    hindi:
+      "इस टैब में छात्र का एडवांस वॉलेट देखें, RTE (100% माफ) या Sibling छूट लगाएं, और Q1–Q4 या कई महीनों की फीस (+बस) एक साथ काटें।",
+  },
+  {
+    id: "fees-counter-paybox",
+    route: "/fees",
+    feesTab: "counter",
+    target: "fees-tab-counter-paybox",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Advance Counter: 3. Collect Selected Dues",
+    description:
+      "Tick specific invoices, choose Cash / UPI (dynamic QR) / NEFT / Card / Cheque / DD, enter UTR or Cheque No., and click 'Review & collect' to verify first.",
+    hindi:
+      "चुने हुए बिलों का भुगतान Cash, UPI QR, Bank या Cheque/DD से करें, UTR/चेक नंबर भरें और 'Review & collect' से पक्का करें।",
+  },
+  {
+    id: "fees-inv-search",
+    route: "/fees",
+    feesTab: "invoices",
+    target: "fees-inv-search",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Invoices & Receipts (Tab 3): Search & Filters",
+    description:
+      "Search across every invoice by student, father's name, invoice no, receipt no, or phone, and filter by Status (Overdue/Unpaid/Paid/Void) or Class.",
+    hindi:
+      "Invoices टैब में छात्र, पिता, रसीद नंबर या फोन से खोजें और Overdue/Paid स्टेटस या कक्षा के हिसाब से छांटें।",
+  },
+  {
+    id: "fees-inv-fines",
+    route: "/fees",
+    feesTab: "invoices",
+    target: "fees-inv-fines",
+    fallbackTarget: "fees-inv-exports",
+    title: "Button: 'Sync Late Fines'",
+    description:
+      "Recomputes overdue late fines across pending invoices using your School Settings rate per day, grace days, and maximum fine cap (waived fines stay waived).",
+    hindi:
+      "'Sync Late Fines' बटन सेटिंग्स के अनुसार देर से जमा बिलों पर ऑटोमैटिक लेट फाइन जोड़ता है (माफ किया फाइन दोबारा नहीं जुड़ता)।",
+  },
+  {
+    id: "fees-inv-exports",
+    route: "/fees",
+    feesTab: "invoices",
+    target: "fees-inv-exports",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Buttons: 'Defaulters PDF', 'CSV' & 'PDF Report'",
+    description:
+      "Download full pending-dues Defaulters PDF (sorted by oldest unpaid date), spreadsheet CSV export, or the filtered Collection Summary PDF report anytime.",
+    hindi:
+      "यहाँ से एक क्लिक में बकायादारों की PDF लिस्ट (Defaulters PDF), Excel CSV या पूरा कलेक्शन रिपोर्ट PDF डाउनलोड करें।",
+  },
+  {
+    id: "fees-inv-table",
+    route: "/fees",
+    feesTab: "invoices",
+    target: "fees-inv-table",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Invoice Row Actions: POS · Receipt · History · Adjust · Remind · Pay",
+    description:
+      "On each invoice row: POS (thermal slip), Receipt (A4 2-copy PDF), History (payments, Credit Notes, Split Instalments, Cheque Clear/Bounce, Reverse/Void), Adjust (discount/fine), Remind (WhatsApp), and Pay.",
+    hindi:
+      "हर लाइन पर 6 बटन हैं: POS (थर्मल स्लिप), Receipt (A4 रसीद), History (किस्त बांटें/क्रेडिट नोट/चेक क्लियर-बाउंस/रद्द), Adjust (छूट/जुर्माना), Remind (व्हाट्सएप), और Pay।",
+  },
+  {
+    id: "fees-monthly-toolbar",
+    route: "/fees",
+    feesTab: "monthly_card",
+    target: "fees-monthly-toolbar",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Apr–Mar Fee Card (Tab 4): Student Selector & Annual PDF",
+    description:
+      "Pick any student to check their Advance Wallet, Bus Route tag, and download a full 12-month Annual Fee Statement PDF for parents.",
+    hindi:
+      "इस टैब में किसी भी छात्र का एडवांस वॉलेट, बस रूट और पूरे साल (Apr–Mar) का Fee Statement PDF डाउनलोड करें।",
+  },
+  {
+    id: "fees-monthly-grid",
+    route: "/fees",
+    feesTab: "monthly_card",
+    target: "fees-monthly-grid",
+    fallbackTarget: "fees-tabs-strip",
+    title: "12-Month Apr–Mar Visual Status Cards",
+    description:
+      "Green = Paid, Amber = Overdue/Partial, Grey = Not billed yet. Instant visual clarity of every month in Session 2026–27.",
+    hindi:
+      "हर महीने का कार्ड रंग से स्थिति बताता है: हरा = जमा, पीला = बकाया, ग्रे = अभी बिल नहीं बना।",
+  },
+  {
+    id: "fees-struct-add",
+    route: "/fees",
+    feesTab: "structures",
+    target: "fees-struct-add",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Fee Structures (Tab 5): '+ Add Fee Structure'",
+    description:
+      "Define class-wise monthly/quarterly/annual rates once, choose whether to auto-add each student's Bus Route fee, and set default due day.",
+    hindi:
+      "यहाँ हर कक्षा की मासिक/वार्षिक फीस रेट तय करें और तय करें कि छात्र की बस फीस अपने आप जुड़े या नहीं।",
+  },
+  {
+    id: "fees-struct-grid",
+    route: "/fees",
+    feesTab: "structures",
+    target: "fees-struct-grid",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Structure Cards: Edit & 1-Click Class Billing",
+    description:
+      "Edit any class fee master or click Bill Class on a card to generate bills for every active student in that class immediately.",
+    hindi:
+      "किसी भी क्लास कार्ड से फीस रेट बदलें या एक क्लिक में उस पूरी क्लास के सभी छात्रों का बिल तैयार करें।",
+  },
+  {
+    id: "fees-cash-register",
+    route: "/fees",
+    feesTab: "cashier",
+    target: "fees-cash-register",
+    fallbackTarget: "fees-cash-class",
+    title: "Analytics, Cash & Expenses (Tab 6): Day-End Cash & Class PDFs",
+    description:
+      "Inspect Class-Wise & Head-Wise billing reports, balance today's Cash vs UPI Counter Register (Day-End PDF), and record or audit School Expenses.",
+    hindi:
+      "यहाँ क्लास-वार/हेड-वार रिपोर्ट, शाम की Daily Cash Register (Day-End PDF) और स्कूल के खर्च (Expense Ledger) दर्ज व चेक करें।",
+  },
+  {
+    id: "fees-reminders-log",
+    route: "/fees",
+    feesTab: "reminders",
+    target: "fees-reminders-log",
+    fallbackTarget: "fees-tabs-strip",
+    title: "Reminder Log (Tab 7): WhatsApp Audit & Re-Send",
+    description:
+      "View every fee reminder prepared by staff (English/Hindi, student & invoice) with 1-click links to open WhatsApp directly anytime.",
+    hindi:
+      "यहाँ सभी भेजे/तैयार किए गए व्हाट्सएप रिमाइंडर का रिकॉर्ड और दोबारा WhatsApp खोलने का बटन दिखता है।",
+  },
+];
+
 interface BoxRect {
   top: number;
   left: number;
@@ -388,16 +628,14 @@ export function ProductTour({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const maskId = useMemo(() => `dca-tour-mask-${user.id.replace(/[^a-zA-Z0-9_-]/g, "")}`, [user.id]);
 
-  const steps = useMemo<TourStep[]>(() => {
-    const roleSteps = ROLE_TOUR_STEPS[user.role] || ROLE_TOUR_STEPS.TEACHER || [WELCOME_STEP];
-    return [...roleSteps, LOGOUT_STEP];
-  }, [user.role]);
-
   const activeKey = `dca_tour_active_${user.id}`;
+  const modeKey = `dca_tour_mode_${user.id}`;
   const doneKey = `dca_tour_done_${user.id}`;
+  const canDoFeesTour = user.role === "ADMIN" || user.role === "ACCOUNTANT";
 
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
+  const [tourMode, setTourMode] = useState<"overview" | "fees_deep">("overview");
   const [stepIdx, setStepIdx] = useState(0);
   const [showHindi, setShowHindi] = useState(true);
   const [hasCompletedOnce, setHasCompletedOnce] = useState(true);
@@ -405,41 +643,76 @@ export function ProductTour({
   const [cardSize, setCardSize] = useState({ w: 360, h: 280 });
   const [viewport, setViewport] = useState({ w: 1200, h: 800 });
 
+  const steps = useMemo<TourStep[]>(() => {
+    if (tourMode === "fees_deep" && canDoFeesTour) {
+      return FEES_DEEP_TOUR;
+    }
+    const roleSteps = ROLE_TOUR_STEPS[user.role] || ROLE_TOUR_STEPS.TEACHER || [WELCOME_STEP];
+    return [...roleSteps, LOGOUT_STEP];
+  }, [canDoFeesTour, tourMode, user.role]);
+
   useEffect(() => {
     setMounted(true);
     try {
       setHasCompletedOnce(Boolean(localStorage.getItem(doneKey)));
+      const savedMode = localStorage.getItem(modeKey);
+      const effectiveMode: "overview" | "fees_deep" =
+        savedMode === "fees_deep" && canDoFeesTour ? "fees_deep" : "overview";
+      if (effectiveMode !== tourMode) setTourMode(effectiveMode);
       const saved = localStorage.getItem(activeKey);
       if (saved !== null) {
         const idx = parseInt(saved, 10);
-        if (!Number.isNaN(idx) && idx >= 0 && idx < steps.length) {
+        const list =
+          effectiveMode === "fees_deep" && canDoFeesTour
+            ? FEES_DEEP_TOUR
+            : [...(ROLE_TOUR_STEPS[user.role] || ROLE_TOUR_STEPS.TEACHER || [WELCOME_STEP]), LOGOUT_STEP];
+        if (!Number.isNaN(idx) && idx >= 0 && idx < list.length) {
           setStepIdx(idx);
           setOpen(true);
         }
       }
     } catch {}
-  }, [activeKey, doneKey, steps.length]);
+  }, [activeKey, canDoFeesTour, doneKey, modeKey, tourMode, user.role]);
 
-  const goToStep = useCallback(
-    (nextIdx: number) => {
-      const clamped = Math.max(0, Math.min(steps.length - 1, nextIdx));
-      const targetStep = steps[clamped];
+  const startTourInMode = useCallback(
+    (mode: "overview" | "fees_deep", idx = 0) => {
+      const safeMode = mode === "fees_deep" && canDoFeesTour ? "fees_deep" : "overview";
+      const list =
+        safeMode === "fees_deep"
+          ? FEES_DEEP_TOUR
+          : [...(ROLE_TOUR_STEPS[user.role] || ROLE_TOUR_STEPS.TEACHER || [WELCOME_STEP]), LOGOUT_STEP];
+      const clamped = Math.max(0, Math.min(list.length - 1, idx));
+      const targetStep = list[clamped];
+      setTourMode(safeMode);
       setStepIdx(clamped);
       setOpen(true);
       try {
+        localStorage.setItem(modeKey, safeMode);
         localStorage.setItem(activeKey, String(clamped));
       } catch {}
+      if (targetStep?.feesTab) {
+        window.dispatchEvent(
+          new CustomEvent("dca:fees-switch-tab", { detail: { tab: targetStep.feesTab } })
+        );
+      }
       if (targetStep?.route && pathname !== targetStep.route) {
         setRect(null);
         router.push(targetStep.route);
       }
     },
-    [activeKey, pathname, router, steps]
+    [activeKey, canDoFeesTour, modeKey, pathname, router, user.role]
+  );
+
+  const goToStep = useCallback(
+    (nextIdx: number) => {
+      startTourInMode(tourMode, nextIdx);
+    },
+    [startTourInMode, tourMode]
   );
 
   const startTour = useCallback(() => {
-    goToStep(0);
-  }, [goToStep]);
+    startTourInMode(pathname.startsWith("/fees") && canDoFeesTour ? "fees_deep" : "overview", 0);
+  }, [canDoFeesTour, pathname, startTourInMode]);
 
   const closeTour = useCallback(
     (markDone = true) => {
@@ -448,20 +721,30 @@ export function ProductTour({
       onSetMobileNav(false);
       try {
         localStorage.removeItem(activeKey);
+        localStorage.removeItem(modeKey);
         if (markDone) {
           localStorage.setItem(doneKey, "1");
           setHasCompletedOnce(true);
         }
       } catch {}
     },
-    [activeKey, doneKey, onSetMobileNav]
+    [activeKey, doneKey, modeKey, onSetMobileNav]
   );
 
   useEffect(() => {
-    const onStart = () => startTour();
+    const onStart = (ev: Event) => {
+      const requestedMode = (ev as CustomEvent<{ mode?: "overview" | "fees_deep" }>).detail?.mode;
+      if (requestedMode === "fees_deep" && canDoFeesTour) {
+        startTourInMode("fees_deep", 0);
+      } else if (requestedMode === "overview") {
+        startTourInMode("overview", 0);
+      } else {
+        startTour();
+      }
+    };
     window.addEventListener("dca:start-tour", onStart);
     return () => window.removeEventListener("dca:start-tour", onStart);
-  }, [startTour]);
+  }, [canDoFeesTour, startTour, startTourInMode]);
 
   const currentStep = steps[Math.min(stepIdx, steps.length - 1)];
 
@@ -508,9 +791,14 @@ export function ProductTour({
     });
   }, [open, currentStep, findTargetEl]);
 
-  // Wait cleanly for target element after route navigation / async data loading, scroll into view & observe layout
+  // Wait cleanly for target element after route navigation / tab switch / async loading
   useEffect(() => {
     if (!open || !currentStep) return;
+    if (currentStep.feesTab && pathname.startsWith("/fees")) {
+      window.dispatchEvent(
+        new CustomEvent("dca:fees-switch-tab", { detail: { tab: currentStep.feesTab } })
+      );
+    }
     const isMobile = window.innerWidth < 1024;
     onSetMobileNav(Boolean(isMobile && currentStep.isSidebarNav));
 
@@ -782,13 +1070,25 @@ export function ProductTour({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#6d1832] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-100">
                     <Sparkles className="h-3 w-3" />
-                    Step {stepIdx + 1} of {steps.length} · {user.role}
+                    Step {stepIdx + 1} of {steps.length} · {tourMode === "fees_deep" ? "FEES" : user.role}
                   </span>
-                  {currentStep.route && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-                      <MapPin className="h-2.5 w-2.5" />
-                      {currentStep.route}
-                    </span>
+                  {canDoFeesTour && tourMode === "overview" && (
+                    <button
+                      type="button"
+                      onClick={() => startTourInMode("fees_deep", 0)}
+                      className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      Fee Deep Tour (21) →
+                    </button>
+                  )}
+                  {canDoFeesTour && tourMode === "fees_deep" && (
+                    <button
+                      type="button"
+                      onClick={() => startTourInMode("overview", 0)}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Overview Tour
+                    </button>
                   )}
                 </div>
 
