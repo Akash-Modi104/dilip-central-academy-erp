@@ -76,7 +76,6 @@ class CDPBrowser {
     );
     const args = [
       "--headless=new",
-      "--incognito",
       "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
@@ -139,14 +138,9 @@ class CDPBrowser {
     await this.send("Runtime.enable");
     await this.send("DOM.enable");
     await this.send("Network.enable");
-    const targetInfo = await this.send("Target.getTargetInfo").catch(() => null);
-    await this.send("Browser.setDownloadBehavior", {
+    await this.send("Page.setDownloadBehavior", {
       behavior: "allow",
       downloadPath: this.downloadDir,
-      eventsEnabled: true,
-      ...(targetInfo?.targetInfo?.browserContextId
-        ? { browserContextId: targetInfo.targetInfo.browserContextId }
-        : {}),
     });
     await this.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `
@@ -628,9 +622,12 @@ async function main() {
     // ------------------------------------------------------------------
     console.log("\n--- Phase 2: Admin UI Modules, Buttons, Modals, PDFs ---");
 
-    await step("Dashboard KPIs render, responsive mobile viewport has zero overflow, logout & tour visible", async () => {
+    await step("Dashboard KPIs render with Data behind formulas, responsive mobile viewport has zero overflow, logout & tour visible", async () => {
       await browser.goto("/");
       await browser.waitForText("Active Students");
+      await browser.clickButton("Show data behind all KPIs");
+      await browser.waitForText("Formula:", 5000);
+      await browser.clickButton("Hide data behind all KPIs");
       await browser.checkHorizontalOverflow("Dashboard Desktop");
 
       await browser.setViewport(390, 844, true);
@@ -737,6 +734,7 @@ async function main() {
       await browser.fillInput('input[placeholder*="Search Nursery"]', "Class IV");
       await sleep(200);
       await browser.clickButton("Class IV - A");
+      await browser.waitUntil(`Boolean(document.body.innerText.includes("Fee Already Paid Till"))`, 5000);
       await browser.clickButton("Confirm Enrollment");
       await browser.waitForText("ENROLLED", 10000);
 
@@ -774,64 +772,98 @@ async function main() {
       await browser.waitForNewDownload(before2, ".pdf");
     });
 
-    await step("Fees UI: QuickCollect fee + POS print + PDFs, visit all 9 tabs, Add & Delete Fee Structure with confirmation", async () => {
+    await step("Fees UI: QuickCollect search status, discount ₹/%, POS print + PDFs, Data behind KPIs, visit all tabs, Add & Delete Fee Structure", async () => {
       await browser.goto("/fees");
-      await browser.waitForText("Collect Fees");
+      await browser.waitForText("Collect fees");
+      await browser.clickButton("Show data behind all KPIs");
+      await browser.waitForText("Formula:", 5000);
+      await browser.clickButton("Hide data behind all KPIs");
 
-      await browser.fillInput('input[placeholder*="Type name, admission no"]', "Aarav");
+      await browser.fillInput('input[placeholder*="Find student"]', "Aarav Kumar");
       await sleep(700);
       await browser.eval(`
-        const item = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Aarav") && b.innerText.includes("DCA-"));
-        if (!item) throw new Error("Student dropdown option not found in QuickCollect");
+        const item = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Aarav") && b.innerText.includes("DCA-") && b.innerText.includes("ACTIVE"));
+        if (!item) throw new Error("Student dropdown option with ACTIVE status not found in QuickCollect");
         item.click();
       `);
       await sleep(700);
 
-      const hasPending = await browser.eval(`
+      // Handle PaperRegister / NewAdmission prompt if first-time setup appears
+      const hasSkip = await browser.eval(`
+        const btn = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Skip"));
+        if (btn) { btn.click(); return true; }
+        return false;
+      `);
+      if (hasSkip) await sleep(600);
+
+      const hasStart = await browser.eval(`
+        const btn = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Start fees cleanly"));
+        if (btn) { btn.click(); return true; }
+        return false;
+      `);
+      if (hasStart) await sleep(600);
+
+      // Select open month(s) or use already ticked items
+      const canReviewNow = await browser.eval(`
         const btn = [...document.querySelectorAll("button")].find((b) => b.innerText.includes("Review & collect") && !b.disabled);
         return Boolean(btn);
       `);
-      if (hasPending) {
-        await browser.clickButton("Cash", { exact: true });
-        await browser.clickButton("Review & collect");
-      } else {
-        await browser.clickButton("Apr", { exact: true });
-        await sleep(150);
-        await browser.clickButton("Cut 1 Month");
+      if (!canReviewNow) {
+        await browser.clickButton("Till this month").catch(async () => {
+          await browser.clickButton("+3 months advance").catch(async () => {
+            await browser.clickButton("Full session");
+          });
+        });
+        await sleep(250);
       }
-      await browser.waitForText("Confirm & save receipt", 8000);
-      await browser.clickButton("Confirm & save receipt");
+
+      // Test optional fee reduction UI (5% concession) if reduction toggle is visible
+      const hasReduceToggle = await browser.eval(`
+        const b = [...document.querySelectorAll("button")].find((x) => x.innerText.includes("Reduce fee"));
+        if (b) { b.click(); return true; }
+        return false;
+      `);
+      if (hasReduceToggle) {
+        await sleep(200);
+        await browser.fillInput('input[placeholder*="200"]', "50");
+        await browser.fillInput('input[placeholder*="Reason for reduction"]', "UI Test Early Concession");
+        await sleep(200);
+      }
+
+      await browser.clickButton("Cash", { exact: true });
+      await browser.clickButton("Review & collect");
+      await browser.waitForText("Confirm & save", 8000);
+      await browser.clickButton("Confirm & save");
       await browser.waitForText("Next student", 10000);
 
-      await browser.clickButton("80mm (3 inch)");
-      await browser.clickButton("Print 80mm POS Roll");
+      await browser.clickButton("80mm", { exact: true });
+      await browser.clickButton("Print receipt");
       await sleep(450);
 
       const beforePosPdf = new Set(browser.listDownloads());
-      await browser.clickButton("80mm POS PDF");
+      await browser.clickButton("Roll PDF");
       await browser.waitForNewDownload(beforePosPdf, ".pdf");
 
       const beforeA4Pdf = new Set(browser.listDownloads());
-      await browser.clickButton("A4 2-Copy PDF");
+      await browser.clickButton("A4 receipt (2 copies)");
       await browser.waitForNewDownload(beforeA4Pdf, ".pdf");
 
       await browser.clickButton("Next student");
 
       for (const tabLabel of [
-        "Easy 4-Step Setup",
-        "Advance & Concessions Counter",
-        "Invoices & Receipts",
-        "Apr–Mar Fee Card",
-        "Fee Structures",
-        "Caution, Store, PDC & Family",
-        "Analytics, Cash & Expenses",
-        "Reminder Log",
+        "Fee setup",
+        "Invoices & receipts",
+        "Student statement",
+        "Fee structures",
+        "Caution · Store · PDC · Family",
+        "Cash & analytics",
+        "Reminders",
       ]) {
-        await browser.clickButton(tabLabel);
+        await browser.clickButton(tabLabel, { within: 'nav[aria-label="Fees sections"]' });
         await sleep(250);
       }
 
-      await browser.clickButton("Fee Structures");
+      await browser.clickButton("Fee structures", { within: 'nav[aria-label="Fees sections"]' });
       await sleep(250);
       await browser.clickButton("Add Fee Structure");
       await browser.waitForText("Fee Structure Title");
@@ -1018,9 +1050,13 @@ async function main() {
       await browser.waitForNewDownload(beforeHealthPdf, ".pdf");
     });
 
-    await step("Admin /audit Smart Lenses: Needs Review, Staff Sign-Ins, Key Actions (no view spam), Downloads & Prints, Everything, Advanced Filters", async () => {
+    await step("Admin /audit Smart Lenses & Fee Fraud Engine: Needs Review, Fee Risk Monitor, Staff Sign-Ins, Key Actions, Everything, Filters", async () => {
       await browser.goto("/audit");
       await browser.waitForText("Needs Review");
+      await browser.waitForText("Cash Drawer vs Deposited (30d)");
+      await browser.clickButton("Fee & Cash Risk");
+      await sleep(200);
+      await browser.clickButton("All Sections");
       const txt = await browser.bodyText();
       assert.equal(/surveillance/i.test(txt), false, "Banned word 'surveillance' appeared on /audit");
 
@@ -1110,8 +1146,16 @@ async function main() {
       const auditTxt = await browser.bodyText();
       assert.equal(/fraud|suspicious|surveillance|Needs Review|All Activity/i.test(auditTxt), false, "Forbidden admin text exposed to Accountant on /audit");
 
+      await browser.goto("/");
+      await browser.waitForText("Daily Money KPIs (Today Only)");
+      const accDashTxt = await browser.bodyText();
+      assert.equal(accDashTxt.includes("Fees Collected"), false, "Accountant dashboard must NOT show cumulative Fees Collected KPI");
+
       await browser.goto("/fees");
-      await browser.clickButton("Fee Structures");
+      await browser.waitForText("Daily Counter Money KPIs (Today Only)");
+      const accFeesTxt = await browser.bodyText();
+      assert.equal(accFeesTxt.includes("Net Billed"), false, "Accountant /fees must NOT show cumulative Net Billed KPI");
+      await browser.clickButton("Fee structures", { within: 'nav[aria-label="Fees sections"]' });
       await sleep(300);
       const hasAddStruct = await browser.eval(`
         return [...document.querySelectorAll("button")].some((b) => b.innerText.includes("Add Fee Structure"));
@@ -1119,7 +1163,11 @@ async function main() {
       assert.equal(hasAddStruct, false, "Accountant should NOT see Add Fee Structure button");
 
       await browser.goto("/accounts");
-      await browser.waitForText("Class-Wise Fee Recovery");
+      await browser.waitForText("Daily Money KPIs");
+      await browser.clickButton("Data behind");
+      await browser.waitForText("Formula:", 5000);
+      const accAccountsTxt = await browser.bodyText();
+      assert.equal(accAccountsTxt.includes("True Net Surplus"), false, "Accountant /accounts must NOT show annual True Net Surplus KPI");
       await sleep(400);
     });
 

@@ -6,7 +6,8 @@ import {
   Search, Printer, Download, Send, CheckCircle2, RotateCcw, Banknote, Smartphone, Landmark, Receipt,
   FileCheck2, RefreshCw, AlertTriangle, Wallet, CalendarCheck, ClipboardList, UserPlus, ChevronDown, Info,
 } from "lucide-react";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, todayISO } from "@/lib/format";
+import { getSessionMonthOptions } from "@/lib/money";
 import { downloadFeeReceiptPdf, downloadThermalFeeReceiptPdf, printThermalFeeReceipt, type FeeReceiptPdfOptions } from "@/lib/download";
 
 // ---------- types (mirror of /api/fees/counter "card") ----------
@@ -28,7 +29,7 @@ type Card = {
   };
   session: string; today: string; months: CardMonth[]; otherDues: CardDue[];
   otherPaid: { id: string; invoiceNo: string; title: string; amount: number; paper: boolean }[];
-  recentReceipts: { receiptNo: string; amount: number; advanceCredited: number; method: string; paidAt: string; invoice: { title: string } }[];
+  recentReceipts: { receiptNo: string; amount: number; advanceCredited: number; method: string; paidAt: string; accountantSignatureSnapshot?: string | null; invoice: { title: string } }[];
   summary: {
     dueNow: number; dueNowMonths: string[]; dueNowOther: string[]; billedOutstanding: number; unbilledPastMonths: string[];
     unbilledPastAmount: number; paidMonths: number; sessionNet: number; sessionPaid: number; paidUpTo: string | null; noFeeSet: boolean;
@@ -43,9 +44,24 @@ type Card = {
   version: string;
 };
 type Sibling = { id: string; name: string; className: string; totalDue: number };
-type Result = { id: string; name: string; admissionNo: string; className: string; fatherName: string | null; status: string };
-type SavedReceipt = { id: string; receiptNo: string; invoiceId: string; invoiceNo: string; title: string; amount: number; advanceCredited: number; method: string };
-type Done = { receipts: SavedReceipt[]; total: number; cash: number; walletUse: number; extra: number; method: string; reference: string | null; at: string; balanceAfter: number; cancelled?: boolean };
+type Result = {
+  id: string;
+  name: string;
+  admissionNo: string;
+  className: string;
+  fatherName: string | null;
+  status: string;
+  studentType?: string;
+  wallet?: number;
+  pendingDue?: number;
+  overdueDue?: number;
+  paidTillLabel?: string | null;
+  feeSetupNeeded?: boolean;
+  feeStatusCode?: "INACTIVE" | "SETUP_NEEDED" | "OVERDUE" | "DUE" | "CLEAR";
+  feeStatusSummary?: string;
+};
+type SavedReceipt = { id: string; receiptNo: string; invoiceId: string; invoiceNo: string; title: string; amount: number; advanceCredited: number; method: string; accountantSignatureSnapshot?: string | null };
+type Done = { receipts: SavedReceipt[]; total: number; discountReduced?: number; cash: number; walletUse: number; extra: number; method: string; reference: string | null; at: string; balanceAfter: number; cancelled?: boolean };
 type Head = { head: string; amount: number; category?: string };
 type Line = { key: string; title: string; sub: string; amount: number; dueDate: string; invoiceId: string | null; gross: number; discount: number; fine: number; paid: number; heads: Head[] };
 type Adjust = { invoiceId: string; title: string; gross: number; discount: number; fine: number; mode: "DISCOUNT" | "WAIVE_FINE" };
@@ -123,6 +139,10 @@ export function QuickCollect({
   const [showHistory, setShowHistory] = useState(false);
   const [adjust, setAdjust] = useState<Adjust | null>(null);
   const [showConcession, setShowConcession] = useState(false);
+  const [discMode, setDiscMode] = useState<"NONE" | "FLAT" | "PERCENT">("NONE");
+  const [discVal, setDiscVal] = useState("");
+  const [discTarget, setDiscTarget] = useState("OVERALL");
+  const [discReason, setDiscReason] = useState("");
   const [posWidth, setPosWidth] = useState<58 | 80>(() =>
     typeof window !== "undefined" && window.localStorage.getItem("dca_pos_width_mm") === "80" ? 80 : 58
   );
@@ -225,7 +245,20 @@ export function QuickCollect({
     return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   }, [card, picked]);
 
-  const total = r2(lines.reduce((t, l) => t + l.amount, 0));
+  const grossSelectedTotal = r2(lines.reduce((t, l) => t + l.amount, 0));
+  const discEligibleSum = useMemo(() => {
+    if (discTarget === "OVERALL") return grossSelectedTotal;
+    const one = lines.find((l) => l.key === discTarget);
+    return one ? one.amount : grossSelectedTotal;
+  }, [lines, discTarget, grossSelectedTotal]);
+  const discAmount = useMemo(() => {
+    if (discMode === "NONE") return 0;
+    const raw = Number(discVal) || 0;
+    if (raw <= 0) return 0;
+    const computed = discMode === "PERCENT" ? r2((discEligibleSum * Math.min(100, raw)) / 100) : r2(raw);
+    return r2(Math.min(discEligibleSum, computed));
+  }, [discMode, discVal, discEligibleSum]);
+  const total = r2(Math.max(0, grossSelectedTotal - discAmount));
   const walletAvail = card?.student.wallet || 0;
   const walletUse = useWallet ? r2(Math.min(walletAvail, total)) : 0;
   const toReceive = r2(Math.max(0, total - walletUse));
@@ -287,6 +320,10 @@ export function QuickCollect({
   function reset() {
     setAdjust(null);
     setShowConcession(false);
+    setDiscMode("NONE");
+    setDiscVal("");
+    setDiscTarget("OVERALL");
+    setDiscReason("");
     setCard(null);
     setSiblings([]);
     setPicked(new Set());
@@ -352,6 +389,14 @@ export function QuickCollect({
         walletUse,
         amount: amt,
         keepExtra,
+        ...(discMode !== "NONE" && discAmount > 0
+          ? {
+              discountMode: discMode,
+              discountValue: Number(discVal) || 0,
+              discountTarget: discTarget,
+              discountReason: discReason.trim(),
+            }
+          : {}),
         method: mode,
         reference: mode !== "CASH" && mode !== "CHEQUE" ? reference.trim() : undefined,
         chequeNo: mode === "CHEQUE" ? chequeNo.trim() : undefined,
@@ -368,9 +413,12 @@ export function QuickCollect({
       return;
     }
     setReview(false);
+    setDiscMode("NONE");
+    setDiscVal("");
+    setDiscReason("");
     applyCard(d.card, false);
     setDone({
-      receipts: d.receipts, total: d.total, cash: d.cash, walletUse: d.walletUse, extra: d.extra, method: d.method,
+      receipts: d.receipts, total: d.total, discountReduced: d.discountReduced || 0, cash: d.cash, walletUse: d.walletUse, extra: d.extra, method: d.method,
       reference: d.reference, at: new Date().toISOString(), balanceAfter: d.card.summary.billedOutstanding,
     });
     onCollected?.();
@@ -420,8 +468,8 @@ export function QuickCollect({
       className: card.student.className,
       title: done.receipts.length === 1 ? done.receipts[0].title : `Fee collection (${done.receipts.length} items)`,
       items: done.receipts.map((r) => ({ head: `${r.title}${r.method === "ADVANCE_CREDIT" ? " — from advance" : ""}`, amount: r.amount })),
-      grossAmount: done.total,
-      discount: 0,
+      grossAmount: r2(done.total + (done.discountReduced || 0)),
+      discount: done.discountReduced || 0,
       lateFine: 0,
       paidAmount: cashApplied,
       totalPaidOnInvoice: done.total,
@@ -431,6 +479,7 @@ export function QuickCollect({
       paidAt: done.at,
       advanceCredited: done.extra,
       status: done.cancelled ? "REVERSED" : undefined,
+      accountantSignatureSnapshot: done.receipts.find((r) => r.method !== "ADVANCE_CREDIT")?.accountantSignatureSnapshot ?? done.receipts[0]?.accountantSignatureSnapshot,
     };
   }
 
@@ -568,6 +617,12 @@ export function QuickCollect({
           </table>
         </div>
         <div className="mt-4 space-y-1 rounded-xl bg-slate-50 p-3 text-sm">
+          {discAmount > 0 && (
+            <>
+              <Row label="Selected fees gross" value={formatCurrency(grossSelectedTotal)} />
+              <Row label={`Fee reduction (${discMode === "PERCENT" ? `${discVal}%` : `₹${discVal}`}${discTarget !== "OVERALL" ? " on 1 item" : " overall"}${discReason ? ` · ${discReason}` : ""})`} value={`− ${formatCurrency(discAmount)}`} tone="text-indigo-700" />
+            </>
+          )}
           <Row label="Total of ticked fees" value={formatCurrency(total)} />
           {walletUse > 0 && <Row label="Paid from advance" value={`− ${formatCurrency(walletUse)}`} tone="text-emerald-700" />}
           <Row label={`Received now (${MODES.find((m) => m.id === mode)?.label}${reference ? ` · ${reference}` : chequeNo ? ` · ${chequeNo}` : ""})`} value={formatCurrency(amt)} strong />
@@ -615,11 +670,37 @@ export function QuickCollect({
           <div className="absolute inset-x-3 z-20 mt-1 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
             {results.map((r) => (
               <button key={r.id} type="button" onClick={() => void loadStudent(r.id)} className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-indigo-50">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">{r.name}</div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-semibold text-slate-900">{r.name}</span>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${r.status === "ACTIVE" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                      {r.status}
+                    </span>
+                  </div>
                   <div className="text-xs text-slate-500">{r.admissionNo} · {r.className}{r.fatherName ? ` · F: ${r.fatherName}` : ""}</div>
                 </div>
-                {r.status !== "ACTIVE" && <span className="rounded bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-800">{r.status}</span>}
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  {r.feeStatusSummary && (
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      r.feeStatusCode === "OVERDUE"
+                        ? "bg-rose-100 text-rose-700"
+                        : r.feeStatusCode === "DUE"
+                        ? "bg-amber-100 text-amber-800"
+                        : r.feeStatusCode === "SETUP_NEEDED"
+                        ? "bg-indigo-100 text-indigo-800"
+                        : r.feeStatusCode === "INACTIVE"
+                        ? "bg-slate-200 text-slate-700"
+                        : "bg-emerald-100 text-emerald-800"
+                    }`}>
+                      {r.feeStatusSummary}
+                    </span>
+                  )}
+                  {(r.wallet || 0) > 0 && (
+                    <span className="rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-semibold text-teal-800">
+                      Advance {formatCurrency(r.wallet || 0)}
+                    </span>
+                  )}
+                </div>
               </button>
             ))}
           </div>
@@ -635,7 +716,7 @@ export function QuickCollect({
 
       {card && (
         <>
-          <StudentStrip card={card} siblings={siblings} onOpen={(id) => void loadStudent(id)} loadedAt={loadedAt} loading={loading} onRefresh={() => void loadStudent(card.student.id, true)} onConcession={() => setShowConcession(true)} />
+          <StudentStrip card={card} siblings={siblings} onOpen={(id) => void loadStudent(id)} loadedAt={loadedAt} loading={loading} onRefresh={() => void loadStudent(card.student.id, true)} onConcession={() => setShowConcession(true)} onOpenPaper={() => setShowPaper(true)} />
           {adjust && (
             <AdjustBox adjust={adjust} onClose={() => setAdjust(null)} onDone={async (msg) => { setAdjust(null); setNotice(msg); await loadStudent(card.student.id, true); }} />
           )}
@@ -656,6 +737,14 @@ export function QuickCollect({
               {/* LEFT: status + card */}
               <div className="space-y-4 lg:col-span-3">
                 <StatusLine card={card} />
+                {card.student.feeSetupStatus === "SKIPPED" && card.summary.paidMonths === 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    <span><strong>First-time check:</strong> Paid-till month was skipped earlier. Set paid-till month from old registers before collecting if paid earlier.</span>
+                    <button type="button" onClick={() => setShowPaper(true)} className="rounded-lg bg-amber-700 px-2.5 py-1 font-semibold text-white hover:bg-amber-800">
+                      Set Paid-Till Month
+                    </button>
+                  </div>
+                )}
                 {notice && <div className="flex gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"><Info className="mt-0.5 h-4 w-4 shrink-0" />{notice}</div>}
 
                 <section data-tour="fees-qc-card" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -812,7 +901,81 @@ export function QuickCollect({
                   )}
 
                   {lines.length > 0 && <BreakupTotals lines={lines} />}
+                  {lines.length > 0 && (
+                    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700">
+                        <span>Reduce fee (₹ or %)</span>
+                        <div className="flex gap-1">
+                          {(["NONE", "FLAT", "PERCENT"] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => {
+                                setDiscMode(m);
+                                if (m === "NONE") {
+                                  setDiscVal("");
+                                  setDiscReason("");
+                                }
+                                setAmountTouched(false);
+                              }}
+                              className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                discMode === m ? "bg-indigo-600 text-white" : "border border-slate-300 bg-white text-slate-600"
+                              }`}
+                            >
+                              {m === "NONE" ? "No" : m === "FLAT" ? "₹ Off" : "% Off"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {discMode !== "NONE" && (
+                        <div className="mt-2 space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <select
+                              aria-label="Fee reduction scope"
+                              value={discTarget}
+                              onChange={(e) => {
+                                setDiscTarget(e.target.value);
+                                setAmountTouched(false);
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                            >
+                              <option value="OVERALL">Overall ({lines.length} items)</option>
+                              {lines.map((l) => (
+                                <option key={l.key} value={l.key}>Only: {l.title.slice(0, 26)}</option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              max={discMode === "PERCENT" ? 100 : discEligibleSum}
+                              step="0.01"
+                              value={discVal}
+                              onChange={(e) => {
+                                setDiscVal(e.target.value);
+                                setAmountTouched(false);
+                              }}
+                              placeholder={discMode === "PERCENT" ? "% (e.g. 10)" : "₹ (e.g. 200)"}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                            />
+                          </div>
+                          <input
+                            value={discReason}
+                            onChange={(e) => setDiscReason(e.target.value)}
+                            placeholder="Reason for reduction (required, e.g. Merit / Approval)"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                          />
+                          {discAmount > 0 && (
+                            <div className="flex justify-between text-[11px] font-semibold text-indigo-700">
+                              <span>Reduction applied</span>
+                              <span>− {formatCurrency(discAmount)}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="mt-3 space-y-1 text-sm">
+                    {discAmount > 0 && <Row label="Fee reduction" value={`− ${formatCurrency(discAmount)}`} tone="text-indigo-700" />}
                     <Row label="Total" value={formatCurrency(total)} strong />
                     {walletAvail > 0 && (
                       <label className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 ${useWallet ? "border-emerald-300 bg-emerald-50" : "border-slate-200"}`}>
@@ -908,13 +1071,23 @@ function QuickBtn({ onClick, children }: { onClick: () => void; children: React.
   return <button type="button" onClick={onClick} className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50">{children}</button>;
 }
 
-function StudentStrip({ card, siblings, onOpen, loadedAt, loading, onRefresh, onConcession }: { card: Card; siblings: Sibling[]; onOpen: (id: string) => void; loadedAt: Date | null; loading: boolean; onRefresh: () => void; onConcession: () => void }) {
+function StudentStrip({ card, siblings, onOpen, loadedAt, loading, onRefresh, onConcession, onOpenPaper }: { card: Card; siblings: Sibling[]; onOpen: (id: string) => void; loadedAt: Date | null; loading: boolean; onRefresh: () => void; onConcession: () => void; onOpenPaper: () => void }) {
   const s = card.student;
+  const owed = r2(card.summary.dueNow + card.summary.unbilledPastAmount);
   return (
     <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-lg font-bold text-slate-900">{s.name}</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-lg font-bold text-slate-900">{s.name}</span>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${s.status === "ACTIVE" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+              {s.status.replace(/_/g, " ")}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${owed > 0 ? "bg-rose-100 text-rose-700" : card.summary.paidUpTo ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>
+              {card.summary.paidUpTo ? `Paid till ${card.summary.paidUpTo}` : "No month paid yet"}
+              {owed > 0 ? ` · ${formatCurrency(owed)} due` : ""}
+            </span>
+          </div>
           <div className="text-xs text-slate-500">
             {s.className}{s.rollNumber ? ` · Roll ${s.rollNumber}` : ""} · {s.admissionNo}{s.fatherName ? ` · Father: ${s.fatherName}` : ""}{s.phone ? ` · ${s.phone}` : ""}
           </div>
@@ -924,6 +1097,9 @@ function StudentStrip({ card, siblings, onOpen, loadedAt, loading, onRefresh, on
           {s.rte && <span className="rounded-lg bg-sky-100 px-2 py-1 font-semibold text-sky-800">RTE — fees waived</span>}
           {s.siblingDiscount > 0 && <span className="rounded-lg bg-violet-100 px-2 py-1 font-semibold text-violet-800">Sibling {s.siblingDiscount}% off tuition</span>}
           {s.wallet > 0 && <span className="rounded-lg bg-emerald-100 px-2 py-1 font-semibold text-emerald-800">Advance {formatCurrency(s.wallet)}</span>}
+          <button type="button" onClick={onOpenPaper} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 font-semibold text-indigo-800 hover:bg-indigo-100">
+            {card.summary.paidMonths === 0 ? "Set Paid Till" : "Paper Register"}
+          </button>
           <button type="button" data-tour="fees-qc-concession" onClick={onConcession} className="rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 font-semibold text-violet-800 hover:bg-violet-100">Concession</button>
           <button type="button" onClick={onRefresh} title="Reload live figures" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-slate-500 hover:bg-slate-50">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
@@ -1053,6 +1229,27 @@ function PaperRegister({ card, onSaved, onClose }: { card: Card; onSaved: (c: Ca
         </div>
       </div>
 
+      <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
+        <label className="block text-xs font-bold text-indigo-950">Quick Select: Till which month is fee already paid?</label>
+        <select
+          value={[...paid].sort().pop() || ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (!v) setPaid(new Set());
+            else paidTill(v);
+          }}
+          className="mt-1.5 w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-medium text-slate-800"
+        >
+          <option value="">Not paid yet — collect from {allMonths.find((m) => m.ym === start)?.longLabel || "start"}</option>
+          {markable.map((m) => (
+            <option key={m.ym} value={m.ym}>
+              Already paid till {m.longLabel} ({allMonths.find((x) => x.ym === start)?.label}–{m.label})
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-[11px] text-indigo-800">Choosing a month here automatically ticks all months up to that month as paid in old paper registers.</p>
+      </div>
+
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <div>
           <label className="text-xs font-semibold text-slate-700">1. Fees start from</label>
@@ -1146,27 +1343,63 @@ function NewAdmission({ card, onSaved }: { card: Card; onSaved: (c: Card) => voi
   const thisMonth = card.today.slice(0, 7);
   const months = card.months;
   const [start, setStart] = useState(months.some((m) => m.ym === thisMonth) ? thisMonth : months[0].ym);
+  const [paidTillAtJoin, setPaidTillAtJoin] = useState("");
   const fees = card.startupFees.filter((f) => !f.alreadyBilled);
   const [ids, setIds] = useState<Set<string>>(new Set(fees.map((f) => f.id)));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const oneTimeTotal = r2(fees.filter((f) => ids.has(f.id)).reduce((t, f) => t + f.amount, 0));
   const firstMonth = months.find((m) => m.ym === start);
+  const selectablePaidTill = months.filter((m) => m.ym >= start && m.ym <= thisMonth);
+  const _sessionMonthOpts = useMemo(() => getSessionMonthOptions(card.session), [card.session]);
+  void _sessionMonthOpts;
 
   async function save(skip = false) {
     setBusy(true);
     setErr("");
+    if (skip) {
+      const res = await fetch("/api/fees/counter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "skip_setup", studentId: card.student.id, version: card.version }),
+      });
+      const d = await res.json().catch(() => ({}));
+      setBusy(false);
+      if (!res.ok) {
+        if (d.card) onSaved(d.card);
+        return setErr(d.error || "Could not save.");
+      }
+      onSaved(d.card);
+      return;
+    }
     const res = await fetch("/api/fees/counter", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(skip ? { action: "skip_setup", studentId: card.student.id, version: card.version } : { action: "new_admission", studentId: card.student.id, version: card.version, startMonth: start, feeIds: [...ids] }),
+      body: JSON.stringify({ action: "new_admission", studentId: card.student.id, version: card.version, startMonth: start, feeIds: [...ids] }),
     });
     const d = await res.json().catch(() => ({}));
-    setBusy(false);
     if (!res.ok) {
+      setBusy(false);
       if (d.card) onSaved(d.card);
       return setErr(d.error || "Could not save.");
     }
+    if (paidTillAtJoin && d.card) {
+      const r2Res = await fetch("/api/fees/counter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_fee_baseline",
+          studentId: card.student.id,
+          version: d.card.version,
+          feeStartMonth: start,
+          feePaidTillMonth: paidTillAtJoin,
+        }),
+      });
+      const d2 = await r2Res.json().catch(() => ({}));
+      setBusy(false);
+      if (r2Res.ok && d2.card) return onSaved(d2.card);
+    }
+    setBusy(false);
     onSaved(d.card);
   }
 
@@ -1176,16 +1409,27 @@ function NewAdmission({ card, onSaved }: { card: Card; onSaved: (c: Card) => voi
         <UserPlus className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
         <div>
           <h3 className="text-base font-bold text-slate-900">New admission — set up {card.student.name}&apos;s fees</h3>
-          <p className="text-sm text-slate-600">Two quick choices. Months before joining will not be charged.</p>
+          <p className="text-sm text-slate-600">Two quick choices: joining month / fee paid till, and one-time admission fees.</p>
         </div>
       </div>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
-        <div>
-          <label className="text-xs font-semibold text-slate-700">1. First month of fees (joining month)</label>
-          <select value={start} onChange={(e) => setStart(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-            {months.map((m) => <option key={m.ym} value={m.ym}>{m.longLabel}{m.ym === thisMonth ? " (this month)" : ""}</option>)}
-          </select>
-          {card.summary.noFeeSet && <p className="mt-1 text-[11px] text-amber-700">No monthly fee is set for {card.student.className} yet.</p>}
+        <div className="space-y-3">
+          <div>
+            <label className="text-xs font-semibold text-slate-700">1. First month of fees (joining month)</label>
+            <select value={start} onChange={(e) => { setStart(e.target.value); setPaidTillAtJoin(""); }} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+              {months.map((m) => <option key={m.ym} value={m.ym}>{m.longLabel}{m.ym === thisMonth ? " (this month)" : ""}</option>)}
+            </select>
+            {card.summary.noFeeSet && <p className="mt-1 text-[11px] text-amber-700">No monthly fee is set for {card.student.className} yet.</p>}
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-700">Already paid fee till which month? (if paid earlier)</label>
+            <select value={paidTillAtJoin} onChange={(e) => setPaidTillAtJoin(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+              <option value="">Not paid yet — collect from {firstMonth?.longLabel}</option>
+              {selectablePaidTill.map((m) => (
+                <option key={m.ym} value={m.ym}>Already paid till {m.longLabel}</option>
+              ))}
+            </select>
+          </div>
         </div>
         <div>
           <label className="text-xs font-semibold text-slate-700">2. One-time fees to charge now</label>

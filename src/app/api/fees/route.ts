@@ -45,6 +45,9 @@ export async function GET(request: NextRequest) {
       students,
       classrooms,
       todayPayments,
+      todayReversedPayments,
+      todayRefunds,
+      todayDeposits,
     ] = await Promise.all([
       prisma.schoolConfig.findUnique({ where: { id: "default" } }),
       prisma.feeStructure.findMany({ orderBy: { title: "asc" } }),
@@ -97,6 +100,18 @@ export async function GET(request: NextRequest) {
           },
         },
         orderBy: { paidAt: "desc" },
+      }),
+      prisma.payment.findMany({
+        where: { status: "REVERSED", reversedAt: { gte: todayStart } },
+        select: { amount: true, advanceCredited: true },
+      }),
+      prisma.refund.findMany({
+        where: { kind: "WALLET_REFUND", createdAt: { gte: todayStart } },
+        select: { amount: true, method: true },
+      }),
+      prisma.bankDeposit.findMany({
+        where: { depositDate: today },
+        select: { cashAmount: true },
       }),
     ]);
 
@@ -155,6 +170,9 @@ export async function GET(request: NextRequest) {
     }
 
     const activeInvoices = invoices.filter((inv) => inv.status !== "VOID");
+    const grossBilled = r2(activeInvoices.reduce((s, inv) => s + inv.amount, 0));
+    const totalConcessions = r2(activeInvoices.reduce((s, inv) => s + inv.discount, 0));
+    const totalLateFines = r2(activeInvoices.reduce((s, inv) => s + inv.lateFine, 0));
     const totalBilled = activeInvoices.reduce(
       (s, inv) => s + invoiceNetPayable(inv),
       0
@@ -169,6 +187,19 @@ export async function GET(request: NextRequest) {
       acc[p.method] = r2((acc[p.method] || 0) + p.amount + (p.advanceCredited || 0));
       return acc;
     }, {});
+    const cashInToday = byMethod.CASH || 0;
+    const digitalInToday = r2(
+      (byMethod.UPI || 0) + (byMethod.BANK_TRANSFER || 0) + (byMethod.CHEQUE || 0) + (byMethod.DD || 0) + (byMethod.CARD || 0)
+    );
+    const todayExpensesList = expenses.filter((e) => e.expenseDate === today);
+    const totalExpensesToday = r2(todayExpensesList.reduce((s, e) => s + e.amount, 0));
+    const cashExpensesToday = r2(todayExpensesList.filter((e) => e.method === "CASH").reduce((s, e) => s + e.amount, 0));
+    const totalRefundsToday = r2(todayRefunds.reduce((s, r) => s + r.amount, 0));
+    const cashRefundsToday = r2(todayRefunds.filter((r) => r.method === "CASH").reduce((s, r) => s + r.amount, 0));
+    const cashDepositedToday = r2(todayDeposits.reduce((s, d) => s + d.cashAmount, 0));
+    const netCashInDrawerToday = r2(cashInToday - cashExpensesToday - cashRefundsToday - cashDepositedToday);
+    const reversedTodayCount = todayReversedPayments.length;
+    const reversedTodayAmount = r2(todayReversedPayments.reduce((s, p) => s + p.amount + (p.advanceCredited || 0), 0));
 
     // Head-wise breakdown across active non-waived invoices (net of 100% RTE waivers, incl. late fines)
     const headTotals: Record<string, { billed: number; count: number }> = {};
@@ -236,18 +267,34 @@ export async function GET(request: NextRequest) {
         total: r2(counterPayments.reduce((s, p) => s + p.amount + (p.advanceCredited || 0), 0)),
         count: counterPayments.length,
         byMethod,
+        cashInToday,
+        digitalInToday,
+        totalExpensesToday,
+        expensesTodayCount: todayExpensesList.length,
+        cashExpensesToday,
+        totalRefundsToday,
+        cashRefundsToday,
+        cashDepositedToday,
+        netCashInDrawerToday,
+        reversedTodayCount,
+        reversedTodayAmount,
         payments: counterPayments.map((p) => ({
           ...p,
           amount: r2(p.amount + (p.advanceCredited || 0)),
         })),
       },
       summary: {
+        grossBilled,
+        totalConcessions,
+        totalLateFines,
+        activeInvoiceCount: activeInvoices.length,
         totalBilled,
         totalCollected,
         paperRecorded,
         outstanding: Math.max(0, r2(totalBilled - totalCollected - paperRecorded)),
         dueCount: invoices.filter((inv) => ["UNPAID", "PARTIAL", "OVERDUE"].includes(inv.status) && invoiceNetPayable(inv) - inv.paidAmount > 0.005).length,
         totalExpenses,
+        expenseCount: expenses.length,
       },
     });
   } catch (err) {

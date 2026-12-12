@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Check, Save, AlertTriangle, Bell, Download, Send } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { SearchableSelect } from "./SearchableSelect";
 import { formatDate, todayISO } from "@/lib/format";
 import { downloadCSV, downloadPdfTable } from "@/lib/download";
@@ -46,6 +47,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
   const [sendAbsentAlerts, setSendAbsentAlerts] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
+  const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
     const params = new URLSearchParams({ date });
@@ -277,12 +279,22 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="emerald">Present: {counts.PRESENT || 0}</Badge>
-            <Badge variant="rose">Absent: {counts.ABSENT || 0}</Badge>
-            <Badge variant="amber">Late: {counts.LATE || 0}</Badge>
-            <Badge variant="indigo">Half Day: {counts.HALF_DAY || 0}</Badge>
-            <Badge variant="sky">Excused: {counts.EXCUSED || 0}</Badge>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
+              <Badge variant="emerald">Present: {counts.PRESENT || 0}</Badge>
+              <Badge variant="rose">Absent: {counts.ABSENT || 0}</Badge>
+              <Badge variant="amber">Late: {counts.LATE || 0}</Badge>
+              <Badge variant="indigo">Half Day: {counts.HALF_DAY || 0}</Badge>
+              <Badge variant="sky">Excused: {counts.EXCUSED || 0}</Badge>
+            </div>
+            <ListSearch
+              value={q}
+              onChange={setQ}
+              placeholder="Filter student by name, roll no or adm no..."
+              count={roster.filter((r) => matchesSearch(r, q)).length}
+              total={roster.length}
+              className="w-full sm:w-72"
+            />
           </div>
 
           {roster.some((r) => r.status === "ABSENT") && (
@@ -346,7 +358,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {roster.map((row) => (
+                {roster.filter((row) => matchesSearch(row, q)).map((row) => (
                   <tr key={row.studentId}>
                     <td className="px-4 py-3 font-mono text-xs text-slate-600">
                       {row.rollNumber || row.admissionNo}
@@ -410,7 +422,15 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
           </div>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="space-y-3">
+          <ListSearch
+            value={q}
+            onChange={setQ}
+            placeholder="Search attendance history by date, student, class or status..."
+            count={history.filter((rec) => matchesSearch(rec, q)).length}
+            total={history.length}
+          />
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
           <table className="w-full min-w-[480px] text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
               <tr>
@@ -422,7 +442,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {history.map((rec) => (
+              {history.filter((rec) => matchesSearch(rec, q)).map((rec) => (
                 <tr key={rec.id}>
                   <td className="px-4 py-3 font-medium text-slate-900">
                     {formatDate(rec.date)}
@@ -447,6 +467,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </AppShell>

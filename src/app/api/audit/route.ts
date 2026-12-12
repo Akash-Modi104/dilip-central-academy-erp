@@ -415,6 +415,7 @@ export async function GET(request: NextRequest) {
       reviewAlerts: isAdminViewer ? reviewResult?.alerts || [] : [],
       flaggedLogIds: isAdminViewer ? reviewResult?.flaggedLogIds || [] : [],
       reviewSummary: isAdminViewer ? reviewResult?.summary || null : null,
+      feeRiskMetrics: isAdminViewer ? reviewResult?.feeRiskMetrics || null : null,
       schoolName: schoolConfig?.schoolName || "Dilip Central Academy",
       stats: {
         totalFiltered: total,

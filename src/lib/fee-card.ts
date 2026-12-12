@@ -187,7 +187,7 @@ export async function getFeeCard(studentId: string) {
     where: { invoice: { studentId }, status: "ACTIVE" },
     orderBy: { paidAt: "desc" },
     take: 5,
-    select: { receiptNo: true, amount: true, advanceCredited: true, method: true, paidAt: true, invoice: { select: { title: true } } },
+    select: { receiptNo: true, amount: true, advanceCredited: true, method: true, paidAt: true, accountantSignatureSnapshot: true, invoice: { select: { title: true } } },
   });
   const anyPayment = await prisma.payment.count({ where: { invoice: { studentId }, status: "ACTIVE" } });
 

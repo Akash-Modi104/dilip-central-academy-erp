@@ -5,6 +5,7 @@ import { Library, Plus, BookCheck, RotateCcw, Download, X } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -47,6 +48,7 @@ export function LibraryClient({ user }: { user: SessionUser }) {
   const [modal, setModal] = useState<"book" | "issue" | null>(null);
   const [bookPage, setBookPage] = useState(1);
   const [issuePage, setIssuePage] = useState(1);
+  const [q, setQ] = useState("");
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const [bookForm, setBookForm] = useState({
@@ -200,16 +202,28 @@ export function LibraryClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
+      <ListSearch
+        value={q}
+        onChange={(v) => {
+          setQ(v);
+          setBookPage(1);
+          setIssuePage(1);
+        }}
+        placeholder="Search books, author, accession no, rack or borrower..."
+        count={books.filter((b) => matchesSearch(b, q)).length + issues.filter((iss) => matchesSearch(iss, q)).length}
+        total={books.length + issues.length}
+        className="mb-4"
+      />
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-3 flex items-center gap-2">
             <Library className="h-4 w-4 text-indigo-600" />
             <h2 className="text-sm font-semibold text-slate-900">
-              Book Catalog ({books.length})
+              Book Catalog ({books.filter((b) => matchesSearch(b, q)).length})
             </h2>
           </div>
           <div className="divide-y divide-slate-100">
-            {paginateSlice(books, bookPage, 8).rows.map((b) => (
+            {paginateSlice(books.filter((b) => matchesSearch(b, q)), bookPage, 8).rows.map((b) => (
               <div key={b.id} className="flex items-center justify-between py-3">
                 <div>
                   <div className="text-sm font-medium text-slate-900">{b.title}</div>
@@ -223,15 +237,15 @@ export function LibraryClient({ user }: { user: SessionUser }) {
               </div>
             ))}
           </div>
-          <Pagination page={bookPage} total={books.length} pageSize={8} onChange={setBookPage} label="books" />
+          <Pagination page={bookPage} total={books.filter((b) => matchesSearch(b, q)).length} pageSize={8} onChange={setBookPage} label="books" />
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <h2 className="mb-3 text-sm font-semibold text-slate-900">
-            Circulation History ({issues.length})
+            Circulation History ({issues.filter((iss) => matchesSearch(iss, q)).length})
           </h2>
           <div className="space-y-3">
-            {paginateSlice(issues, issuePage, 8).rows.map((iss) => (
+            {paginateSlice(issues.filter((iss) => matchesSearch(iss, q)), issuePage, 8).rows.map((iss) => (
               <div
                 key={iss.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3"

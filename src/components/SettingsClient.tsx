@@ -17,9 +17,10 @@ import {
 import { AppShell } from "./AppShell";
 import { FeeRulesCard } from "./FeeRulesCard";
 import { Badge } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { SearchableSelect } from "./SearchableSelect";
 import { SignaturePad } from "./SignaturePad";
-import { formatDate } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { clearSignatureCache } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 import { gradeRank } from "@/lib/validation";
@@ -131,6 +132,8 @@ export function SettingsClient({ user }: { user: SessionUser }) {
   const [backupPolicy, setBackupPolicy] = useState("14 daily · 8 weekly · 12 monthly");
   const [cloudRemote, setCloudRemote] = useState<string | null>(null);
   const [runningBackup, setRunningBackup] = useState(false);
+  const [staffSearch, setStaffSearch] = useState("");
+  const [backupSearch, setBackupSearch] = useState("");
   const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "" });
   const [promo, setPromo] = useState({
     fromClassroomId: "",
@@ -872,7 +875,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
         {/* Admin: Staff Accounts Access Control */}
         {user.role === "ADMIN" && (
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <UserPlus className="h-4 w-4 text-indigo-600" />
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -883,9 +886,17 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 Active staff: {users.filter((u) => !["STUDENT", "PARENT"].includes(u.role) && u.isActive).length}
               </span>
             </div>
+            <ListSearch
+              value={staffSearch}
+              onChange={setStaffSearch}
+              placeholder="Search staff by name, email or role..."
+              count={users.filter((u) => !["STUDENT", "PARENT"].includes(u.role) && matchesSearch(u, staffSearch)).length}
+              total={users.filter((u) => !["STUDENT", "PARENT"].includes(u.role)).length}
+              className="mb-3"
+            />
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {users
-                .filter((u) => !["STUDENT", "PARENT"].includes(u.role))
+                .filter((u) => !["STUDENT", "PARENT"].includes(u.role) && matchesSearch(u, staffSearch))
                 .map((u) => (
                   <div
                     key={u.id}
@@ -904,7 +915,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                           <span className="rounded bg-amber-100 px-1 font-semibold text-amber-800">Must set password</span>
                         )}
                         <span className="text-slate-400">
-                          {u.lastLoginAt ? `Last sign-in ${new Date(u.lastLoginAt).toLocaleDateString("en-IN")}` : "Never signed in"}
+                          {u.lastLoginAt ? `Last sign-in ${formatDateTime(u.lastLoginAt)}` : "Never signed in"}
                         </span>
                       </div>
                     </div>
@@ -1005,8 +1016,16 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   No archived snapshots recorded yet. Click &ldquo;Run Server Backup Now&rdquo; to create and verify the first snapshot.
                 </p>
               ) : (
-                <div className="max-h-56 space-y-2 overflow-y-auto">
-                  {backups.slice(0, 12).map((b) => (
+                <div className="space-y-2">
+                  <ListSearch
+                    value={backupSearch}
+                    onChange={setBackupSearch}
+                    placeholder="Filter backup snapshots by filename, tier or hash..."
+                    count={backups.filter((b) => matchesSearch(b, backupSearch)).length}
+                    total={backups.length}
+                  />
+                  <div className="max-h-56 space-y-2 overflow-y-auto">
+                  {backups.filter((b) => matchesSearch(b, backupSearch)).slice(0, 12).map((b) => (
                     <div
                       key={`${b.tier}-${b.name}`}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
@@ -1027,7 +1046,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="text-[11px] text-slate-400">
-                          {formatDate(b.createdAt)}
+                          {formatDateTime(b.createdAt)}
                         </span>
                         <a
                           href={`/api/backups?download=server&tier=${encodeURIComponent(b.tier)}&file=${encodeURIComponent(b.name)}`}
@@ -1049,6 +1068,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                       </div>
                     </div>
                   ))}
+                  </div>
                 </div>
               )}
             </div>

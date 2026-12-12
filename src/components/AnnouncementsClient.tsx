@@ -6,7 +6,7 @@ import { Plus, Trash2, Megaphone, X, Download } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
-import { formatDate } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { downloadNoticePdf } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 
@@ -17,6 +17,7 @@ interface Announcement {
   audience: string;
   priority: string;
   publishedAt: string;
+  principalSignatureSnapshot?: string | null;
   author: { id: string; name: string; role: string };
 }
 
@@ -102,7 +103,7 @@ export function AnnouncementsClient({ user }: { user: SessionUser }) {
                   </h2>
                   <p className="text-xs text-slate-500">
                     Published by {item.author.name} ({item.author.role}) ·{" "}
-                    {formatDate(item.publishedAt)}
+                    {formatDateTime(item.publishedAt)}
                   </p>
                 </div>
               </div>
@@ -119,6 +120,7 @@ export function AnnouncementsClient({ user }: { user: SessionUser }) {
                       priority: item.priority,
                       authorName: item.author.name,
                       publishedAt: item.publishedAt,
+                      principalSignatureSnapshot: item.principalSignatureSnapshot,
                     })
                   }
                   className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-[#6d1832] hover:bg-rose-100"

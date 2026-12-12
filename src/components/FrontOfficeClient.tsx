@@ -5,6 +5,7 @@ import { CalendarDays, ShieldCheck, Plus, Download, Trash2, X } from "lucide-rea
 import { AppShell } from "./AppShell";
 import { StudentPicker } from "./StudentPicker";
 import { Badge } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
 import { formatDate } from "@/lib/format";
@@ -47,6 +48,7 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
   const [formError, setFormError] = useState("");
   const [holPage, setHolPage] = useState(1);
   const [passPage, setPassPage] = useState(1);
+  const [q, setQ] = useState("");
   const [holidayForm, setHolidayForm] = useState({
     date: "",
     title: "",
@@ -184,16 +186,28 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
         </div>
       }
     >
+      <ListSearch
+        value={q}
+        onChange={(v) => {
+          setQ(v);
+          setHolPage(1);
+          setPassPage(1);
+        }}
+        placeholder="Search holidays or gate passes (visitor, student, pass no, reason...)"
+        count={holidays.filter((h) => matchesSearch(h, q)).length + gatePasses.filter((gp) => matchesSearch(gp, q)).length}
+        total={holidays.length + gatePasses.length}
+        className="mb-4"
+      />
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-3 flex items-center gap-2">
             <CalendarDays className="h-4 w-4 text-indigo-600" />
             <h2 className="text-sm font-semibold text-slate-900">
-              Jharkhand &amp; National Holidays ({holidays.length})
+              Jharkhand &amp; National Holidays ({holidays.filter((h) => matchesSearch(h, q)).length})
             </h2>
           </div>
           <div className="divide-y divide-slate-100">
-            {paginateSlice(holidays, holPage, 8).rows.map((h) => (
+            {paginateSlice(holidays.filter((h) => matchesSearch(h, q)), holPage, 8).rows.map((h) => (
               <div key={h.id} className="flex items-center justify-between py-3">
                 <div>
                   <div className="text-sm font-medium text-slate-900">{h.title}</div>
@@ -217,16 +231,16 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
               </div>
             ))}
           </div>
-          <Pagination page={holPage} total={holidays.length} pageSize={8} onChange={setHolPage} label="holidays" />
+          <Pagination page={holPage} total={holidays.filter((h) => matchesSearch(h, q)).length} pageSize={8} onChange={setHolPage} label="holidays" />
         </div>
 
         {isStaff && (
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <h2 className="mb-3 text-sm font-semibold text-slate-900">
-              Visitor &amp; Early Leave Gate Passes ({gatePasses.length})
+              Visitor &amp; Early Leave Gate Passes ({gatePasses.filter((gp) => matchesSearch(gp, q)).length})
             </h2>
             <div className="space-y-3">
-              {paginateSlice(gatePasses, passPage, 8).rows.map((gp) => (
+              {paginateSlice(gatePasses.filter((gp) => matchesSearch(gp, q)), passPage, 8).rows.map((gp) => (
                 <div
                   key={gp.id}
                   className="rounded-lg border border-slate-200 p-3 text-xs"

@@ -20,8 +20,9 @@ import {
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { downloadCSV, downloadPdfTable } from "@/lib/download";
-import { formatDate } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { trackClientActivity } from "@/lib/client-audit";
 import {
   REGISTER_MIGRATION_PLAN,
@@ -150,6 +151,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
   const [banner, setBanner] = useState<{ text: string; error?: boolean } | null>(null);
 
   const [batches, setBatches] = useState<any[]>([]);
+  const [historySearch, setHistorySearch] = useState("");
   const [stats, setStats] = useState({ activeStudents: 0, libraryBooks: 0, openInvoices: 0, heldCautionDeposits: 0 });
   const [viewImageBatch, setViewImageBatch] = useState<any | null>(null);
 
@@ -693,7 +695,15 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       )}
 
       {tab === "history" && (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="space-y-3">
+          <ListSearch
+            value={historySearch}
+            onChange={setHistorySearch}
+            placeholder="Search import batches by batch no, register type, title or importer..."
+            count={batches.filter((b) => matchesSearch(b, historySearch)).length}
+            total={batches.length}
+          />
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
@@ -707,7 +717,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {batches.map((b) => (
+                {batches.filter((b) => matchesSearch(b, historySearch)).map((b) => (
                   <tr key={b.id} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5 font-mono font-semibold text-slate-800">{b.batchNo}</td>
                     <td className="px-3 py-2.5">
@@ -723,7 +733,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                     </td>
                     <td className="px-3 py-2.5 text-slate-600">
                       <div>{b.importedByName}</div>
-                      <div className="text-[11px] text-slate-400">{formatDate(b.createdAt)}</div>
+                      <div className="text-[11px] text-slate-400">{formatDateTime(b.createdAt)}</div>
                     </td>
                     <td className="px-3 py-2.5">
                       {b.sourceImageDataUrl ? (
@@ -751,6 +761,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
             </table>
           </div>
         </div>
+        </div>
       )}
 
       {viewImageBatch && (
@@ -759,7 +770,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
             <div className="mb-3 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">{viewImageBatch.batchNo} — {viewImageBatch.title}</h3>
-                <p className="text-xs text-slate-500">Imported by {viewImageBatch.importedByName} on {formatDate(viewImageBatch.createdAt)}</p>
+                <p className="text-xs text-slate-500">Imported by {viewImageBatch.importedByName} on {formatDateTime(viewImageBatch.createdAt)}</p>
               </div>
               <button type="button" onClick={() => setViewImageBatch(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
                 <X className="h-4 w-4" />

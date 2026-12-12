@@ -178,7 +178,7 @@ function drawFooterPages(doc: jsPDF, leftNote: string) {
   const totalPages = doc.getNumberOfPages();
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
-  const stamp = new Date().toLocaleString("en-IN");
+  const stamp = formatDateTime(new Date());
   for (let i = 1; i <= totalPages; i++) {
     doc.setPage(i);
     doc.setDrawColor(...BORDER_ROSE);
@@ -412,12 +412,18 @@ export interface FeeReceiptPdfOptions {
   /** "REVERSED" prints the receipt marked CANCELLED */
   status?: string;
   reverseReason?: string | null;
+  accountantSignatureSnapshot?: string | null;
 }
 
 export async function downloadFeeReceiptPdf(opts: FeeReceiptPdfOptions) {
   const extra = Math.round((opts.advanceCredited || 0) * 100) / 100;
   const received = Math.round((opts.paidAmount + extra) * 100) / 100;
-  const [crest, sigs] = await Promise.all([getCrestAsset(), getSignatures()]);
+  const [crest, sigs] = await Promise.all([
+    getCrestAsset(),
+    opts.accountantSignatureSnapshot !== undefined && opts.accountantSignatureSnapshot !== null
+      ? Promise.resolve({ principalSignature: "", accountantSignature: opts.accountantSignatureSnapshot })
+      : getSignatures(),
+  ]);
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const copies = ["PARENT / STUDENT COPY", "SCHOOL OFFICE / ACCOUNTS COPY"];
 
@@ -1314,7 +1320,7 @@ function renderReportCardOnDoc(
   doc.setFontSize(7);
   doc.setTextColor(...SLATE_MUTED);
   doc.text(
-    `Generated from ${opts.schoolName} ERP on ${formatDate(new Date())}`,
+    `Generated from ${opts.schoolName} ERP on ${formatDateTime(new Date())}`,
     pageW / 2,
     279,
     { align: "center" }
@@ -1619,8 +1625,14 @@ export async function downloadCertificatePdf(opts: {
   includeFeeStatus?: boolean;
   issuedAt: string;
   issuedByName: string;
+  principalSignatureSnapshot?: string | null;
 }) {
-  const [crest, sigs] = await Promise.all([getCrestAsset(), getSignatures()]);
+  const [crest, sigs] = await Promise.all([
+    getCrestAsset(),
+    opts.principalSignatureSnapshot !== undefined && opts.principalSignatureSnapshot !== null
+      ? Promise.resolve({ principalSignature: opts.principalSignatureSnapshot, accountantSignature: "" })
+      : getSignatures(),
+  ]);
   const doc = new jsPDF({ unit: "mm", format: "a4" });
 
   drawDoubleFrame(doc, 9.5, 2.8);
@@ -2280,8 +2292,14 @@ export async function downloadNoticePdf(opts: {
   priority: string;
   authorName: string;
   publishedAt: string;
+  principalSignatureSnapshot?: string | null;
 }) {
-  const [crest, sigs] = await Promise.all([getCrestAsset(), getSignatures()]);
+  const [crest, sigs] = await Promise.all([
+    getCrestAsset(),
+    opts.principalSignatureSnapshot !== undefined && opts.principalSignatureSnapshot !== null
+      ? Promise.resolve({ principalSignature: opts.principalSignatureSnapshot, accountantSignature: "" })
+      : getSignatures(),
+  ]);
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   drawDoubleFrame(doc, 10, 2.5);
 
@@ -2315,7 +2333,7 @@ export async function downloadNoticePdf(opts: {
   doc.setFontSize(9.5);
   doc.setFont("helvetica", "bold");
   doc.text(`Audience: ${opts.audience}`, 20, 83);
-  doc.text(`Date: ${formatDate(opts.publishedAt)}`, 190, 83, { align: "right" });
+  doc.text(`Date: ${formatDateTime(opts.publishedAt)}`, 190, 83, { align: "right" });
 
   doc.setFillColor(...ROSE_TINT);
   doc.setDrawColor(...MAROON);

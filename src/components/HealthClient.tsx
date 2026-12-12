@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { downloadPdfTable } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 
@@ -88,6 +89,7 @@ export function HealthClient({ user }: { user: SessionUser }) {
   const [loading, setLoading] = useState(true);
   const [probing, setProbing] = useState(false);
   const [probes, setProbes] = useState<Record<string, ProbeResult>>({});
+  const [epSearch, setEpSearch] = useState("");
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -345,15 +347,25 @@ export function HealthClient({ user }: { user: SessionUser }) {
                   API Endpoints Matrix ({data.endpoints.length})
                 </h2>
               </div>
-              {probeList.length > 0 && (
-                <div className="flex gap-2 text-xs">
-                  <Badge variant="emerald">{passedProbes} Passed</Badge>
-                  {failedProbes > 0 && <Badge variant="rose">{failedProbes} Failed</Badge>}
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <ListSearch
+                  value={epSearch}
+                  onChange={setEpSearch}
+                  placeholder="Filter endpoints by module, label or URL..."
+                  count={data.endpoints.filter((ep) => matchesSearch(ep, epSearch)).length}
+                  total={data.endpoints.length}
+                  className="w-full sm:w-64"
+                />
+                {probeList.length > 0 && (
+                  <div className="flex gap-2 text-xs">
+                    <Badge variant="emerald">{passedProbes} Passed</Badge>
+                    {failedProbes > 0 && <Badge variant="rose">{failedProbes} Failed</Badge>}
+                  </div>
+                )}
+              </div>
             </div>
             <div className="divide-y divide-slate-100">
-              {data.endpoints.map((ep) => {
+              {data.endpoints.filter((ep) => matchesSearch(ep, epSearch)).map((ep) => {
                 const pr = probes[ep.id];
                 return (
                   <div

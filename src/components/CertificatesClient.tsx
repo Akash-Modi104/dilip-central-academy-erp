@@ -7,7 +7,7 @@ import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { downloadCertificatePdf } from "@/lib/download";
 import { trackClientActivity } from "@/lib/client-audit";
 import type { SessionUser } from "@/lib/auth";
@@ -26,6 +26,11 @@ interface Certificate {
   revokeReason?: string | null;
   issuedByName: string;
   issuedAt: string;
+  principalSignatureSnapshot?: string | null;
+  schoolNameSnapshot?: string | null;
+  addressSnapshot?: string | null;
+  udiseCodeSnapshot?: string | null;
+  affiliationNoSnapshot?: string | null;
   student: {
     admissionNo: string;
     fatherName?: string | null;
@@ -52,6 +57,7 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
     affiliationNo: string;
     address: string;
     principalName: string;
+    principalSignature?: string;
   } | null>(null);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [students, setStudents] = useState<StudentOption[]>([]);
@@ -64,6 +70,7 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
     reason: "e-Kalyan Jharkhand Scholarship",
     conduct: "Good & Satisfactory",
     includeFeeStatus: false,
+    includeSignature: true,
     overrideFeeCheck: false,
     overrideReason: "",
   });
@@ -220,13 +227,13 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
               )}
               {cert.status === "REVOKED" && (
                 <p className="mt-2 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">
-                  Revoked {cert.revokedAt ? formatDate(cert.revokedAt) : ""}: {cert.revokeReason}
+                  Revoked {cert.revokedAt ? formatDateTime(cert.revokedAt) : ""}: {cert.revokeReason}
                 </p>
               )}
             </div>
             <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
               <span className="text-slate-400">
-                Issued {formatDate(cert.issuedAt)}
+                Issued {formatDateTime(cert.issuedAt)}
               </span>
               {cert.status === "REVOKED" ? (
                 <span className="font-semibold text-rose-600">Not valid</span>
@@ -246,10 +253,10 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
                   type="button"
                   onClick={() =>
                     downloadCertificatePdf({
-                      schoolName: schoolConfig?.schoolName || "Dilip Central Academy",
-                      address: schoolConfig?.address || "Mandu, Ramgarh, Jharkhand - 825316",
-                      udiseCode: schoolConfig?.udiseCode || "20241204507",
-                      affiliationNo: schoolConfig?.affiliationNo || "",
+                      schoolName: cert.schoolNameSnapshot || schoolConfig?.schoolName || "Dilip Central Academy",
+                      address: cert.addressSnapshot || schoolConfig?.address || "Mandu, Ramgarh, Jharkhand - 825316",
+                      udiseCode: cert.udiseCodeSnapshot || schoolConfig?.udiseCode || "20241204507",
+                      affiliationNo: cert.affiliationNoSnapshot ?? (schoolConfig?.affiliationNo || ""),
                       certificateNo: cert.certificateNo,
                       type: cert.type,
                       studentName: cert.student.user.name,
@@ -266,6 +273,7 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
                       includeFeeStatus: cert.includeFeeStatus ?? cert.type === "FEE_PAID",
                       issuedAt: cert.issuedAt,
                       issuedByName: cert.issuedByName,
+                      principalSignatureSnapshot: cert.principalSignatureSnapshot,
                     })
                   }
                   className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
@@ -321,12 +329,14 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
                 className="mx-auto mb-2 h-14 w-14 rounded-full border border-rose-200 bg-[#fffaf3] object-contain p-0.5"
               />
               <h2 className="text-xl font-bold tracking-wide text-slate-900">
-                {schoolConfig?.schoolName || "Dilip Central Academy"}
+                {preview.schoolNameSnapshot || schoolConfig?.schoolName || "Dilip Central Academy"}
               </h2>
-              <p className="text-xs text-slate-600">{schoolConfig?.address}</p>
+              <p className="text-xs text-slate-600">{preview.addressSnapshot || schoolConfig?.address}</p>
               <p className="text-xs font-medium text-indigo-700">
-                UDISE Code: {schoolConfig?.udiseCode}
-                {schoolConfig?.affiliationNo ? ` · Affiliation No: ${schoolConfig.affiliationNo}` : ""}
+                UDISE Code: {preview.udiseCodeSnapshot || schoolConfig?.udiseCode}
+                {(preview.affiliationNoSnapshot ?? schoolConfig?.affiliationNo)
+                  ? ` · Affiliation No: ${preview.affiliationNoSnapshot ?? schoolConfig?.affiliationNo}`
+                  : ""}
               </p>
               <div className="mt-3 inline-block rounded-full border border-slate-300 bg-slate-100 px-4 py-1 text-xs font-bold uppercase tracking-widest text-slate-900">
                 {preview.type === "TRANSFER"
@@ -341,7 +351,7 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
 
             <div className="mt-4 flex justify-between text-xs font-semibold text-slate-700">
               <span>Certificate No: {preview.certificateNo}</span>
-              <span>Date: {formatDate(preview.issuedAt)}</span>
+              <span>Date &amp; Time: {formatDateTime(preview.issuedAt)}</span>
             </div>
 
             <div className="mt-5 space-y-3 text-sm leading-relaxed text-slate-800">
@@ -384,10 +394,26 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
               </p>
             </div>
 
-            <div className="mt-12 flex justify-between border-t border-slate-200 pt-4 text-xs font-semibold text-slate-700">
+            <div className="mt-10 flex items-end justify-between border-t border-slate-200 pt-4 text-xs font-semibold text-slate-700">
               <span>Prepared By (Office Clerk)</span>
               <span>School Seal</span>
-              <span>Principal ({preview.issuedByName})</span>
+              <div className="flex flex-col items-center">
+                {(() => {
+                  const lockedSig =
+                    preview.principalSignatureSnapshot !== undefined && preview.principalSignatureSnapshot !== null
+                      ? preview.principalSignatureSnapshot
+                      : (schoolConfig?.principalSignature || "");
+                  return lockedSig ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={lockedSig}
+                      alt="Principal Signature"
+                      className="mb-1 h-10 max-w-[140px] object-contain"
+                    />
+                  ) : null;
+                })()}
+                <span>Principal ({preview.issuedByName})</span>
+              </div>
             </div>
           </div>
         </div>
@@ -481,6 +507,22 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
                   Override pending fee dues check (Owner / Admin approval)
                 </label>
               )}
+              <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.includeSignature}
+                  onChange={(e) => setForm({ ...form, includeSignature: e.target.checked })}
+                  className="mt-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-slate-800">
+                    Stamp active Principal signature (locked permanently)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Future signature updates in Settings will apply only to newly issued certificates, never to older certificates.
+                  </div>
+                </div>
+              </label>
               <button
                 type="submit"
                 className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-semibold text-white"

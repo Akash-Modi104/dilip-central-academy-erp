@@ -6,7 +6,9 @@ import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
-import { formatDate } from "@/lib/format";
+import { ListSearch, matchesSearch } from "./ListSearch";
+import { formatDateTime, todayISO } from "@/lib/format";
+import { getSessionMonthOptions } from "@/lib/money";
 import { downloadPdfTable } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
 
@@ -59,9 +61,12 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
   const [loading, setLoading] = useState(true);
   const [appPage, setAppPage] = useState(1);
+  const [q, setQ] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [enrollTarget, setEnrollTarget] = useState<Application | null>(null);
   const [selectedClassroom, setSelectedClassroom] = useState("");
+  const [enrollFeeStartMonth, setEnrollFeeStartMonth] = useState("");
+  const [enrollFeePaidTill, setEnrollFeePaidTill] = useState("");
   const [error, setError] = useState("");
   const [form, setForm] = useState({
     applicantName: "",
@@ -131,13 +136,21 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
     id: string,
     status: string,
     classroomId?: string,
-    entranceScore?: number
+    entranceScore?: number,
+    feeStartMonth?: string,
+    feePaidTillMonth?: string
   ) {
     setError("");
     const res = await fetch(`/api/admissions/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status, classroomId, entranceScore }),
+      body: JSON.stringify({
+        status,
+        classroomId,
+        entranceScore,
+        ...(feeStartMonth ? { feeStartMonth } : {}),
+        ...(feePaidTillMonth ? { feePaidTillMonth } : {}),
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -167,7 +180,7 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
                   a.applyingGrade,
                   a.guardianName,
                   a.guardianPhone,
-                  formatDate(a.createdAt),
+                  formatDateTime(a.createdAt),
                   a.status,
                 ]),
               })
@@ -194,13 +207,25 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
+      <ListSearch
+        value={q}
+        onChange={(v) => {
+          setQ(v);
+          setAppPage(1);
+        }}
+        placeholder="Search applicant name, application no, class, phone, email or status..."
+        count={applications.filter((a) => matchesSearch(a, q)).length}
+        total={applications.length}
+        className="mb-4"
+      />
+
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {loading ? (
           <div className="col-span-full py-10 text-center text-sm text-slate-500">
             Loading applications...
           </div>
         ) : (
-          paginateSlice(applications, appPage, 9).rows.map((app) => (
+          paginateSlice(applications.filter((a) => matchesSearch(a, q)), appPage, 9).rows.map((app) => (
             <div
               key={app.id}
               className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
@@ -247,7 +272,7 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-slate-400">Submitted</dt>
-                    <dd>{formatDate(app.createdAt)}</dd>
+                    <dd>{formatDateTime(app.createdAt)}</dd>
                   </div>
                 </dl>
 
@@ -329,7 +354,7 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
           ))
         )}
       </div>
-      <Pagination page={appPage} total={applications.length} pageSize={9} onChange={setAppPage} label="applications" />
+      <Pagination page={appPage} total={applications.filter((a) => matchesSearch(a, q)).length} pageSize={9} onChange={setAppPage} label="applications" />
 
       {/* Enroll Confirmation Modal */}
       {enrollTarget && (
@@ -341,20 +366,53 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
             <p className="mt-1 text-xs text-slate-500">
               This creates a Student user account and assigns an admission number.
             </p>
-            <div className="mt-4">
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Assign Classroom
-              </label>
-              <SearchableSelect
-                value={selectedClassroom}
-                onChange={(val) => setSelectedClassroom(val)}
-                placeholder="Select Classroom..."
-                searchPlaceholder="Search Nursery - Class X..."
-                options={classrooms.map((c) => ({
-                  value: c.id,
-                  label: c.name,
-                }))}
-              />
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Assign Classroom
+                </label>
+                <SearchableSelect
+                  value={selectedClassroom}
+                  onChange={(val) => setSelectedClassroom(val)}
+                  placeholder="Select Classroom..."
+                  searchPlaceholder="Search Nursery - Class X..."
+                  options={classrooms.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                  }))}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Fees Applicable From (Joining Month)
+                </label>
+                <select
+                  value={enrollFeeStartMonth}
+                  onChange={(e) => setEnrollFeeStartMonth(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Ask at first fee collection</option>
+                  {getSessionMonthOptions().map((m) => (
+                    <option key={m.ym} value={m.ym}>{m.longLabel}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Fee Already Paid Till (if paid offline)
+                </label>
+                <select
+                  value={enrollFeePaidTill}
+                  onChange={(e) => setEnrollFeePaidTill(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Ask at first fee payment</option>
+                  <option value="NOT_PAID">Not Paid Yet</option>
+                  {getSessionMonthOptions().filter((m) => m.ym <= todayISO().slice(0, 7)).map((m) => (
+                    <option key={m.ym} value={m.ym}>Paid Till {m.longLabel}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -367,7 +425,7 @@ export function AdmissionsClient({ user }: { user: SessionUser }) {
               <button
                 type="button"
                 onClick={() =>
-                  void updateStatus(enrollTarget.id, "ENROLLED", selectedClassroom)
+                  void updateStatus(enrollTarget.id, "ENROLLED", selectedClassroom, undefined, enrollFeeStartMonth, enrollFeePaidTill)
                 }
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
               >

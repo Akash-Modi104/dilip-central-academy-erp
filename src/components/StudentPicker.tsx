@@ -9,6 +9,11 @@ export type PickedStudent = {
   rollNumber: string | null;
   fatherName: string | null;
   enrollmentStatus: string;
+  feeStatusSummary?: string;
+  feeStatusCode?: "INACTIVE" | "SETUP_NEEDED" | "OVERDUE" | "DUE" | "CLEAR";
+  paidTillLabel?: string | null;
+  pendingDue?: number;
+  advanceCredit?: number;
   user: { name: string };
   classroom: { id: string; name: string } | null;
 };
@@ -125,12 +130,31 @@ export function StudentPicker({
           {loading && <div className="px-3 py-2 text-xs text-slate-500">Searching…</div>}
           {!loading && results.length === 0 && <div className="px-3 py-2 text-xs text-slate-500">No student found.</div>}
           {results.map((s) => (
-            <button key={s.id} type="button" onClick={() => pick(s)} className="block w-full px-3 py-2 text-left hover:bg-indigo-50">
-              <div className="text-sm font-medium text-slate-900">{s.user.name}</div>
-              <div className="text-[11px] text-slate-500">
-                {s.admissionNo} · {s.classroom?.name || "—"}
-                {s.fatherName ? ` · F: ${s.fatherName}` : ""}
-                {s.enrollmentStatus !== "ACTIVE" ? ` · ${s.enrollmentStatus}` : ""}
+            <button key={s.id} type="button" onClick={() => pick(s)} className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-indigo-50">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900">{s.user.name}</div>
+                <div className="text-[11px] text-slate-500">
+                  {s.admissionNo} · {s.classroom?.name || "—"}
+                  {s.fatherName ? ` · F: ${s.fatherName}` : ""}
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${s.enrollmentStatus === "ACTIVE" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                  {s.enrollmentStatus}
+                </span>
+                {s.feeStatusSummary && (
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    s.feeStatusCode === "OVERDUE"
+                      ? "bg-rose-100 text-rose-700"
+                      : s.feeStatusCode === "DUE"
+                      ? "bg-amber-100 text-amber-800"
+                      : s.feeStatusCode === "SETUP_NEEDED"
+                      ? "bg-indigo-100 text-indigo-800"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}>
+                    {s.feeStatusSummary}
+                  </span>
+                )}
               </div>
             </button>
           ))}

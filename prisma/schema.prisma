@@ -394,8 +394,9 @@ model Payment {
   reversedById  String?
   reverseReason String?
   depositId     String?  // bank deposit slip this cash/cheque went into
-  paidAt        DateTime @default(now())
-  recordedById  String?
+  paidAt                     DateTime @default(now())
+  recordedById               String?
+  accountantSignatureSnapshot String?
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 }
@@ -459,14 +460,15 @@ model PayrollRecord {
 }
 
 model Announcement {
-  id          String   @id @default(cuid())
-  title       String
-  body        String
-  audience    String   @default("ALL") // ALL | TEACHERS | STUDENTS | PARENTS
-  priority    String   @default("NORMAL") // NORMAL | IMPORTANT | URGENT
-  authorId    String
-  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  publishedAt DateTime @default(now())
+  id                         String   @id @default(cuid())
+  title                      String
+  body                       String
+  audience                   String   @default("ALL") // ALL | TEACHERS | STUDENTS | PARENTS
+  priority                   String   @default("NORMAL") // NORMAL | IMPORTANT | URGENT
+  principalSignatureSnapshot String?
+  authorId                   String
+  author                     User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  publishedAt                DateTime @default(now())
 }
 
 model Homework {
@@ -497,8 +499,13 @@ model Certificate {
   status         String   @default("ACTIVE") // ACTIVE | REVOKED
   revokedAt      DateTime?
   revokeReason   String?
-  issuedByName   String
-  issuedAt       DateTime @default(now())
+  issuedByName               String
+  principalSignatureSnapshot String?
+  schoolNameSnapshot         String?
+  addressSnapshot            String?
+  udiseCodeSnapshot          String?
+  affiliationNoSnapshot      String?
+  issuedAt                   DateTime @default(now())
 
   student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
 }

@@ -4,6 +4,7 @@ import { invoiceNetPayable } from "@/lib/format";
 import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
 import { r2, changeInvoicePaid, invoiceStatus } from "@/lib/fee-ledger";
 import { getFeeCard, sessionMonths } from "@/lib/fee-card";
+import { applyStudentFeeBaseline, enrichStudentsFeeStatus, FeeBaselineError } from "@/lib/fee-baseline";
 import { withLock } from "@/lib/lock";
 import { parseMoney, normalizeRef, PAY_METHODS } from "@/lib/money";
 import { docYear, lastReceiptSeq, nextInvoiceNos } from "@/lib/sequence";
@@ -166,15 +167,28 @@ export async function GET(request: NextRequest) {
       take: 25,
       orderBy: { admissionNo: "asc" },
     });
+    const cfg = await prisma.schoolConfig.findUnique({ where: { id: "default" }, select: { academicSession: true } });
+    const statusMap = await enrichStudentsFeeStatus(results, cfg?.academicSession || "2026-27");
     return jsonOk({
-      results: results.map((s) => ({
-        id: s.id,
-        name: s.user.name,
-        admissionNo: s.admissionNo,
-        className: s.classroom?.name || "—",
-        fatherName: s.fatherName,
-        status: s.enrollmentStatus,
-      })),
+      results: results.map((s) => {
+        const feeInfo = statusMap.get(s.id);
+        return {
+          id: s.id,
+          name: s.user.name,
+          admissionNo: s.admissionNo,
+          className: s.classroom?.name || "—",
+          fatherName: s.fatherName,
+          status: s.enrollmentStatus,
+          studentType: s.studentType,
+          wallet: s.advanceCredit,
+          pendingDue: feeInfo?.pendingDue ?? 0,
+          overdueDue: feeInfo?.overdueDue ?? 0,
+          paidTillLabel: feeInfo?.paidTillLabel ?? null,
+          feeSetupNeeded: feeInfo?.feeSetupNeeded ?? false,
+          feeStatusCode: feeInfo?.feeStatusCode ?? "CLEAR",
+          feeStatusSummary: feeInfo?.feeStatusSummary ?? "",
+        };
+      }),
     });
   } catch (err) {
     console.error("GET /api/fees/counter error:", err);
@@ -225,6 +239,7 @@ async function handlePost(request: NextRequest) {
     if (action === "add_charge") return await addCharge(session!, body, loaded);
     if (action === "remove_charge") return await removeCharge(session!, body, loaded);
     if (action === "caution_deposit") return await cautionDeposit(session!, body, loaded);
+    if (action === "update_fee_baseline") return await updateFeeBaseline(session!, body, loaded);
     if (action === "skip_setup") {
       await prisma.studentProfile.update({ where: { id: studentId }, data: { feeSetupStatus: "SKIPPED" } });
       await recordAudit(session!, "FEE_SETUP_SKIPPED", "StudentProfile", studentId, `Skipped first-time fee setup for ${card.student.name}.`);
@@ -271,7 +286,85 @@ async function collect(session: Session, body: Record<string, unknown>, { card, 
       throw new UserError(`Pay ${skipped.map((m) => m.longLabel).join(", ")} first — months are collected in order.`);
     }
   }
-  const total = r2(invoiceIds.reduce((t, id) => t + billed.get(id)!.balance, 0) + months.reduce((t, ym) => t + quotes.get(ym)!.net, 0));
+  const totalPreDiscount = r2(invoiceIds.reduce((t, id) => t + billed.get(id)!.balance, 0) + months.reduce((t, ym) => t + quotes.get(ym)!.net, 0));
+
+  // Optional collection-time fee reduction (flat ₹ or %, for a single item/month or spread overall)
+  const discountMode = String(body.discountMode || "NONE").toUpperCase();
+  const discountTarget = String(body.discountTarget || "OVERALL");
+  const discountReason = String(body.discountReason || "").trim();
+  const rawDiscVal = body.discountValue === undefined || body.discountValue === "" || body.discountValue === null ? 0 : Number(body.discountValue);
+
+  const lineEntries: Array<{ key: string; preBalance: number; assignedDiscount: number }> = [
+    ...months.map((ym) => ({ key: `m:${ym}`, preBalance: quotes.get(ym)!.net, assignedDiscount: 0 })),
+    ...invoiceIds.map((id) => ({ key: `inv:${id}`, preBalance: billed.get(id)!.balance, assignedDiscount: 0 })),
+  ];
+
+  let totalReduction = 0;
+  if (discountMode === "FLAT" || discountMode === "PERCENT") {
+    if (!Number.isFinite(rawDiscVal) || rawDiscVal < 0) {
+      throw new UserError("Discount value must be zero or a positive number.");
+    }
+    if (discountMode === "PERCENT" && rawDiscVal > 100) {
+      throw new UserError("Percentage discount cannot exceed 100%.");
+    }
+    const eligible =
+      discountTarget === "OVERALL"
+        ? lineEntries.filter((e) => e.preBalance > 0)
+        : lineEntries.filter((e) => e.key === discountTarget);
+    if (eligible.length === 0) {
+      throw new UserError("Selected discount target is not in this payment or has ₹0 balance.");
+    }
+    const eligibleSum = r2(eligible.reduce((s, e) => s + e.preBalance, 0));
+    totalReduction =
+      discountMode === "PERCENT"
+        ? r2((eligibleSum * rawDiscVal) / 100)
+        : parseMoney(rawDiscVal, { allowZero: true }) ?? -1;
+    if (totalReduction < 0) throw new UserError("Enter a valid discount rupee amount.");
+    if (totalReduction > eligibleSum + 0.005) {
+      throw new UserError(`Fee reduction ₹${totalReduction} exceeds the eligible fee amount ₹${eligibleSum}.`);
+    }
+    if (totalReduction > 0) {
+      if (discountReason.length < 3) {
+        throw new UserError("Enter a short reason (min 3 characters) for reducing the fee.");
+      }
+      const cfgLimit = await prisma.schoolConfig.findUnique({
+        where: { id: "default" },
+        select: { concessionApprovalLimit: true },
+      });
+      const approvalLimit = cfgLimit?.concessionApprovalLimit ?? 500;
+      if (session.role === "ACCOUNTANT" && totalReduction > approvalLimit) {
+        await recordAudit(
+          session,
+          "PERMISSION_LIMIT_DENIED",
+          "StudentProfile",
+          stu.id,
+          `Blocked ACCOUNTANT counter discount Rs.${totalReduction} (${discountMode === "PERCENT" ? `${rawDiscVal}%` : `Rs.${rawDiscVal}`}, target=${discountTarget}) exceeding limit Rs.${approvalLimit} for ${card.student.name}.`,
+          { operation: "AUTH", riskLevel: "HIGH" }
+        );
+        throw new UserError(
+          `Accountant limit: counter fee reduction above ₹${approvalLimit} requires Owner / Admin.`,
+          403
+        );
+      }
+      let remaining = totalReduction;
+      for (let i = 0; i < eligible.length; i++) {
+        const entry = eligible[i];
+        const share =
+          i === eligible.length - 1
+            ? r2(remaining)
+            : r2(Math.min(entry.preBalance, (totalReduction * entry.preBalance) / eligibleSum));
+        entry.assignedDiscount = Math.min(entry.preBalance, share);
+        remaining = r2(remaining - entry.assignedDiscount);
+      }
+    }
+  } else if (discountMode !== "NONE") {
+    throw new UserError("Discount mode must be NONE, FLAT, or PERCENT.");
+  }
+
+  const lineDiscMap = new Map(lineEntries.map((e) => [e.key, e.assignedDiscount]));
+  totalReduction = r2(lineEntries.reduce((s, e) => s + e.assignedDiscount, 0));
+  const total = r2(Math.max(0, totalPreDiscount - totalReduction));
+
   if (body.expectedTotal !== undefined && Math.abs(Number(body.expectedTotal) - total) > 0.005) {
     throw new UserError(`The total is now ₹${total}, not ₹${body.expectedTotal}. The card has been refreshed.`, 409, { card, stale: true });
   }
@@ -307,6 +400,12 @@ async function collect(session: Session, body: Record<string, unknown>, { card, 
     }
   }
 
+  const sigCfg = await prisma.schoolConfig.findUnique({
+    where: { id: "default" },
+    select: { accountantSignature: true },
+  });
+  const sigSnapshot = sigCfg?.accountantSignature || "";
+
   const result = await prisma.$transaction(async (tx) => {
     // 1) bill the advance / unbilled months (same maths as the monthly bill run)
     const targets: Array<{ inv: { id: string; invoiceNo: string; title: string; amount: number; discount: number; lateFine: number; paidAmount: number; dueDate: string; status: string }; balance: number }> = [];
@@ -314,24 +413,39 @@ async function collect(session: Session, body: Record<string, unknown>, { card, 
       const nos = await nextInvoiceNos(months.length, undefined, tx);
       for (let i = 0; i < months.length; i++) {
         const q = quotes.get(months[i])!;
+        const extraDisc = lineDiscMap.get(`m:${months[i]}`) || 0;
+        const totDisc = r2(q.discount + extraDisc);
+        const netBal = r2(Math.max(0, q.net - extraDisc));
         const inv = await tx.invoice.create({
           data: {
             invoiceNo: nos[i], studentId: stu.id, title: q.title, category: "TUITION", billingMonth: months[i],
-            amount: q.gross, discount: q.discount, dueDate: q.dueDate,
-            status: invoiceStatus({ amount: q.gross, discount: q.discount, lateFine: 0, paidAmount: 0, dueDate: q.dueDate, status: "UNPAID" }),
+            amount: q.gross, discount: totDisc, dueDate: q.dueDate,
+            status: invoiceStatus({ amount: q.gross, discount: totDisc, lateFine: 0, paidAmount: 0, dueDate: q.dueDate, status: "UNPAID" }),
             items: { create: q.heads },
           },
         });
-        targets.push({ inv, balance: q.net });
+        targets.push({ inv, balance: netBal });
       }
     }
     for (const id of invoiceIds) {
-      const inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
-      targets.push({ inv, balance: billed.get(id)!.balance });
+      const extraDisc = lineDiscMap.get(`inv:${id}`) || 0;
+      let inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
+      let bal = billed.get(id)!.balance;
+      if (extraDisc > 0) {
+        const nextDisc = r2(inv.discount + extraDisc);
+        const updInv = { ...inv, discount: nextDisc };
+        const nextStatus = invoiceStatus(updInv);
+        inv = await tx.invoice.update({
+          where: { id: inv.id },
+          data: { discount: nextDisc, status: nextStatus },
+        });
+        bal = r2(Math.max(0, bal - extraDisc));
+      }
+      targets.push({ inv, balance: bal });
     }
     targets.sort((a, b) => a.inv.dueDate.localeCompare(b.inv.dueDate)); // oldest first
 
-    const receipts: Array<{ id: string; receiptNo: string; invoiceId: string; invoiceNo: string; title: string; amount: number; advanceCredited: number; method: string }> = [];
+    const receipts: Array<{ id: string; receiptNo: string; invoiceId: string; invoiceNo: string; title: string; amount: number; advanceCredited: number; method: string; accountantSignatureSnapshot: string }> = [];
     let seq = await lastReceiptSeq(tx);
     const pay = async (t: (typeof targets)[number], amount: number, m: string, ref: string | null) => {
       seq++;
@@ -343,12 +457,13 @@ async function collect(session: Session, body: Record<string, unknown>, { card, 
           bankName: m === "CHEQUE" || m === "DD" ? (body.bankName ? String(body.bankName) : null) : null,
           pdcDate: m === "CHEQUE" && body.pdcDate ? String(body.pdcDate) : null,
           recordedById: session.id,
+          accountantSignatureSnapshot: sigSnapshot,
         },
       });
       const r = await changeInvoicePaid(tx, t.inv, amount);
       t.inv = { ...t.inv, paidAmount: r.paidAmount, status: r.status };
       t.balance = r2(t.balance - amount);
-      receipts.push({ id: p.id, receiptNo: p.receiptNo, invoiceId: t.inv.id, invoiceNo: t.inv.invoiceNo, title: t.inv.title, amount, advanceCredited: 0, method: m });
+      receipts.push({ id: p.id, receiptNo: p.receiptNo, invoiceId: t.inv.id, invoiceNo: t.inv.invoiceNo, title: t.inv.title, amount, advanceCredited: 0, method: m, accountantSignatureSnapshot: sigSnapshot });
     };
 
     // 2) advance wallet first
@@ -388,10 +503,14 @@ async function collect(session: Session, body: Record<string, unknown>, { card, 
   });
 
   await recordAudit(session, "FEE_COLLECTED", "StudentProfile", stu.id,
-    `Collected for ${card.student.name}: ₹${cash} by ${method}${walletUse ? ` + ₹${walletUse} from advance` : ""}${extra > 0 ? `, ₹${extra} kept as advance` : ""}. Receipts ${result.map((r) => r.receiptNo).join(", ")}${months.length ? `; months billed now: ${months.join(", ")}` : ""}.`,
-    { operation: "CREATE", after: { total, cash, walletUse, extra, method, months, invoiceIds, receipts: result.map((r) => r.receiptNo) } });
+    `Collected for ${card.student.name}: ₹${cash} by ${method}${walletUse ? ` + ₹${walletUse} from advance` : ""}${extra > 0 ? `, ₹${extra} kept as advance` : ""}${totalReduction > 0 ? `; reduced ₹${totalReduction} (${discountMode === "PERCENT" ? `${rawDiscVal}%` : `₹${rawDiscVal}`}, ${discountTarget}, reason: ${discountReason})` : ""}. Receipts ${result.map((r) => r.receiptNo).join(", ")}${months.length ? `; months billed now: ${months.join(", ")}` : ""}.`,
+    {
+      operation: "CREATE",
+      riskLevel: totalReduction > 500 ? "HIGH" : totalReduction > 0 ? "WATCH" : "NORMAL",
+      after: { total, grossTotal: totalPreDiscount, discountReduced: totalReduction, discountMode, discountTarget, discountReason: totalReduction > 0 ? discountReason : null, cash, walletUse, extra, method, months, invoiceIds, receipts: result.map((r) => r.receiptNo) },
+    });
 
-  return jsonOk({ receipts: result, total, cash, walletUse, extra, method, reference, card: (await getFeeCard(stu.id))!.card }, 201);
+  return jsonOk({ receipts: result, total, discountReduced: totalReduction, cash, walletUse, extra, method, reference, card: (await getFeeCard(stu.id))!.card }, 201);
 }
 
 async function paperRegister(session: Session, body: Record<string, unknown>, { card, quotes, stu }: Loaded) {
@@ -473,9 +592,62 @@ async function paperRegister(session: Session, body: Record<string, unknown>, { 
     return marked;
   });
 
+  const realDigitalPayments = await prisma.payment.count({
+    where: { invoice: { studentId: stu.id }, status: "ACTIVE", method: { notIn: ["PAPER_RECORD", "ADVANCE_CREDIT"] } },
+  });
+
   await recordAudit(session, "FEE_PAPER_REGISTER", "StudentProfile", stu.id,
-    `Paper register for ${card.student.name}: first fee month ${startMonth}; paid on paper: ${done.join(", ") || "none"}${others.length ? `; other fees paid: ${others.map((o) => `${o.title} ₹${o.amount}`).join(", ")}` : ""}${prevDues ? `; previous dues ₹${prevDues}` : ""}${advance ? `; advance ₹${advance}` : ""}${paperRef ? `; paper ref ${paperRef}` : ""}.`,
-    { operation: "CREATE", after: { startMonth, paidMonths, others, prevDues, advance, paperRef } });
+    `Paper register for ${card.student.name}: first fee month ${startMonth}; paid on paper: ${done.join(", ") || "none"}${others.length ? `; other fees paid: ${others.map((o) => `${o.title} ₹${o.amount}`).join(", ")}` : ""}${prevDues ? `; previous dues ₹${prevDues}` : ""}${advance ? `; advance ₹${advance}` : ""}${paperRef ? `; paper ref ${paperRef}` : ""}${realDigitalPayments > 0 ? " [Note: student already had live digital receipts]" : ""}.`,
+    { operation: "CREATE", riskLevel: realDigitalPayments > 0 ? "HIGH" : "NORMAL", after: { startMonth, paidMonths, others, prevDues, advance, paperRef, hadPriorDigitalPayments: realDigitalPayments > 0 } });
+  return jsonOk({ card: (await getFeeCard(stu.id))!.card }, 201);
+}
+
+async function updateFeeBaseline(session: Session, body: Record<string, unknown>, { card, stu }: Loaded) {
+  const realDigitalPayments = await prisma.payment.count({
+    where: { invoice: { studentId: stu.id }, status: "ACTIVE", method: { notIn: ["PAPER_RECORD", "ADVANCE_CREDIT"] } },
+  });
+  if (realDigitalPayments > 0 && session.role !== "ADMIN") {
+    await recordAudit(
+      session,
+      "PERMISSION_LIMIT_DENIED",
+      "StudentProfile",
+      stu.id,
+      `Blocked ${session.role} attempt to alter fee baseline/paid-till for ${card.student.name} after ${realDigitalPayments} digital receipt(s) exist.`,
+      { operation: "AUTH", riskLevel: "HIGH" }
+    );
+    throw new UserError("Only Owner / Admin can change fee paid-till baseline after digital receipts already exist.", 403);
+  }
+  const prevStart = stu.feeStartMonth || null;
+  const prevStatus = stu.feeSetupStatus || null;
+  let baselineRes: { feeStartMonth: string | null; feeSetupStatus: string | null; markedMonths: string[] };
+  try {
+    baselineRes = await prisma.$transaction((tx) =>
+      applyStudentFeeBaseline(tx, {
+        studentId: stu.id,
+        actorId: session.id,
+        feePaidTillMonth: body.feePaidTillMonth ? String(body.feePaidTillMonth) : "NOT_PAID",
+        feeStartMonth: body.feeStartMonth ? String(body.feeStartMonth) : null,
+        academicSession: card.session,
+        paperRef: body.paperRef ? String(body.paperRef) : null,
+      })
+    );
+  } catch (e) {
+    if (e instanceof FeeBaselineError) throw new UserError(e.message, 400);
+    throw e;
+  }
+  await recordAudit(
+    session,
+    "STUDENT_FEE_BASELINE_SET",
+    "StudentProfile",
+    stu.id,
+    `Set fee baseline for ${card.student.name}: start=${baselineRes.feeStartMonth || "Apr"}; marked paid=${baselineRes.markedMonths.join(", ") || "none"}.`,
+    {
+      operation: "UPDATE",
+      riskLevel: realDigitalPayments > 0 ? "HIGH" : "NORMAL",
+      before: { feeStartMonth: prevStart, feeSetupStatus: prevStatus },
+      after: baselineRes,
+    }
+  );
   return jsonOk({ card: (await getFeeCard(stu.id))!.card }, 201);
 }
 

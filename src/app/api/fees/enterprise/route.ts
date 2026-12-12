@@ -454,6 +454,7 @@ async function POST_(request: NextRequest) {
             budget = r2(budget - applyAmt);
             adjustedAgainstInvoices = r2(adjustedAgainstInvoices + applyAmt);
             paySeq++;
+            const sigCfg = await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } });
             await tx.payment.create({
               data: {
                 receiptNo: `RCPT-${docYear()}-${paySeq}`,
@@ -462,6 +463,7 @@ async function POST_(request: NextRequest) {
                 method: "BANK_TRANSFER",
                 reference: `CD-ADJ-${dep.receiptNo}-${paySeq}`,
                 recordedById: session.id,
+                accountantSignatureSnapshot: sigCfg?.accountantSignature || "",
               },
             });
             await changeInvoicePaid(tx, inv, applyAmt);
@@ -682,6 +684,7 @@ async function POST_(request: NextRequest) {
         let payment = null;
         if (collectNow) {
           const paySeq = (await lastReceiptSeq(tx)) + 1;
+          const sigCfg = await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } });
           payment = await tx.payment.create({
             data: {
               receiptNo: `RCPT-${docYear()}-${paySeq}`,
@@ -691,6 +694,7 @@ async function POST_(request: NextRequest) {
               reference: reference || `${method}-STORE-${paySeq}`,
               chequeStatus: method === "CHEQUE" || method === "DD" ? "PENDING" : null,
               recordedById: session.id,
+              accountantSignatureSnapshot: sigCfg?.accountantSignature || "",
             },
           });
         }

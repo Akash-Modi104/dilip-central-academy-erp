@@ -34,6 +34,8 @@ import { QuickSetupWizard } from "./QuickSetupWizard";
 import { EnterpriseFeeSuite } from "./EnterpriseFeeSuite";
 import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
+import { KpiBreakdown } from "./KpiBreakdown";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
 import {
@@ -65,6 +67,7 @@ interface Payment {
   reverseReason?: string | null;
   advanceCredited?: number;
   paidAt: string;
+  accountantSignatureSnapshot?: string | null;
 }
 
 interface InvoiceItem {
@@ -163,6 +166,17 @@ interface DailyCollection {
   total: number;
   count: number;
   byMethod: Record<string, number>;
+  cashInToday?: number;
+  digitalInToday?: number;
+  totalExpensesToday?: number;
+  expensesTodayCount?: number;
+  cashExpensesToday?: number;
+  totalRefundsToday?: number;
+  cashRefundsToday?: number;
+  cashDepositedToday?: number;
+  netCashInDrawerToday?: number;
+  reversedTodayCount?: number;
+  reversedTodayAmount?: number;
   payments: Array<{
     id: string;
     receiptNo: string;
@@ -272,13 +286,19 @@ export function FeesClient({ user }: { user: SessionUser }) {
     classWise: [],
   });
   const [summary, setSummary] = useState({
+    grossBilled: 0,
+    totalConcessions: 0,
+    totalLateFines: 0,
+    activeInvoiceCount: 0,
     totalBilled: 0,
     totalCollected: 0,
     paperRecorded: 0,
     outstanding: 0,
     totalExpenses: 0,
+    expenseCount: 0,
     dueCount: 0,
   });
+  const [showKpiDetails, setShowKpiDetails] = useState(false);
 
   // Quick Fee Counter state
   const [counterStudentId, setCounterStudentId] = useState("");
@@ -299,8 +319,11 @@ export function FeesClient({ user }: { user: SessionUser }) {
   const [invPage, setInvPage] = useState(1);
   const INV_PER_PAGE = 25;
   const [structPage, setStructPage] = useState(1);
+  const [structSearch, setStructSearch] = useState("");
   const [expPage, setExpPage] = useState(1);
+  const [expSearch, setExpSearch] = useState("");
   const [remPage, setRemPage] = useState(1);
+  const [remSearch, setRemSearch] = useState("");
   const [selectedCardStudentId, setSelectedCardStudentId] = useState("");
 
   // Modals
@@ -834,6 +857,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
         reference: chequeNo.trim() || payRef.trim() || null,
         paidAt: data.payment.paidAt || new Date().toISOString(),
         advanceCredited: data.excessCredited || 0,
+        accountantSignatureSnapshot: data.payment.accountantSignatureSnapshot,
       };
       setPayTarget(null);
       setChequeNo("");
@@ -1005,6 +1029,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       advanceCredited: targetPay?.advanceCredited || 0,
       status: targetPay?.status,
       reverseReason: targetPay?.reverseReason,
+      accountantSignatureSnapshot: targetPay?.accountantSignatureSnapshot,
     };
   }
 
@@ -1147,41 +1172,175 @@ export function FeesClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
-      {/* KPI Row */}
-      <div data-tour="fees-kpi-row" className="no-print mb-5 grid gap-4 sm:grid-cols-4">
-        <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase text-slate-500">Net Billed</div>
-          <div className="mt-1 text-xl font-bold text-slate-900">
-            {formatCurrency(summary.totalBilled)}
-          </div>
-        </div>
-        <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase text-slate-500">Collected in system</div>
-          <div className="mt-1 text-xl font-bold text-emerald-600">
-            {formatCurrency(summary.totalCollected)}
-          </div>
-          {(summary.paperRecorded ?? 0) > 0 && (
-            <div className="mt-1 text-[11px] text-slate-500" title="Fees marked paid from the paper register when students were moved into the system. Not counted in Collected.">
-              Separately: {formatCurrency(summary.paperRecorded ?? 0)} paid earlier on paper register
+      {/* KPI Row — Role-Scoped: Accountant sees ONLY Daily Money KPIs; Admin sees Complete KPIs */}
+      <div className="no-print mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          {user.role === "ACCOUNTANT"
+            ? "Daily Counter Money KPIs (Today Only)"
+            : "Complete Fee & Revenue KPIs"}
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowKpiDetails((v) => !v)}
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+        >
+          {showKpiDetails ? "Hide data behind all KPIs" : "Show data behind all KPIs"}
+        </button>
+      </div>
+      <div data-tour="fees-kpi-row" className="no-print mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {user.role === "ACCOUNTANT" ? (
+          <>
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">
+                Today Counter Total ({dailyCollection?.count || 0} txns)
+              </div>
+              <div className="mt-1 text-xl font-bold text-indigo-600">
+                {formatCurrency(dailyCollection?.total || 0)}
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Sum(Active receipts paid today excluding Paper Register & Wallet credit)"
+                rows={[
+                  { label: "Cash In Today", value: formatCurrency(dailyCollection?.cashInToday ?? dailyCollection?.byMethod?.CASH ?? 0) },
+                  { label: "UPI Today", value: formatCurrency(dailyCollection?.byMethod?.UPI ?? 0) },
+                  { label: "Bank / Cheque / Card", value: formatCurrency((dailyCollection?.byMethod?.BANK_TRANSFER ?? 0) + (dailyCollection?.byMethod?.CHEQUE ?? 0) + (dailyCollection?.byMethod?.DD ?? 0) + (dailyCollection?.byMethod?.CARD ?? 0)) },
+                ]}
+              />
             </div>
-          )}
-        </div>
-        <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase text-slate-500">
-            Outstanding ({summary.dueCount ?? 0} invoices due)
-          </div>
-          <div className="mt-1 text-xl font-bold text-amber-600">
-            {formatCurrency(summary.outstanding)}
-          </div>
-        </div>
-        <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase text-slate-500">
-            Today Counter ({dailyCollection?.count || 0} txns)
-          </div>
-          <div className="mt-1 text-xl font-bold text-indigo-600">
-            {formatCurrency(dailyCollection?.total || 0)}
-          </div>
-        </div>
+
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">
+                Today Net Cash in Drawer
+              </div>
+              <div className="mt-1 text-xl font-bold text-emerald-700">
+                {formatCurrency(dailyCollection?.netCashInDrawerToday ?? dailyCollection?.cashInToday ?? dailyCollection?.byMethod?.CASH ?? 0)}
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Today Cash Receipts − Today Cash Expenses − Today Cash Refunds − Cash Deposited Today"
+                rows={[
+                  { label: "Cash Receipts (+)", value: formatCurrency(dailyCollection?.cashInToday ?? dailyCollection?.byMethod?.CASH ?? 0) },
+                  { label: "Cash Expenses (−)", value: formatCurrency(dailyCollection?.cashExpensesToday ?? 0) },
+                  { label: "Cash Refunds (−)", value: formatCurrency(dailyCollection?.cashRefundsToday ?? 0) },
+                  { label: "Bank Deposits (−)", value: formatCurrency(dailyCollection?.cashDepositedToday ?? 0) },
+                ]}
+              />
+            </div>
+
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">
+                Today Digital &amp; Cheque
+              </div>
+              <div className="mt-1 text-xl font-bold text-sky-700">
+                {formatCurrency(dailyCollection?.digitalInToday ?? 0)}
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Today UPI + Bank Transfer + Cheque/DD + Card receipts"
+                rows={[
+                  { label: "UPI", value: formatCurrency(dailyCollection?.byMethod?.UPI ?? 0) },
+                  { label: "Bank Transfer", value: formatCurrency(dailyCollection?.byMethod?.BANK_TRANSFER ?? 0) },
+                  { label: "Cheque / DD", value: formatCurrency((dailyCollection?.byMethod?.CHEQUE ?? 0) + (dailyCollection?.byMethod?.DD ?? 0)) },
+                  { label: "Card", value: formatCurrency(dailyCollection?.byMethod?.CARD ?? 0) },
+                ]}
+              />
+            </div>
+
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">
+                Today Outflows &amp; Reversals
+              </div>
+              <div className="mt-1 text-xl font-bold text-amber-700">
+                {formatCurrency((dailyCollection?.totalExpensesToday ?? 0) + (dailyCollection?.totalRefundsToday ?? 0))}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500">
+                {dailyCollection?.expensesTodayCount ?? 0} expenses · {dailyCollection?.reversedTodayCount ?? 0} reversals today
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Today Expenses + Today Wallet Refunds (Reversals shown separately)"
+                rows={[
+                  { label: `Expenses Today (${dailyCollection?.expensesTodayCount ?? 0})`, value: formatCurrency(dailyCollection?.totalExpensesToday ?? 0) },
+                  { label: "Wallet Refunds Today", value: formatCurrency(dailyCollection?.totalRefundsToday ?? 0) },
+                  { label: `Reversed Receipts (${dailyCollection?.reversedTodayCount ?? 0})`, value: formatCurrency(dailyCollection?.reversedTodayAmount ?? 0) },
+                ]}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">Net Billed</div>
+              <div className="mt-1 text-xl font-bold text-slate-900">
+                {formatCurrency(summary.totalBilled)}
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Sum(Gross Invoice Amount − Concessions + Late Fines) across active invoices"
+                rows={[
+                  { label: `Gross Fee Billed (${summary.activeInvoiceCount ?? 0} invs)`, value: formatCurrency(summary.grossBilled ?? summary.totalBilled) },
+                  { label: "Concessions / Waivers (−)", value: formatCurrency(summary.totalConcessions ?? 0) },
+                  { label: "Late Fines (+)", value: formatCurrency(summary.totalLateFines ?? 0) },
+                ]}
+              />
+            </div>
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">Collected in system</div>
+              <div className="mt-1 text-xl font-bold text-emerald-600">
+                {formatCurrency(summary.totalCollected)}
+              </div>
+              {(summary.paperRecorded ?? 0) > 0 && (
+                <div className="mt-1 text-[11px] text-slate-500" title="Fees marked paid from the paper register when students were moved into the system. Not counted in Collected.">
+                  Separately: {formatCurrency(summary.paperRecorded ?? 0)} paid earlier on paper register
+                </div>
+              )}
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Sum(Invoice paidAmount) − Earlier Paper Register entries"
+                rows={[
+                  { label: "Collected via System", value: formatCurrency(summary.totalCollected) },
+                  { label: "Paper Register (Sep.)", value: formatCurrency(summary.paperRecorded ?? 0) },
+                  { label: "Total Expenses Recorded", value: formatCurrency(summary.totalExpenses ?? 0) },
+                ]}
+              />
+            </div>
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">
+                Outstanding ({summary.dueCount ?? 0} invoices due)
+              </div>
+              <div className="mt-1 text-xl font-bold text-amber-600">
+                {formatCurrency(summary.outstanding)}
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Max(0, Net Billed − System Collected − Paper Register Settled)"
+                rows={[
+                  { label: "Net Billed", value: formatCurrency(summary.totalBilled) },
+                  { label: "Total Settled", value: formatCurrency((summary.totalCollected ?? 0) + (summary.paperRecorded ?? 0)) },
+                  { label: "Open Due Invoices", value: summary.dueCount ?? 0 },
+                ]}
+              />
+            </div>
+            <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium uppercase text-slate-500">
+                Today Counter ({dailyCollection?.count || 0} txns)
+              </div>
+              <div className="mt-1 text-xl font-bold text-indigo-600">
+                {formatCurrency(dailyCollection?.total || 0)}
+              </div>
+              <KpiBreakdown
+                forceOpen={showKpiDetails}
+                formula="Sum(Active receipts paid today excluding Paper Register & Wallet credit)"
+                rows={[
+                  { label: "Cash Today", value: formatCurrency(dailyCollection?.cashInToday ?? dailyCollection?.byMethod?.CASH ?? 0) },
+                  { label: "Digital / Cheque Today", value: formatCurrency(dailyCollection?.digitalInToday ?? 0) },
+                  { label: "Net Cash in Drawer Today", value: formatCurrency(dailyCollection?.netCashInDrawerToday ?? 0) },
+                  { label: `Expenses Today (${dailyCollection?.expensesTodayCount ?? 0})`, value: formatCurrency(dailyCollection?.totalExpensesToday ?? 0) },
+                ]}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Tabs — grouped by job, remembered in the URL (?tab=) so refresh and Back keep your place */}
@@ -1783,7 +1942,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                           <div>{formatDate(inv.dueDate)}</div>
                           {lastRem && (
                             <div className="text-[11px] text-amber-700">
-                              Reminded {formatDate(lastRem)}
+                              Reminded {formatDateTime(lastRem)}
                             </div>
                           )}
                         </td>
@@ -2066,8 +2225,19 @@ export function FeesClient({ user }: { user: SessionUser }) {
               </span>
             )}
           </div>
+          <ListSearch
+            value={structSearch}
+            onChange={(v) => {
+              setStructSearch(v);
+              setStructPage(1);
+            }}
+            placeholder="Search fee structures by title, class/grade, frequency or category..."
+            count={feeStructures.filter((fs) => matchesSearch(fs, structSearch)).length}
+            total={feeStructures.length}
+            className="mb-3"
+          />
           <div data-tour="fees-struct-grid" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {paginateSlice(feeStructures, structPage, 9).rows.map((fs) => (
+            {paginateSlice(feeStructures.filter((fs) => matchesSearch(fs, structSearch)), structPage, 9).rows.map((fs) => (
               <div
                 key={fs.id}
                 className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4"
@@ -2157,7 +2327,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
               </div>
             ))}
           </div>
-          <Pagination page={structPage} total={feeStructures.length} pageSize={9} onChange={setStructPage} label="fee structures" />
+          <Pagination page={structPage} total={feeStructures.filter((fs) => matchesSearch(fs, structSearch)).length} pageSize={9} onChange={setStructPage} label="fee structures" />
         </div>
       )}
 
@@ -2379,8 +2549,19 @@ export function FeesClient({ user }: { user: SessionUser }) {
                   </button>
                 </div>
               </div>
+              <ListSearch
+                value={expSearch}
+                onChange={(v) => {
+                  setExpSearch(v);
+                  setExpPage(1);
+                }}
+                placeholder="Search expenses by title, payee, category or date..."
+                count={expenses.filter((exp) => matchesSearch(exp, expSearch)).length}
+                total={expenses.length}
+                className="mb-3"
+              />
               <div className="divide-y divide-slate-100">
-                {paginateSlice(expenses, expPage, 10).rows.map((exp) => (
+                {paginateSlice(expenses.filter((exp) => matchesSearch(exp, expSearch)), expPage, 10).rows.map((exp) => (
                   <div
                     key={exp.id}
                     className="flex flex-wrap items-center justify-between py-2.5 text-xs"
@@ -2421,7 +2602,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                   </div>
                 ))}
               </div>
-              <Pagination page={expPage} total={expenses.length} pageSize={10} onChange={setExpPage} label="expenses" />
+              <Pagination page={expPage} total={expenses.filter((exp) => matchesSearch(exp, expSearch)).length} pageSize={10} onChange={setExpPage} label="expenses" />
             </div>
           </div>
         </div>
@@ -2430,11 +2611,24 @@ export function FeesClient({ user }: { user: SessionUser }) {
       {/* TAB 5: REMINDERS LOG */}
       {tab === "reminders" && (
         <div data-tour="fees-reminders-log" className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="mb-3 text-sm font-semibold text-slate-900">
-            Fee Reminder Messages ({reminders.length})
-          </h2>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Fee Reminder Messages ({reminders.filter((rem) => matchesSearch(rem, remSearch)).length})
+            </h2>
+            <ListSearch
+              value={remSearch}
+              onChange={(v) => {
+                setRemSearch(v);
+                setRemPage(1);
+              }}
+              placeholder="Search reminders by student, invoice no or recipient..."
+              count={reminders.filter((rem) => matchesSearch(rem, remSearch)).length}
+              total={reminders.length}
+              className="w-full sm:w-72"
+            />
+          </div>
           <div className="space-y-2.5">
-            {paginateSlice(reminders, remPage, 12).rows.map((rem) => (
+            {paginateSlice(reminders.filter((rem) => matchesSearch(rem, remSearch)), remPage, 12).rows.map((rem) => (
               <div
                 key={rem.id}
                 className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5"
@@ -2484,7 +2678,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
               </div>
             ))}
           </div>
-          <Pagination page={remPage} total={reminders.length} pageSize={12} onChange={setRemPage} label="reminders" />
+          <Pagination page={remPage} total={reminders.filter((rem) => matchesSearch(rem, remSearch)).length} pageSize={12} onChange={setRemPage} label="reminders" />
         </div>
       )}
 

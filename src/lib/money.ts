@@ -38,3 +38,17 @@ export function normalizeRef(s: unknown): string | null {
   const v = String(s ?? "").replace(/\s+/g, "").toUpperCase();
   return v ? v : null;
 }
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Builds the 12 Indian academic-year months (Apr..Mar) for a session like "2026-27". */
+export function getSessionMonthOptions(session = "2026-27"): Array<{ ym: string; label: string; longLabel: string }> {
+  const startYear = parseInt(String(session).slice(0, 4), 10) || 2026;
+  return Array.from({ length: 12 }, (_, i) => {
+    const m = ((3 + i) % 12) + 1;
+    const yr = m >= 4 ? startYear : startYear + 1;
+    const ym = `${yr}-${String(m).padStart(2, "0")}`;
+    const short = SHORT_MONTHS[m - 1];
+    return { ym, label: short, longLabel: `${short} ${yr}` };
+  });
+}

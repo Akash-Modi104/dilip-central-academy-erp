@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { Badge, statusVariant } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { StudentPicker } from "./StudentPicker";
 import { formatCurrency, formatDate, formatDateTime, todayISO } from "@/lib/format";
 import { downloadCSV, downloadPdfTable } from "@/lib/download";
@@ -32,6 +33,7 @@ export function EnterpriseFeeSuite({
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
   const [banner, setBanner] = useState<{ text: string; error?: boolean } | null>(null);
+  const [q, setQ] = useState("");
 
   // Caution deposit collect state
   const [cautionStudentId, setCautionStudentId] = useState("");
@@ -233,6 +235,14 @@ export function EnterpriseFeeSuite({
                 <Download className="h-3.5 w-3.5" /> Liability PDF
               </button>
             </div>
+              <ListSearch
+                value={q}
+                onChange={setQ}
+                placeholder="Search caution receipts by receipt no, student or adm no..."
+                count={deposits.filter((d: any) => matchesSearch(d, q)).length}
+                total={deposits.length}
+                className="mb-2"
+              />
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
@@ -245,7 +255,7 @@ export function EnterpriseFeeSuite({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {deposits.map((d: any) => (
+                  {deposits.filter((d: any) => matchesSearch(d, q)).map((d: any) => (
                     <tr key={d.id}>
                       <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{d.receiptNo}<div className="text-[10px] font-normal text-slate-400">{formatDateTime(d.receivedAt)} · {d.method}</div></td>
                       <td className="px-2.5 py-2">
@@ -383,6 +393,14 @@ export function EnterpriseFeeSuite({
             <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-slate-900">
               <Package className="h-4 w-4 text-[#6d1832]" /> Store Inventory & GST Catalog ({catalog.length})
             </h3>
+            <ListSearch
+              value={q}
+              onChange={setQ}
+              placeholder="Search store items by SKU, item name or category..."
+              count={catalog.filter((c: any) => matchesSearch(c, q)).length}
+              total={catalog.length}
+              className="mb-2"
+            />
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
@@ -396,7 +414,7 @@ export function EnterpriseFeeSuite({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {catalog.map((c: any) => (
+                  {catalog.filter((c: any) => matchesSearch(c, q)).map((c: any) => (
                     <tr key={c.id}>
                       <td className="px-2.5 py-2 font-mono font-semibold text-slate-700">{c.sku}</td>
                       <td className="px-2.5 py-2 font-semibold text-slate-900">{c.name}<div className="text-[10px] font-normal text-slate-400">{c.category}</div></td>
@@ -460,6 +478,15 @@ export function EnterpriseFeeSuite({
                 <Download className="h-3.5 w-3.5" /> CSV
               </button>
             </div>
+            <div className="mb-2">
+              <ListSearch
+                value={q}
+                onChange={setQ}
+                placeholder="Search cheques by receipt no, student, cheque no or bank..."
+                count={pdcs.filter((p: any) => matchesSearch(p, q)).length}
+                total={pdcs.length}
+              />
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
@@ -473,7 +500,7 @@ export function EnterpriseFeeSuite({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {pdcs.map((p: any) => (
+                  {pdcs.filter((p: any) => matchesSearch(p, q)).map((p: any) => (
                     <tr key={p.id}>
                       <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{p.receiptNo}</td>
                       <td className="px-2.5 py-2">{p.invoice?.student?.user?.name}<div className="text-[10px] text-slate-400">{p.invoice?.student?.admissionNo} · {p.invoice?.invoiceNo}</div></td>
@@ -574,9 +601,21 @@ export function EnterpriseFeeSuite({
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-7">
-            <h3 className="mb-3 text-sm font-bold text-slate-900">Linked Family Households ({families.length})</h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Linked Family Households ({families.filter((f: any) => matchesSearch(f, q)).length})
+              </h3>
+              <ListSearch
+                value={q}
+                onChange={setQ}
+                placeholder="Search family ID, student name, father..."
+                count={families.filter((f: any) => matchesSearch(f, q)).length}
+                total={families.length}
+                className="w-full sm:w-64"
+              />
+            </div>
             <div className="space-y-2.5">
-              {families.map((f: any) => (
+              {families.filter((f: any) => matchesSearch(f, q)).map((f: any) => (
                 <div key={f.familyGroupId} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                   <div className="mb-1 flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-[#6d1832]">{f.familyGroupId}</span>

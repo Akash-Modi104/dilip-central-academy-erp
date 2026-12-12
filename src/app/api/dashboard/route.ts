@@ -54,6 +54,8 @@ export async function GET() {
         todayAttendance,
         invoices,
         todayPayments,
+        todayReversedPayments,
+        todayRefunds,
         expenses,
         payrolls,
         upcomingExams,
@@ -73,8 +75,21 @@ export async function GET() {
         prisma.attendance.findMany({ where: { date: today } }),
         prisma.invoice.findMany({ where: { status: { not: "VOID" } } }),
         prisma.payment.findMany({
-          where: { status: "ACTIVE", method: { notIn: ["ADVANCE_CREDIT", "PAPER_RECORD"] }, paidAt: { gte: todayStart } },
+          where: {
+            status: "ACTIVE",
+            method: { notIn: ["ADVANCE_CREDIT", "PAPER_RECORD"] },
+            OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }],
+            paidAt: { gte: todayStart },
+          },
+          select: { amount: true, advanceCredited: true, method: true },
+        }),
+        prisma.payment.findMany({
+          where: { status: "REVERSED", reversedAt: { gte: todayStart } },
           select: { amount: true, advanceCredited: true },
+        }),
+        prisma.refund.findMany({
+          where: { kind: "WALLET_REFUND", createdAt: { gte: todayStart } },
+          select: { amount: true, method: true },
         }),
         prisma.expenseRecord.findMany(),
         prisma.payrollRecord.findMany({ select: { status: true, netPay: true } }),
@@ -94,6 +109,9 @@ export async function GET() {
         prisma.user.count({ where: { role: { notIn: ["STUDENT", "PARENT"] }, isActive: true } }),
       ]);
 
+      const grossBilled = Math.round(invoices.reduce((s, inv) => s + inv.amount, 0) * 100) / 100;
+      const totalConcessions = Math.round(invoices.reduce((s, inv) => s + inv.discount, 0) * 100) / 100;
+      const totalLateFines = Math.round(invoices.reduce((s, inv) => s + inv.lateFine, 0) * 100) / 100;
       const totalBilled = invoices.reduce((s, inv) => s + invoiceNetPayable(inv), 0);
       const paperRecorded = await paperRecordedTotal();
       const totalCollected = Math.round((invoices.reduce((s, inv) => s + inv.paidAmount, 0) - paperRecorded) * 100) / 100;
@@ -103,6 +121,18 @@ export async function GET() {
       );
       const overdueAmount = overdueInvoices.reduce((s, inv) => s + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount), 0);
       const todayCollected = todayPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayCash = todayPayments.filter((p) => p.method === "CASH").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayUpi = todayPayments.filter((p) => p.method === "UPI").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayBank = todayPayments.filter((p) => p.method === "BANK_TRANSFER").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayCheque = todayPayments.filter((p) => p.method === "CHEQUE" || p.method === "DD").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayCard = todayPayments.filter((p) => p.method === "CARD").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayExpensesList = expenses.filter((e) => e.expenseDate === today);
+      const todayExpenses = todayExpensesList.reduce((s, e) => s + e.amount, 0);
+      const todayCashExpenses = todayExpensesList.filter((e) => e.method === "CASH").reduce((s, e) => s + e.amount, 0);
+      const todayCashRefunds = todayRefunds.filter((r) => r.method === "CASH").reduce((s, r) => s + r.amount, 0);
+      const netCashInDrawerToday = Math.round((todayCash - todayCashExpenses - todayCashRefunds) * 100) / 100;
+      const todayReversedCount = todayReversedPayments.length;
+      const todayReversedAmount = todayReversedPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
       const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
       const payrollPaid = payrolls.filter((p) => p.status === "PAID").reduce((s, p) => s + p.netPay, 0);
       const payrollPending = payrolls.filter((p) => p.status === "PENDING").reduce((s, p) => s + p.netPay, 0);
@@ -111,6 +141,9 @@ export async function GET() {
       const presentCount = todayAttendance.filter(
         (a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY"
       ).length;
+      const absentCount = todayAttendance.filter((a) => a.status === "ABSENT").length;
+      const lateCount = todayAttendance.filter((a) => a.status === "LATE").length;
+      const halfDayCount = todayAttendance.filter((a) => a.status === "HALF_DAY").length;
       const attendanceRate =
         todayAttendance.length > 0
           ? Math.round((presentCount / todayAttendance.length) * 100)
@@ -133,17 +166,37 @@ export async function GET() {
           openGatePasses,
           attendanceRate,
           attendanceMarkedToday: todayAttendance.length,
+          presentCount,
+          absentCount,
+          lateCount,
+          halfDayCount,
           classesMarkedToday,
+          grossBilled,
+          totalConcessions,
+          totalLateFines,
           totalBilled,
           totalCollected,
           paperRecorded,
           collectionRatePct,
+          activeInvoiceCount: invoices.length,
           todayCollected,
           todayTxCount: todayPayments.length,
+          todayCash,
+          todayUpi,
+          todayBank,
+          todayCheque,
+          todayCard,
+          todayExpenses,
+          todayCashExpenses,
+          todayCashRefunds,
+          netCashInDrawerToday,
+          todayReversedCount,
+          todayReversedAmount,
           outstandingFees,
           overdueInvoicesCount: overdueInvoices.length,
           overdueAmount,
           totalExpenses,
+          expenseCount: expenses.length,
           payrollPaid,
           payrollPending,
           netSurplus,
@@ -251,51 +304,86 @@ export async function GET() {
 
     if (session.role === "ACCOUNTANT") {
       const todayStart = new Date(`${today}T00:00:00.000+05:30`);
-      const [invoices, expenses, payrolls, todayPayments, pendingFeeApprovals, advanceAgg] = await Promise.all([
-        prisma.invoice.findMany({ where: { status: { not: "VOID" } } }),
-        prisma.expenseRecord.findMany(),
-        prisma.payrollRecord.findMany({ select: { status: true, netPay: true } }),
+      const [
+        todayPayments,
+        todayReversedPayments,
+        todayExpensesList,
+        todayRefundsList,
+        todayDepositsList,
+        pendingFeeApprovals,
+        pendingPayrolls,
+      ] = await Promise.all([
         prisma.payment.findMany({
-          where: { status: "ACTIVE", method: { notIn: ["ADVANCE_CREDIT", "PAPER_RECORD"] }, paidAt: { gte: todayStart } },
+          where: {
+            status: "ACTIVE",
+            method: { notIn: ["ADVANCE_CREDIT", "PAPER_RECORD"] },
+            OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }],
+            paidAt: { gte: todayStart },
+          },
+          select: { amount: true, advanceCredited: true, method: true },
+        }),
+        prisma.payment.findMany({
+          where: { status: "REVERSED", reversedAt: { gte: todayStart } },
           select: { amount: true, advanceCredited: true },
         }),
+        prisma.expenseRecord.findMany({
+          where: { expenseDate: today },
+          select: { amount: true, method: true },
+        }),
+        prisma.refund.findMany({
+          where: { kind: "WALLET_REFUND", createdAt: { gte: todayStart } },
+          select: { amount: true, method: true },
+        }),
+        prisma.bankDeposit.findMany({
+          where: { depositDate: today },
+          select: { cashAmount: true },
+        }),
         prisma.feeApproval.count({ where: { status: "PENDING" } }),
-        prisma.studentProfile.aggregate({ where: { advanceCredit: { gt: 0 } }, _sum: { advanceCredit: true } }),
+        prisma.payrollRecord.count({ where: { status: "PENDING" } }),
       ]);
-      const totalBilled = invoices.reduce((s, inv) => s + invoiceNetPayable(inv), 0);
-      const paperRecorded = await paperRecordedTotal();
-      const totalCollected = Math.round((invoices.reduce((s, inv) => s + inv.paidAmount, 0) - paperRecorded) * 100) / 100;
-      const outstandingFees = Math.max(0, Math.round((totalBilled - totalCollected - paperRecorded) * 100) / 100);
-      const overdueInvoices = invoices.filter(
-        (inv) => inv.status !== "PAID" && inv.status !== "WAIVED" && inv.dueDate < today && invoiceNetPayable(inv) > inv.paidAmount
-      );
-      const overdueAmount = overdueInvoices.reduce((s, inv) => s + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount), 0);
-      const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
-      const pendingPayrollsList = payrolls.filter((p) => p.status === "PENDING");
-      const payrollPaid = payrolls.filter((p) => p.status === "PAID").reduce((s, p) => s + p.netPay, 0);
-      const payrollPendingAmount = pendingPayrollsList.reduce((s, p) => s + p.netPay, 0);
       const todayCollected = todayPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
-      const collectionRatePct = totalBilled > 0 ? Math.round(((totalCollected + paperRecorded) / totalBilled) * 100) : 0;
+      const todayCash = todayPayments.filter((p) => p.method === "CASH").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayUpi = todayPayments.filter((p) => p.method === "UPI").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayBank = todayPayments.filter((p) => p.method === "BANK_TRANSFER").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayCheque = todayPayments.filter((p) => p.method === "CHEQUE" || p.method === "DD").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayCard = todayPayments.filter((p) => p.method === "CARD").reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const todayDigital = Math.round((todayUpi + todayBank + todayCheque + todayCard) * 100) / 100;
+      const todayCashTxCount = todayPayments.filter((p) => p.method === "CASH").length;
+      const todayDigitalTxCount = todayPayments.length - todayCashTxCount;
+      const todayExpenses = todayExpensesList.reduce((s, e) => s + e.amount, 0);
+      const todayCashExpenses = todayExpensesList.filter((e) => e.method === "CASH").reduce((s, e) => s + e.amount, 0);
+      const todayRefunds = todayRefundsList.reduce((s, r) => s + r.amount, 0);
+      const todayCashRefunds = todayRefundsList.filter((r) => r.method === "CASH").reduce((s, r) => s + r.amount, 0);
+      const todayCashDeposited = todayDepositsList.reduce((s, d) => s + d.cashAmount, 0);
+      const netCashInDrawerToday = Math.round((todayCash - todayCashExpenses - todayCashRefunds - todayCashDeposited) * 100) / 100;
+      const todayReversedCount = todayReversedPayments.length;
+      const todayReversedAmount = todayReversedPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+
       return jsonOk({
         role: "ACCOUNTANT",
         schoolConfig,
         stats: {
-          totalBilled,
-          totalCollected,
-          paperRecorded,
-          collectionRatePct,
           todayCollected,
           todayTxCount: todayPayments.length,
-          outstandingFees,
-          overdueInvoicesCount: overdueInvoices.length,
-          overdueAmount,
-          totalExpenses,
-          pendingPayrolls: pendingPayrollsList.length,
-          payrollPendingAmount,
-          payrollPaid,
-          netSurplus: Math.round(totalCollected - totalExpenses - payrollPaid),
+          todayCash,
+          todayCashTxCount,
+          todayUpi,
+          todayBank,
+          todayCheque,
+          todayCard,
+          todayDigital,
+          todayDigitalTxCount,
+          todayExpenses,
+          todayExpensesCount: todayExpensesList.length,
+          todayCashExpenses,
+          todayRefunds,
+          todayCashRefunds,
+          todayCashDeposited,
+          netCashInDrawerToday,
+          todayReversedCount,
+          todayReversedAmount,
           pendingFeeApprovals,
-          advanceWallets: advanceAgg._sum.advanceCredit || 0,
+          pendingPayrolls,
           concessionLimit: schoolConfig?.concessionApprovalLimit ?? 500,
           expenseLimit: schoolConfig?.accountantExpenseLimit ?? 5000,
         },

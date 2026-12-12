@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Bus, Plus, IndianRupee, Download, Search, X } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { formatCurrency } from "@/lib/format";
 import { downloadPdfTable, inrPdf } from "@/lib/download";
 import type { SessionUser } from "@/lib/auth";
@@ -38,6 +39,7 @@ export function TransportClient({ user }: { user: SessionUser }) {
   const [routes, setRoutes] = useState<Route[]>([]);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [search, setSearch] = useState("");
+  const [routeSearch, setRouteSearch] = useState("");
   const [routeFilter, setRouteFilter] = useState("ALL");
   const [page, setPage] = useState(1);
   const PER_PAGE = 30;
@@ -194,8 +196,16 @@ export function TransportClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
+      <ListSearch
+        value={routeSearch}
+        onChange={setRouteSearch}
+        placeholder="Search bus routes by code, route name, vehicle no, driver or stop..."
+        count={routes.filter((r) => matchesSearch(r, routeSearch)).length}
+        total={routes.length}
+        className="mb-4"
+      />
       <div className="grid gap-4 md:grid-cols-2">
-        {routes.map((r) => (
+        {routes.filter((r) => matchesSearch(r, routeSearch)).map((r) => (
           <div
             key={r.id}
             className="card-hover rounded-xl border border-slate-200 bg-white p-5 shadow-xs"

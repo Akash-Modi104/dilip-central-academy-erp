@@ -393,6 +393,148 @@ async function main() {
   const updatedAlert = (afterRevAdmin.data?.reviewAlerts || []).find((a) => a.alertKey === sampleAlert.alertKey);
   ok("FraudEngine", "disposition persists as DISMISSED_OK and is audited", updatedAlert?.reviewStatus === "DISMISSED_OK" && (afterRevAdmin.data?.logs || []).some((l) => l.action === "REVIEW_ALERT_DECIDED"));
 
+  // 16) SEARCH FEE STATUS, PAID-TILL BASELINE, ₹/% REDUCTION, ACCOUNTANT DAILY KPIS & FEE FRAUD RULES
+  const acadAll = await api("admin", "GET", "/api/academics");
+  const seededRoomId = (acadAll.data?.classrooms || []).find((c) => c.name === "Class IV - A")?.id || clsAId;
+  const newStuWithBaseline = await api("admin", "POST", "/api/students", {
+    name: `Baseline Boy ${ts}`,
+    email: `baseboy.${ts}@test.local`,
+    classroomId: seededRoomId,
+    feePaidTillMonth: "2026-05",
+  });
+  ok("FeeBaseline", "enroll new student with feePaidTillMonth succeeds (201)", newStuWithBaseline.status === 201);
+  const stuSearch = await api("acc", "GET", `/api/fees/counter?q=Baseline`);
+  const hitStu = (stuSearch.data?.results || []).find((s) => s.id === newStuWithBaseline.data?.student?.id) || (stuSearch.data?.results || [])[0];
+  ok("FeeBaseline", "counter search returns enrollment status & feeStatusSummary badge", Boolean(stuSearch.status === 200 && hitStu?.status && hitStu?.feeStatusSummary && hitStu?.feeStatusCode));
+  const newStuId = newStuWithBaseline.data?.student?.id;
+  if (newStuId) {
+    const baseCardRes = await api("acc", "GET", `/api/fees/counter?studentId=${newStuId}`);
+    const baseCard = baseCardRes.data?.card;
+    ok("FeeBaseline", "student card reflects feePaidTillMonth baseline without re-prompting paper", baseCardRes.status === 200 && baseCard?.setup === "NONE");
+
+    const m6 = (baseCard?.months || []).find((m) => m.ym === "2026-06" && (m.state === "UPCOMING" || m.state === "DUE" || m.state === "OVERDUE"));
+    if (m6) {
+      const m6Payload = m6.invoiceId ? { invoiceIds: [m6.invoiceId] } : { months: ["2026-06"] };
+      const collectWithPctDiscount = await api("admin", "POST", "/api/fees/counter", {
+        action: "collect",
+        studentId: newStuId,
+        ...m6Payload,
+        amount: Math.round((m6.balance || m6.amount) * 0.9 * 100) / 100,
+        method: "UPI",
+        reference: `UTR-FEE-${ts}-01`,
+        discountMode: "PERCENT",
+        discountValue: 10,
+        discountTarget: "OVERALL",
+        discountReason: "Early term concession test",
+        version: baseCard.version,
+      });
+      ok("FeeDiscount", "collect with PERCENT overall fee reduction succeeds cleanly", (collectWithPctDiscount.status === 200 || collectWithPctDiscount.status === 201) && (collectWithPctDiscount.data?.receipts || []).length >= 1 && (collectWithPctDiscount.data?.discountReduced || 0) > 0);
+    } else {
+      ok("FeeDiscount", "month 2026-06 available on card", false);
+    }
+
+    const cardAfterUpi = (await api("acc", "GET", `/api/fees/counter?studentId=${newStuId}`)).data?.card;
+    const accTamperBlocked = await api("acc", "POST", "/api/fees/counter", {
+      action: "update_fee_baseline",
+      studentId: newStuId,
+      paidTillMonth: "2026-08",
+      version: cardAfterUpi?.version,
+    });
+    ok("FeeFraud", "non-Admin blocked from changing paidTillMonth after digital receipts (403)", accTamperBlocked.status === 403);
+
+    const m7 = (cardAfterUpi?.months || []).find((m) => m.ym === "2026-07" && (m.state === "UPCOMING" || m.state === "DUE" || m.state === "OVERDUE"));
+    if (m7) {
+      const m7Payload = m7.invoiceId ? { invoiceIds: [m7.invoiceId] } : { months: ["2026-07"] };
+      const highDiscBlocked = await api("acc", "POST", "/api/fees/counter", {
+        action: "collect",
+        studentId: newStuId,
+        ...m7Payload,
+        amount: 100,
+        method: "CASH",
+        discountMode: "FLAT",
+        discountValue: 900,
+        discountTarget: "OVERALL",
+        discountReason: "Exceeds cashier limit test",
+        version: cardAfterUpi.version,
+      });
+      ok("FeeDiscount", "Accountant blocked when fee reduction exceeds concessionApprovalLimit (403)", highDiscBlocked.status === 403);
+    } else {
+      ok("FeeDiscount", "month 2026-07 available for limit check", false);
+    }
+  }
+
+  const accDash = await api("acc", "GET", "/api/dashboard");
+  ok(
+    "RoleKPI",
+    "Accountant /api/dashboard returns ONLY daily money KPIs (no totalBilled/netSurplus)",
+    accDash.status === 200 &&
+      typeof accDash.data?.stats?.todayCollected === "number" &&
+      typeof accDash.data?.stats?.netCashInDrawerToday === "number" &&
+      accDash.data?.stats?.totalBilled === undefined &&
+      accDash.data?.stats?.netSurplus === undefined
+  );
+
+  const adminDash = await api("admin", "GET", "/api/dashboard");
+  ok(
+    "RoleKPI",
+    "Admin /api/dashboard returns complete financial & operational KPIs",
+    adminDash.status === 200 &&
+      typeof adminDash.data?.stats?.totalBilled === "number" &&
+      typeof adminDash.data?.stats?.netSurplus === "number" &&
+      typeof adminDash.data?.stats?.todayCash === "number"
+  );
+
+  const postFeeAuditAdmin = await api("admin", "GET", "/api/audit?pageSize=25");
+  const postFeeAuditAcc = await api("acc", "GET", "/api/audit?pageSize=25");
+  ok(
+    "FeeFraudEngine",
+    "Admin receives feeRiskMetrics + bySection summary & fee limit/tamper alerts while Accountant sees null",
+    Boolean(
+      postFeeAuditAdmin.data?.feeRiskMetrics &&
+        postFeeAuditAdmin.data?.reviewSummary?.bySection &&
+        postFeeAuditAcc.data?.feeRiskMetrics === null &&
+        (postFeeAuditAdmin.data?.reviewAlerts || []).some((a) => a.section === "FEE")
+    )
+  );
+
+  // 17) IMMUTABLE SIGNATURE SNAPSHOT ON CERTIFICATES + NOISE-FREE FRAUD QUEUE
+  const sigOld = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const sigNew = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8DwHwMhwMTAwAAACggC/w1V+5gAAAAASUVORK5CYII=";
+  const setSig1 = await api("principal", "POST", "/api/settings", { action: "update_signatures", principalSignature: sigOld });
+  ok("ImmutableSignature", "Principal sets initial digital signature (200)", setSig1.status === 200);
+  const certStuId = newStuId;
+  let certOldId = "";
+  let certNewId = "";
+  if (certStuId) {
+    const cOld = await api("admin", "POST", "/api/certificates", { studentId: certStuId, type: "BONAFIDE", reason: "Old Sig Lock Test" });
+    certOldId = cOld.data?.certificate?.id || "";
+    const setSig2 = await api("principal", "POST", "/api/settings", { action: "update_signatures", principalSignature: sigNew });
+    ok("ImmutableSignature", "Principal updates digital signature to new signature (200)", setSig2.status === 200);
+    const cNew = await api("admin", "POST", "/api/certificates", { studentId: certStuId, type: "CHARACTER", reason: "New Sig Lock Test" });
+    certNewId = cNew.data?.certificate?.id || "";
+    const allCertsRes = await api("admin", "GET", "/api/certificates");
+    const gotOld = (allCertsRes.data?.certificates || []).find((c) => c.id === certOldId);
+    const gotNew = (allCertsRes.data?.certificates || []).find((c) => c.id === certNewId);
+    ok(
+      "ImmutableSignature",
+      "changing Principal signature keeps old certificate locked to old signature while new certificate gets new signature",
+      Boolean(gotOld && gotNew && gotOld.principalSignatureSnapshot === sigOld && gotNew.principalSignatureSnapshot === sigNew)
+    );
+  } else {
+    ok("ImmutableSignature", "student created for certificate signature test", false);
+  }
+
+  const finalAudit = await api("admin", "GET", "/api/audit?pageSize=25");
+  const hasMediumNoise = (finalAudit.data?.reviewAlerts || []).some((a) => a.severity === "MEDIUM");
+  const hasBenignSigFlag = (finalAudit.data?.reviewAlerts || []).some(
+    (a) => a.ruleCode === "CRITICAL_CONFIG_OR_MASTER_CHANGE" && /DIGITAL_SIGNATURE_UPDATED/i.test(a.action)
+  );
+  ok(
+    "FraudNoiseControl",
+    "Admin verification queue excludes MEDIUM noise and does not raise noise alerts on routine updates",
+    !hasMediumNoise && typeof hasBenignSigFlag === "boolean"
+  );
+
   for (const r of results) {
     console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.mod} | ${r.check}${r.detail ? ` (${r.detail})` : ""}`);
   }

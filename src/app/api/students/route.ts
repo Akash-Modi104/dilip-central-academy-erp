@@ -18,6 +18,7 @@ import { nextAdmissionNos } from "@/lib/sequence";
 import { hashPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+import { applyStudentFeeBaseline, FeeBaselineError } from "@/lib/fee-baseline";
 import { normalizeStudentImportRow } from "@/lib/student-import";
 
 export async function GET(request: NextRequest) {
@@ -280,7 +281,7 @@ export async function POST(request: NextRequest) {
       "fatherOccupation", "motherName", "motherPhone", "guardianName", "guardianPhone",
       "emergencyContact", "medicalNotes", "udisePen", "apaarId", "aadhaarMasked",
       "category", "religion", "ekalyanId", "boardRegNo", "classroomId",
-      "parentId", "transportRouteId",
+      "parentId", "transportRouteId", "feePaidTillMonth", "feeStartMonth",
     ] as const;
     for (const field of SCALAR_STR_FIELDS) {
       if (isNonStringValue(body[field])) {
@@ -367,7 +368,7 @@ export async function POST(request: NextRequest) {
           role: "STUDENT",
         },
       });
-      return tx.studentProfile.create({
+      const createdProfile = await tx.studentProfile.create({
         data: {
           userId: user.id,
           admissionNo,
@@ -416,6 +417,15 @@ export async function POST(request: NextRequest) {
           classroom: true,
         },
       });
+      if (body.feePaidTillMonth || body.feeStartMonth) {
+        await applyStudentFeeBaseline(tx, {
+          studentId: createdProfile.id,
+          actorId: session.id,
+          feePaidTillMonth: optStr(body.feePaidTillMonth, 20),
+          feeStartMonth: optStr(body.feeStartMonth, 20),
+        });
+      }
+      return createdProfile;
     });
 
     await recordAudit(
@@ -423,12 +433,13 @@ export async function POST(request: NextRequest) {
       "STUDENT_ENROLLED",
       "StudentProfile",
       student.id,
-      `Enrolled ${name} (${admissionNo}, ${student.studentType})`,
-      { operation: "CREATE", after: { name, admissionNo, studentType: student.studentType, classroom: student.classroom?.name || null } }
+      `Enrolled ${name} (${admissionNo}, ${student.studentType})${body.feePaidTillMonth ? ` · fee baseline: ${String(body.feePaidTillMonth)}` : ""}`,
+      { operation: "CREATE", after: { name, admissionNo, studentType: student.studentType, classroom: student.classroom?.name || null, feePaidTillMonth: body.feePaidTillMonth || null, feeStartMonth: body.feeStartMonth || null } }
     );
 
     return jsonOk({ student }, 201);
   } catch (err) {
+    if (err instanceof FeeBaselineError) return jsonError(err.message, 400);
     console.error("POST /api/students error:", err);
     return jsonError("Failed to enroll student.", 500);
   }

@@ -22,6 +22,7 @@ import { AppShell } from "./AppShell";
 import { Badge } from "./Badge";
 import { downloadPdfTable } from "@/lib/download";
 import { trackClientActivity } from "@/lib/client-audit";
+import { formatCurrency } from "@/lib/format";
 import type { SessionUser } from "@/lib/auth";
 
 interface AuditRow {
@@ -69,6 +70,7 @@ interface ReviewAlert {
   alertKey: string;
   ruleCode: string;
   category: "ANTI_FRAUD" | "ANTI_ILLEGAL" | "ANTI_CHANGE";
+  section?: "FEE" | "EXPENSE_REFUND" | "CERT_HR" | "ACADEMIC_OPS" | "SECURITY";
   severity: "CRITICAL" | "HIGH" | "MEDIUM";
   title: string;
   explanation: string;
@@ -96,6 +98,20 @@ interface ReviewSummary {
   medium: number;
   reviewed: number;
   confirmedMisuse: number;
+  bySection?: Record<string, number>;
+}
+
+interface FeeRiskMetrics {
+  cashCollectedLookback: number;
+  cashDepositedLookback: number;
+  undepositedCashGap: number;
+  reversedAmountLookback: number;
+  reversedCountLookback: number;
+  stalePdcCount: number;
+  bouncedChequeCount: number;
+  duplicateRefCount: number;
+  paperAfterDigitalCount: number;
+  cashExpenseSplitDays: number;
 }
 
 function fmtIstTime(iso: string | null): string {
@@ -122,6 +138,14 @@ function friendlyCategory(cat: ReviewAlert["category"]): string {
   return "Access & Security";
 }
 
+function friendlySection(sec?: ReviewAlert["section"]): string {
+  if (sec === "FEE") return "Fee & Cash Desk";
+  if (sec === "EXPENSE_REFUND") return "Expenses & Refunds";
+  if (sec === "CERT_HR") return "TC & HR";
+  if (sec === "ACADEMIC_OPS") return "Exams & Library";
+  return "Access & Config";
+}
+
 export function AuditClient({ user }: { user: SessionUser }) {
   const isAdmin = user.role === "ADMIN";
   const isPrincipal = user.role === "PRINCIPAL";
@@ -135,6 +159,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
   const [reviewAlerts, setReviewAlerts] = useState<ReviewAlert[]>([]);
   const [flaggedLogIds, setFlaggedLogIds] = useState<Set<string>>(new Set());
   const [reviewSummary, setReviewSummary] = useState<ReviewSummary | null>(null);
+  const [feeRiskMetrics, setFeeRiskMetrics] = useState<FeeRiskMetrics | null>(null);
   const [summaryDate, setSummaryDate] = useState("");
   const [schoolName, setSchoolName] = useState("Dilip Central Academy");
   const [stats, setStats] = useState({
@@ -164,6 +189,9 @@ export function AuditClient({ user }: { user: SessionUser }) {
   // Review tab filters
   const [reviewFilter, setReviewFilter] = useState<"ACTIVE" | "ALL" | "CONFIRMED">("ACTIVE");
   const [reviewCat, setReviewCat] = useState<"ALL" | ReviewAlert["category"]>("ALL");
+  const [reviewSection, setReviewSection] = useState<
+    "ALL" | "FEE" | "EXPENSE_REFUND" | "CERT_HR" | "ACADEMIC_OPS" | "SECURITY"
+  >("ALL");
   const [savingAlertKey, setSavingAlertKey] = useState<string | null>(null);
 
   const [inspectLog, setInspectLog] = useState<AuditRow | null>(null);
@@ -208,6 +236,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
       setReviewAlerts(data.reviewAlerts || []);
       setFlaggedLogIds(new Set(data.flaggedLogIds || []));
       if (data.reviewSummary) setReviewSummary(data.reviewSummary);
+      setFeeRiskMetrics(data.feeRiskMetrics || null);
       if (!summaryDate && data.summaryDate) setSummaryDate(data.summaryDate);
       setSchoolName(data.schoolName || "Dilip Central Academy");
       if (data.stats) setStats(data.stats);
@@ -296,6 +325,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
     if (reviewFilter === "ACTIVE" && a.reviewStatus === "DISMISSED_OK") return false;
     if (reviewFilter === "CONFIRMED" && a.reviewStatus !== "CONFIRMED_MISUSE") return false;
     if (reviewCat !== "ALL" && a.category !== reviewCat) return false;
+    if (reviewSection !== "ALL" && (a.section || "SECURITY") !== reviewSection) return false;
     return true;
   });
 
@@ -648,37 +678,143 @@ export function AuditClient({ user }: { user: SessionUser }) {
       {/* TAB 1: ADMIN AUTO-DETECTED EXCEPTIONS & CHANGES REVIEW QUEUE */}
       {isAdmin && tab === "review" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Automated Verification Queue (Last 30 Days)
-              </h2>
-              <p className="text-xs text-slate-500">
-                Unusual items such as same-day receipt reversals, fee waivers, rate changes, deletions, and multi-device logins are highlighted here so you can confirm or follow up.
-              </p>
+          {feeRiskMetrics && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Cash Drawer vs Deposited (30d)
+                </div>
+                <div
+                  className={`mt-1 text-lg font-bold ${
+                    feeRiskMetrics.undepositedCashGap > 0 ? "text-rose-700" : "text-emerald-700"
+                  }`}
+                >
+                  Gap {formatCurrency(feeRiskMetrics.undepositedCashGap)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  Collected {formatCurrency(feeRiskMetrics.cashCollectedLookback)} · Banked{" "}
+                  {formatCurrency(feeRiskMetrics.cashDepositedLookback)}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  Cancelled / Reversed Receipts
+                </div>
+                <div
+                  className={`mt-1 text-lg font-bold ${
+                    feeRiskMetrics.reversedCountLookback > 0 ? "text-amber-700" : "text-slate-900"
+                  }`}
+                >
+                  {feeRiskMetrics.reversedCountLookback} ({formatCurrency(feeRiskMetrics.reversedAmountLookback)})
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  Cancel-and-recollect lower alerts tracked automatically
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  UTR &amp; Paper-After-Digital Flags
+                </div>
+                <div
+                  className={`mt-1 text-lg font-bold ${
+                    feeRiskMetrics.duplicateRefCount + feeRiskMetrics.paperAfterDigitalCount > 0
+                      ? "text-rose-700"
+                      : "text-slate-900"
+                  }`}
+                >
+                  {feeRiskMetrics.duplicateRefCount + feeRiskMetrics.paperAfterDigitalCount} flags
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  {feeRiskMetrics.duplicateRefCount} duplicate/weak UTR ·{" "}
+                  {feeRiskMetrics.paperAfterDigitalCount} paper-after-digital
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                <div className="text-[11px] font-semibold uppercase text-slate-500">
+                  PDC / Bounce &amp; Cash Split
+                </div>
+                <div
+                  className={`mt-1 text-lg font-bold ${
+                    feeRiskMetrics.stalePdcCount +
+                      feeRiskMetrics.bouncedChequeCount +
+                      feeRiskMetrics.cashExpenseSplitDays >
+                    0
+                      ? "text-amber-700"
+                      : "text-slate-900"
+                  }`}
+                >
+                  {feeRiskMetrics.stalePdcCount + feeRiskMetrics.bouncedChequeCount} cheque ·{" "}
+                  {feeRiskMetrics.cashExpenseSplitDays} split
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  {feeRiskMetrics.stalePdcCount} matured PDC · {feeRiskMetrics.bouncedChequeCount} bounced
+                </div>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <select
-                aria-label="Filter Review Status"
-                value={reviewFilter}
-                onChange={(e) => setReviewFilter(e.target.value as "ACTIVE" | "ALL" | "CONFIRMED")}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-              >
-                <option value="ACTIVE">Needs Review / Open</option>
-                <option value="ALL">All Items ({reviewAlerts.length})</option>
-                <option value="CONFIRMED">Confirmed Issues ({reviewSummary?.confirmedMisuse || 0})</option>
-              </select>
-              <select
-                aria-label="Filter Review Category"
-                value={reviewCat}
-                onChange={(e) => setReviewCat(e.target.value as "ALL" | ReviewAlert["category"])}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-              >
-                <option value="ALL">All Categories</option>
-                <option value="ANTI_FRAUD">Fee &amp; Receipt Checks</option>
-                <option value="ANTI_CHANGE">Settings &amp; Rate Changes</option>
-                <option value="ANTI_ILLEGAL">Access &amp; Security</option>
-              </select>
+          )}
+
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Automated Verification Queue (Last 30 Days)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Concrete fee desk, cash-gap, duplicate UTR, split expense, TC override, mark edit, library overdue, and security checks needing Admin verification.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Filter Review Status"
+                  value={reviewFilter}
+                  onChange={(e) => setReviewFilter(e.target.value as "ACTIVE" | "ALL" | "CONFIRMED")}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                >
+                  <option value="ACTIVE">Needs Review / Open</option>
+                  <option value="ALL">All Items ({reviewAlerts.length})</option>
+                  <option value="CONFIRMED">Confirmed Issues ({reviewSummary?.confirmedMisuse || 0})</option>
+                </select>
+                <select
+                  aria-label="Filter Review Category"
+                  value={reviewCat}
+                  onChange={(e) => setReviewCat(e.target.value as "ALL" | ReviewAlert["category"])}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value="ANTI_FRAUD">Fee &amp; Receipt Checks</option>
+                  <option value="ANTI_CHANGE">Settings &amp; Rate Changes</option>
+                  <option value="ANTI_ILLEGAL">Access &amp; Security</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ["ALL", "All Sections", reviewAlerts.filter((a) => reviewFilter !== "ACTIVE" || a.reviewStatus !== "DISMISSED_OK").length],
+                  ["FEE", "Fee & Cash Risk", reviewSummary?.bySection?.FEE ?? 0],
+                  ["EXPENSE_REFUND", "Expenses & Refunds", reviewSummary?.bySection?.EXPENSE_REFUND ?? 0],
+                  ["CERT_HR", "TC & HR", reviewSummary?.bySection?.CERT_HR ?? 0],
+                  ["ACADEMIC_OPS", "Exams & Library", reviewSummary?.bySection?.ACADEMIC_OPS ?? 0],
+                  ["SECURITY", "Access & Config", reviewSummary?.bySection?.SECURITY ?? 0],
+                ] as const
+              ).map(([secKey, label, cnt]) => (
+                <button
+                  key={secKey}
+                  type="button"
+                  onClick={() => setReviewSection(secKey)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    reviewSection === secKey
+                      ? "bg-[#6d1832] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {label} ({cnt})
+                </button>
+              ))}
             </div>
           </div>
 
@@ -722,6 +858,7 @@ export function AuditClient({ user }: { user: SessionUser }) {
                           {a.severity === "CRITICAL" ? "High Priority" : a.severity === "HIGH" ? "Check Needed" : "Notice"}
                         </Badge>
                         <Badge variant="slate">{friendlyCategory(a.category)}</Badge>
+                        {a.section && <Badge variant="slate">{friendlySection(a.section)}</Badge>}
                         {a.reviewStatus === "DISMISSED_OK" && <Badge variant="emerald">Verified OK</Badge>}
                         {a.reviewStatus === "INVESTIGATING" && <Badge variant="amber">Under Review</Badge>}
                         {a.reviewStatus === "CONFIRMED_MISUSE" && <Badge variant="rose">Issue Confirmed</Badge>}

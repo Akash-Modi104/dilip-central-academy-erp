@@ -168,22 +168,22 @@ export function classifyRiskLevel(action: string, operation: AuditOperation): Au
   const a = String(action || "").toUpperCase();
   if (
     operation === "DELETE" ||
-    /REVERS|VOID|BOUNC|DELETE|REMOV|WAIV|DISCOUNT|CREDIT_NOTE|WALLET_REFUND|FEE_STRUCTURE|BULK_GRADE_FEES|FEE_RULES|DEMO_DATA_RESET|DEMO_RESET_DENIED|BACKUP_RESTORE|DATA_EXPORT_ALL|DB_BACKUP_DOWNLOADED|SERVER_BACKUP_FILE_DOWNLOADED|PAYROLL_NEFT_CSV_EXPORTED|ACCOUNT_LOCKED|PASSWORD_RESET_COMPLETED|PASSWORD_RESET_LINK_ISSUED|TC_REVOK|CERTIFICATE_REVOK|STUDENT_CONCESSION|UNAUTHORIZED_ACCESS|PERMISSION_LIMIT_DENIED|BACKUP_RESTORE_FAILED|CROSS_ORIGIN_BLOCKED/.test(
+    /REVERS|VOID|BOUNC|STUDENT_DELETED|TEACHER_DELETED|FEE_STRUCTURE_DELETED|DEMO_DATA_RESET|DEMO_RESET_DENIED|BACKUP_RESTORE|DATA_EXPORT_ALL|ACCOUNT_LOCKED|PASSWORD_RESET_COMPLETED|TC_REVOK|CERTIFICATE_REVOK|UNAUTHORIZED_ACCESS|PERMISSION_LIMIT_DENIED|BACKUP_RESTORE_FAILED|CROSS_ORIGIN_BLOCKED/.test(
       a
     )
   ) {
     return "HIGH";
   }
   if (
-    /LOGIN_FAILED|LOGIN_BLOCKED|LOGIN_RATE_LIMITED|PASSWORD_CHANGE_FAILED|PASSWORD_RESET_PROBE|PASSWORD_RESET_INVALID_TOKEN|REPRINT|AUDIT_LOG_CSV_EXPORTED|STUDENT_REGISTRY_CSV_EXPORTED|FEE_LEDGER_CSV_EXPORTED|TALLY_XML_EXPORTED|DUPLICATE_UTR|APPROV|DISBURS|PAYROLL|CAUTION_REFUND|EXPENSE_RECORDED|PROMOT|LOGOUT_ALL/.test(
+    /LOGIN_FAILED|LOGIN_BLOCKED|LOGIN_RATE_LIMITED|PASSWORD_CHANGE_FAILED|PASSWORD_RESET_PROBE|PASSWORD_RESET_INVALID_TOKEN|DUPLICATE_UTR|CREDIT_NOTE|WALLET_REFUND|FEE_DISCOUNT|FEE_WAIVE|CAUTION_REFUND|AUDIT_LOG_CSV_EXPORTED|STUDENT_REGISTRY_CSV_EXPORTED|FEE_LEDGER_CSV_EXPORTED|TALLY_XML_EXPORTED|PAYROLL_NEFT_CSV_EXPORTED|DB_BACKUP_DOWNLOADED|SERVER_BACKUP_FILE_DOWNLOADED|PROMOT|LOGOUT_ALL/.test(
       a
     )
   ) {
     return "WATCH";
   }
-  // Flag outside-school-hours sensitive activity (9 PM - 6 AM IST) as WATCH
+  // Flag late-night (10 PM - 5 AM IST) mutations as WATCH
   const istHour = (new Date().getUTCHours() + 5 + (new Date().getUTCMinutes() + 30 >= 60 ? 1 : 0)) % 24;
-  if ((istHour >= 21 || istHour < 6) && (operation === "UPDATE" || operation === "CREATE" || operation === "EXPORT")) {
+  if ((istHour >= 22 || istHour < 5) && (operation === "UPDATE" || operation === "CREATE")) {
     return "WATCH";
   }
   return "NORMAL";
@@ -193,7 +193,8 @@ async function readRequestContext() {
   try {
     const [h, c] = await Promise.all([headers(), cookies()]);
     const xff = h.get("x-forwarded-for");
-    const ipAddress = xff ? xff.split(",")[0]?.trim() || null : h.get("x-real-ip") || null;
+    const rawIp = xff ? xff.split(",")[0]?.trim() || null : h.get("x-real-ip") || null;
+    const ipAddress = rawIp === "::1" || rawIp === "127.0.0.1" || rawIp === "::ffff:127.0.0.1" ? "localhost" : rawIp;
     const userAgent = (h.get("user-agent") || "").slice(0, 180) || null;
     const secPlatform = h.get("sec-ch-ua-platform");
     const cookieDevice = c.get(DEVICE_COOKIE_NAME)?.value?.slice(0, 160) || null;

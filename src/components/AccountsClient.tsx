@@ -18,6 +18,8 @@ import {
 import { AppShell } from "./AppShell";
 import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
+import { KpiBreakdown } from "./KpiBreakdown";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { formatCurrency, formatDate, formatDateTime, todayISO } from "@/lib/format";
 import {
@@ -319,9 +321,12 @@ function DailyVelocitySvg({
 }
 
 export function AccountsClient({ user }: { user: SessionUser }) {
-  const [tab, setTab] = useState<Tab>("analytics");
+  const isAdmin = user.role === "ADMIN";
+  const [tab, setTab] = useState<Tab>(isAdmin ? "analytics" : "daybook");
   const [subPage, setSubPage] = useState(1);
   const [subPage2, setSubPage2] = useState(1);
+  const [showKpiDetails, setShowKpiDetails] = useState(false);
+  const [tableSearch, setTableSearch] = useState("");
   // Store data paired with the tab that produced it so rapid tab switches NEVER crash on mismatched keys
   const [loaded, setLoaded] = useState<{ tab: Tab; payload: any } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -350,8 +355,10 @@ export function AccountsClient({ user }: { user: SessionUser }) {
     reference: "",
     reason: "",
   });
-  const isAdmin = user.role === "ADMIN";
   const data = loaded?.tab === tab ? loaded.payload : null;
+  const visibleTabs = isAdmin
+    ? TABS
+    : TABS.filter(([k]) => !["analytics", "income", "statements"].includes(k));
 
   const load = useCallback(async () => {
     if (tab === "tally") {
@@ -435,7 +442,11 @@ export function AccountsClient({ user }: { user: SessionUser }) {
     <AppShell
       user={user}
       title="Accounts, Analytics & Reports"
-      subtitle="Visual financial KPIs, class recovery, day book, dues ageing, deposits, refunds, approvals & Tally export"
+      subtitle={
+        isAdmin
+          ? "Visual financial KPIs, class recovery, day book, dues ageing, deposits, refunds, approvals & Tally export"
+          : "Daily money KPIs, Day Book, bank deposits, dues ageing, approvals, reminders & Tally export"
+      }
       actions={
         <div className="no-print flex flex-wrap gap-2">
           <button type="button" className={btnLight} onClick={() => setMonthlyModal(true)}>
@@ -459,7 +470,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
       }
     >
       <div data-tour="accounts-tabs" className="no-print mb-4 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-        {TABS.map(([k, label]) => (
+        {visibleTabs.map(([k, label]) => (
           <button
             key={k}
             type="button"
@@ -467,6 +478,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
               setBanner(null);
               setSubPage(1);
               setSubPage2(1);
+              setTableSearch("");
               setTab(k);
             }}
             className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition ${
@@ -577,6 +589,18 @@ export function AccountsClient({ user }: { user: SessionUser }) {
 
           {data && (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Complete Multi-Angle Financial KPIs ({formatDate(data.from)} – {formatDate(data.to)})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowKpiDetails((v) => !v)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  {showKpiDetails ? "Hide data behind all KPIs" : "Show data behind all KPIs"}
+                </button>
+              </div>
               {/* ANGLE 1: 8 Multi-Angle Financial & Risk KPIs */}
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className={card}>
@@ -590,6 +614,15 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-slate-500">
                     Gross {money(data.kpis.grossBilled)} − Waivers {money(data.kpis.totalConcessions)}
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Gross Billed − Concessions + Late Fines"
+                    rows={[
+                      { label: "Gross Billed", value: money(data.kpis.grossBilled) },
+                      { label: "Concessions (−)", value: money(data.kpis.totalConcessions) },
+                      { label: "Late Fines (+)", value: money(data.kpis.lateFines) },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -609,6 +642,15 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                       style={{ width: `${Math.min(100, data.kpis.collectionRatePct)}%` }}
                     />
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Active Receipts in period; Rate % = Total Invoice Settled / Net Collectible"
+                    rows={[
+                      { label: "Period Receipts", value: `${money(data.kpis.totalCollected)} (${data.kpis.receiptCount} rcpts)` },
+                      { label: "Paper Register (Sep.)", value: money(data.kpis.paperRecorded) },
+                      { label: "Recovery Rate", value: `${data.kpis.collectionRatePct}%` },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -622,6 +664,14 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-rose-700">
                     Overdue: {money(data.kpis.overdueBalance)} ({data.kpis.overdueCount} invs)
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Max(0, Net Collectible − Total Invoice Settled)"
+                    rows={[
+                      { label: "Net Collectible", value: money(data.kpis.netCollectible) },
+                      { label: "Overdue Past Due Date", value: `${money(data.kpis.overdueBalance)} (${data.kpis.overdueCount} invs)` },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -641,6 +691,16 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-slate-500">
                     Exp {money(data.kpis.totalExpenses)} · Payroll {money(data.kpis.payrollDisbursed)}
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Period Fee Collected − Expenses − Payroll Paid − Wallet Refunds"
+                    rows={[
+                      { label: "Fee Collected (+)", value: money(data.kpis.totalCollected) },
+                      { label: "Operating Expenses (−)", value: money(data.kpis.totalExpenses) },
+                      { label: "Payroll Paid (−)", value: money(data.kpis.payrollDisbursed) },
+                      { label: "Wallet Refunds (−)", value: money(data.kpis.walletRefunds) },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -654,6 +714,14 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-slate-500">
                     Undeposited Cash: {money(data.kpis.undepositedCash)} ({data.kpis.undepositedCount})
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Cumulative Cash Receipts − Cash Expenses − Cash Refunds − Cash Deposits"
+                    rows={[
+                      { label: "Cash in Drawer", value: money(data.kpis.cashInHand) },
+                      { label: "Unbanked Cash Receipts", value: `${money(data.kpis.undepositedCash)} (${data.kpis.undepositedCount})` },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -667,6 +735,14 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-slate-500">
                     {data.kpis.receiptCount} receipts · Digital {data.kpis.digitalPct}%
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Total Cash/Digital Received / Receipt Count; Digital % = (UPI+Bank+Card) / Total"
+                    rows={[
+                      { label: "Receipt Count", value: data.kpis.receiptCount },
+                      { label: "Digital Volume", value: `${money(data.kpis.digitalAmount)} (${data.kpis.digitalPct}%)` },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -679,6 +755,15 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-slate-500">
                     RTE {money(data.kpis.rteWaivers)} · Late Fines {money(data.kpis.lateFines)}
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Sum(Invoice.discount) across non-void invoices, split by RTE vs general waivers"
+                    rows={[
+                      { label: "RTE 25% Quota Waivers", value: money(data.kpis.rteWaivers) },
+                      { label: "Staff / Other Discounts", value: money(Math.max(0, (data.kpis.totalConcessions || 0) - (data.kpis.rteWaivers || 0))) },
+                      { label: "Late Fines Assessed", value: money(data.kpis.lateFines) },
+                    ]}
+                  />
                 </div>
 
                 <div className={card}>
@@ -691,6 +776,15 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-[11px] text-slate-500">
                     Bounced Cheques: {data.kpis.bouncedChequeCount} · Wallets: {money(data.kpis.activeAdvanceWallets)}
                   </div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Pending FeeApproval queue + Reversed BOUNCED cheques + Sum(Student advanceCredit)"
+                    rows={[
+                      { label: "Pending Waiver Approvals", value: `${data.kpis.pendingApprovalCount} (${money(data.kpis.pendingApprovalAmount)})` },
+                      { label: "Bounced Cheques", value: `${data.kpis.bouncedChequeCount} (${money(data.kpis.bouncedChequeAmount)})` },
+                      { label: "Active Student Wallets", value: money(data.kpis.activeAdvanceWallets) },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -990,26 +1084,94 @@ export function AccountsClient({ user }: { user: SessionUser }) {
               </button>
             )}
           </div>
-          {data && (
+          {data && (() => {
+            const cashReceipts = data.receiptsByMode?.CASH || 0;
+            const digitalReceipts = (data.totalReceipts || 0) - cashReceipts;
+            const cashExpenses = (data.expenses || []).filter((e: any) => e.method === "CASH").reduce((s: number, e: any) => s + e.amount, 0);
+            const cashRefunds = (data.refunds || []).filter((r: any) => r.method === "CASH").reduce((s: number, r: any) => s + r.amount, 0);
+            const cashDeposits = (data.deposits || []).reduce((s: number, d: any) => s + d.cashAmount, 0);
+            const filteredPayments = (data.payments || []).filter((p: any) => matchesSearch(p, tableSearch));
+            return (
             <>
-              <div className="grid gap-3 sm:grid-cols-4">
-                {[
-                  ["Opening cash", data.openingCash],
-                  ["Receipts (all modes)", data.totalReceipts],
-                  ["Expenses + refunds", (data.totalExpenses || 0) + (data.totalRefunds || 0)],
-                  ["Closing cash", data.closingCash],
-                ].map(([l, v]) => (
-                  <div key={l as string} className={card}>
-                    <div className="text-[11px] font-semibold uppercase text-slate-500">
-                      {l}
-                    </div>
-                    <div className="mt-1 text-lg font-bold text-slate-900">
-                      {money(v as number)}
-                    </div>
-                  </div>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Daily Money KPIs — {formatDate(data.date)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowKpiDetails((v) => !v)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  {showKpiDetails ? "Hide data behind all KPIs" : "Show data behind all KPIs"}
+                </button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className={card}>
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Opening cash</div>
+                  <div className="mt-1 text-lg font-bold text-slate-900">{money(data.openingCash)}</div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Prior days cumulative Cash Receipts − Cash Expenses − Cash Refunds − Cash Bank Deposits"
+                    rows={[{ label: `Carried into ${formatDate(data.date)}`, value: money(data.openingCash) }]}
+                  />
+                </div>
+                <div className={card}>
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Receipts (all modes)</div>
+                  <div className="mt-1 text-lg font-bold text-emerald-700">{money(data.totalReceipts)}</div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Sum(Active receipts collected on selected day excluding Paper Register & Wallet credit)"
+                    rows={[
+                      { label: "Cash Collected", value: money(cashReceipts) },
+                      { label: "Digital / Cheque Collected", value: money(digitalReceipts) },
+                      { label: "Receipt Count", value: (data.payments || []).length },
+                    ]}
+                  />
+                </div>
+                <div className={card}>
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Expenses + refunds</div>
+                  <div className="mt-1 text-lg font-bold text-amber-700">{money((data.totalExpenses || 0) + (data.totalRefunds || 0))}</div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Expenses dated on selected day + Wallet refunds paid on selected day"
+                    rows={[
+                      { label: `Total Expenses (${(data.expenses || []).length})`, value: money(data.totalExpenses) },
+                      { label: "Cash Expenses (−drawer)", value: money(cashExpenses) },
+                      { label: `Wallet Refunds (${(data.refunds || []).length})`, value: money(data.totalRefunds) },
+                    ]}
+                  />
+                </div>
+                <div className={card}>
+                  <div className="text-[11px] font-semibold uppercase text-slate-500">Closing cash</div>
+                  <div className="mt-1 text-lg font-bold text-indigo-700">{money(data.closingCash)}</div>
+                  <KpiBreakdown
+                    forceOpen={showKpiDetails}
+                    formula="Opening Cash + Cash Receipts − Cash Expenses − Cash Refunds − Cash Deposits"
+                    rows={[
+                      { label: "Opening (+)", value: money(data.openingCash) },
+                      { label: "Cash Receipts (+)", value: money(cashReceipts) },
+                      { label: "Cash Out + Bank Deposit (−)", value: money(cashExpenses + cashRefunds + cashDeposits) },
+                    ]}
+                  />
+                </div>
               </div>
               <div className={card}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Day Book Receipts ({filteredPayments.length})
+                  </div>
+                  <ListSearch
+                    value={tableSearch}
+                    onChange={(v) => {
+                      setTableSearch(v);
+                      setSubPage(1);
+                    }}
+                    placeholder="Filter receipt, student, adm no, mode..."
+                    count={filteredPayments.length}
+                    total={(data.payments || []).length}
+                    className="w-full sm:w-72"
+                  />
+                </div>
                 {/* Visual Mode Proportion Strip */}
                 {(data.totalReceipts || 0) > 0 && (
                   <div className="mb-3 flex h-2.5 overflow-hidden rounded-full bg-slate-100">
@@ -1040,6 +1202,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <table className="w-full min-w-[540px]">
                     <thead>
                       <tr>
+                        <th className={th}>Time (IST)</th>
                         <th className={th}>Receipt</th>
                         <th className={th}>Student</th>
                         <th className={th}>Invoice</th>
@@ -1048,8 +1211,9 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {paginateSlice<any>(data.payments || [], subPage, 20).rows.map((p: any) => (
+                      {paginateSlice<any>(filteredPayments, subPage, 20).rows.map((p: any) => (
                         <tr key={p.receiptNo}>
+                          <td className={td}>{p.time ? formatDateTime(p.time) : "—"}</td>
                           <td className={td}>{p.receiptNo}</td>
                           <td className={td}>
                             {p.student} · {p.admissionNo}
@@ -1059,10 +1223,10 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                           <td className={td}>{money(p.amount)}</td>
                         </tr>
                       ))}
-                      {(data.payments || []).length === 0 && (
+                      {filteredPayments.length === 0 && (
                         <tr>
-                          <td className={td} colSpan={5}>
-                            No receipts on this day.
+                          <td className={td} colSpan={6}>
+                            No matching receipts on this day.
                           </td>
                         </tr>
                       )}
@@ -1071,14 +1235,15 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                 </div>
                 <Pagination
                   page={subPage}
-                  total={(data.payments || []).length}
+                  total={filteredPayments.length}
                   pageSize={20}
                   onChange={setSubPage}
                   label="receipts"
                 />
               </div>
             </>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -1153,6 +1318,19 @@ export function AccountsClient({ user }: { user: SessionUser }) {
               </div>
             )}
 
+              <div className="mb-3">
+                <ListSearch
+                  value={tableSearch}
+                  onChange={(v) => {
+                    setTableSearch(v);
+                    setSubPage(1);
+                  }}
+                  placeholder="Filter student name, adm no or class..."
+                  count={(data.rows || []).filter((r: any) => matchesSearch(r, tableSearch)).length}
+                  total={(data.rows || []).length}
+                />
+              </div>
+
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px]">
                 <thead>
@@ -1178,7 +1356,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                     <td className={td}>{money(data.totals?.d90)}</td>
                     <td className={td}>{money(data.totals?.total)}</td>
                   </tr>
-                  {paginateSlice<any>(data.rows || [], subPage, 20).rows.map((r: any) => (
+                  {paginateSlice<any>((data.rows || []).filter((r: any) => matchesSearch(r, tableSearch)), subPage, 20).rows.map((r: any) => (
                     <tr key={r.studentId}>
                       <td className={td}>
                         {r.name} · {r.admissionNo}
@@ -1199,7 +1377,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             </div>
             <Pagination
               page={subPage}
-              total={(data.rows || []).length}
+              total={(data.rows || []).filter((r: any) => matchesSearch(r, tableSearch)).length}
               pageSize={20}
               onChange={setSubPage}
               label="students with dues"
@@ -1413,6 +1591,18 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             </div>
           </div>
           <div className={card}>
+            <div className="mb-3">
+              <ListSearch
+                value={tableSearch}
+                onChange={(v) => {
+                  setTableSearch(v);
+                  setSubPage(1);
+                }}
+                placeholder="Filter deposits by slip no, bank, reference or date..."
+                count={(data.deposits || []).filter((d: any) => matchesSearch(d, tableSearch)).length}
+                total={(data.deposits || []).length}
+              />
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px]">
                 <thead>
@@ -1428,7 +1618,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {paginateSlice<any>(data.deposits || [], subPage, 12).rows.map((d: any) => (
+                  {paginateSlice<any>((data.deposits || []).filter((d: any) => matchesSearch(d, tableSearch)), subPage, 12).rows.map((d: any) => (
                     <tr key={d.id}>
                       <td className={td}>{d.depositNo}</td>
                       <td className={td}>{formatDate(d.depositDate)}</td>
@@ -1483,7 +1673,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             </div>
             <Pagination
               page={subPage}
-              total={(data.deposits || []).length}
+              total={(data.deposits || []).filter((d: any) => matchesSearch(d, tableSearch)).length}
               pageSize={12}
               onChange={setSubPage}
               label="deposit slips"
@@ -1494,7 +1684,19 @@ export function AccountsClient({ user }: { user: SessionUser }) {
 
       {/* TAB 5: REFUNDS & WALLETS */}
       {tab === "refunds" && data && (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
+          <ListSearch
+            value={tableSearch}
+            onChange={(v) => {
+              setTableSearch(v);
+              setSubPage(1);
+              setSubPage2(1);
+            }}
+            placeholder="Search wallets & refunds by student, adm no, refund no, reason..."
+            count={(data.wallets || []).filter((w: any) => matchesSearch(w, tableSearch)).length + (data.refunds || []).filter((r: any) => matchesSearch(r, tableSearch)).length}
+            total={(data.wallets || []).length + (data.refunds || []).length}
+          />
+          <div className="grid gap-4 lg:grid-cols-2">
           <div className={card}>
             <h3 className="mb-1 text-sm font-semibold">Advance wallet balances</h3>
             <p className="mb-2 text-xs text-slate-500">
@@ -1503,7 +1705,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[400px]">
                 <tbody className="divide-y divide-slate-100">
-                  {paginateSlice<any>(data.wallets || [], subPage, 10).rows.map((w: any) => (
+                  {paginateSlice<any>((data.wallets || []).filter((w: any) => matchesSearch(w, tableSearch)), subPage, 10).rows.map((w: any) => (
                     <tr key={w.id}>
                       <td className={td}>
                         {w.user?.name} · {w.admissionNo}
@@ -1547,7 +1749,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             </div>
             <Pagination
               page={subPage}
-              total={(data.wallets || []).length}
+              total={(data.wallets || []).filter((w: any) => matchesSearch(w, tableSearch)).length}
               pageSize={10}
               onChange={setSubPage}
               label="wallets"
@@ -1558,7 +1760,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[400px]">
                 <tbody className="divide-y divide-slate-100">
-                  {paginateSlice<any>(data.refunds || [], subPage2, 10).rows.map((r: any) => (
+                  {paginateSlice<any>((data.refunds || []).filter((r: any) => matchesSearch(r, tableSearch)), subPage2, 10).rows.map((r: any) => (
                     <tr key={r.id}>
                       <td className={td}>
                         <strong>{r.refundNo}</strong> ·{" "}
@@ -1608,22 +1810,36 @@ export function AccountsClient({ user }: { user: SessionUser }) {
             </div>
             <Pagination
               page={subPage2}
-              total={(data.refunds || []).length}
+              total={(data.refunds || []).filter((r: any) => matchesSearch(r, tableSearch)).length}
               pageSize={10}
               onChange={setSubPage2}
               label="refunds"
             />
           </div>
         </div>
+        </div>
       )}
 
       {/* TAB 6: CONCESSION APPROVALS */}
       {tab === "approvals" && data && (
         <div className={card}>
-          <p className="mb-3 text-xs text-slate-500">
-            Discounts and fine waivers above the limit set in Settings.{" "}
-            {isAdmin ? "Approve or reject below." : "Only the Owner / Admin can decide."}
-          </p>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">
+              Discounts and fine waivers above the limit set in Settings.{" "}
+              {isAdmin ? "Approve or reject below." : "Only the Owner / Admin can decide."}
+            </p>
+            <ListSearch
+              value={tableSearch}
+              onChange={(v) => {
+                setTableSearch(v);
+                setSubPage(1);
+              }}
+              placeholder="Filter by student, invoice, requester or reason..."
+              count={(data.approvals || []).filter((a: any) => matchesSearch(a, tableSearch)).length}
+              total={(data.approvals || []).length}
+              className="w-full sm:w-72"
+            />
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[620px]">
               <thead>
@@ -1637,7 +1853,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {paginateSlice<any>(data.approvals || [], subPage, 15).rows.map((a: any) => (
+                {paginateSlice<any>((data.approvals || []).filter((a: any) => matchesSearch(a, tableSearch)), subPage, 15).rows.map((a: any) => (
                   <tr key={a.id}>
                     <td className={td}>
                       {formatDateTime(a.createdAt)}
@@ -1706,7 +1922,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
           </div>
           <Pagination
             page={subPage}
-            total={(data.approvals || []).length}
+            total={(data.approvals || []).filter((a: any) => matchesSearch(a, tableSearch)).length}
             pageSize={15}
             onChange={setSubPage}
             label="approvals"
@@ -1717,9 +1933,22 @@ export function AccountsClient({ user }: { user: SessionUser }) {
       {/* TAB 7: REMINDERS */}
       {tab === "reminders" && data && (
         <div className={card}>
-          <p className="mb-3 text-xs text-slate-500">
-            Reminders from the last 7 days. &quot;To send&quot; links open WhatsApp pre-filled — press Send there, then mark sent.
-          </p>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">
+              Reminders from the last 7 days. &quot;To send&quot; links open WhatsApp pre-filled — press Send there, then mark sent.
+            </p>
+            <ListSearch
+              value={tableSearch}
+              onChange={(v) => {
+                setTableSearch(v);
+                setSubPage(1);
+              }}
+              placeholder="Filter reminders by student, invoice or recipient..."
+              count={(data.reminders || []).filter((r: any) => matchesSearch(r, tableSearch)).length}
+              total={(data.reminders || []).length}
+              className="w-full sm:w-72"
+            />
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[540px]">
               <thead>
@@ -1732,7 +1961,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {paginateSlice<any>(data.reminders || [], subPage, 15).rows.map((r: any) => (
+                {paginateSlice<any>((data.reminders || []).filter((r: any) => matchesSearch(r, tableSearch)), subPage, 15).rows.map((r: any) => (
                   <tr key={r.id}>
                     <td className={td}>{formatDateTime(r.sentAt)}</td>
                     <td className={td}>
@@ -1793,7 +2022,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
           </div>
           <Pagination
             page={subPage}
-            total={(data.reminders || []).length}
+            total={(data.reminders || []).filter((r: any) => matchesSearch(r, tableSearch)).length}
             pageSize={15}
             onChange={setSubPage}
             label="reminders"

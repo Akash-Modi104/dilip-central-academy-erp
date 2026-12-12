@@ -212,6 +212,7 @@ async function POST_(request: NextRequest) {
 
       const result = await prisma.$transaction(async (tx) => {
         const payCount = (await lastReceiptSeq(tx)) + 1;
+        const sigCfg = await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } });
         const payment = await tx.payment.create({
           data: {
             receiptNo: `RCPT-${docYear()}-${payCount}`,
@@ -220,6 +221,7 @@ async function POST_(request: NextRequest) {
             method: "ADVANCE_CREDIT",
             reference: `WALLET-${invoice.invoiceNo}`,
             recordedById: session.id,
+            accountantSignatureSnapshot: sigCfg?.accountantSignature || "",
           },
         });
         await changeInvoicePaid(tx, invoice, usable);
@@ -354,6 +356,7 @@ async function POST_(request: NextRequest) {
       const result = await prisma.$transaction(async (tx) => {
         let invCount = await lastInvoiceSeq(tx);
         let payCount = await lastReceiptSeq(tx);
+        const sigSnapshot = (await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } }))?.accountantSignature || "";
         const settled: Array<{ month: string; invoiceNo: string; receiptNo: string; amount: number }> = [];
         const skipped: string[] = [];
         const combinedItems: Array<{ head: string; amount: number }> = [];
@@ -389,6 +392,7 @@ async function POST_(request: NextRequest) {
                 pdcDate,
                 bankName,
                 recordedById: session.id,
+                accountantSignatureSnapshot: sigSnapshot,
               },
             });
             await changeInvoicePaid(tx, existing, rem);
@@ -467,6 +471,7 @@ async function POST_(request: NextRequest) {
                 pdcDate,
                 bankName,
                 recordedById: session.id,
+                accountantSignatureSnapshot: sigSnapshot,
               },
             });
           }
@@ -589,6 +594,7 @@ async function POST_(request: NextRequest) {
         const familyBatchNo = nextSeriesNo(existingBatches.map((b) => b.familyBatchNo || "").filter(Boolean), batchPrefix);
         let budget = amount;
         let payCount = await lastReceiptSeq(tx);
+        const sigSnapshot = (await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } }))?.accountantSignature || "";
         const createdPayments = [];
         const lineBreakdown: Array<{ studentName: string; admissionNo: string; className: string; invoiceNo: string; title: string; applied: number; receiptNo: string }> = [];
 
@@ -617,6 +623,7 @@ async function POST_(request: NextRequest) {
               bankName,
               familyBatchNo,
               recordedById: session.id,
+              accountantSignatureSnapshot: sigSnapshot,
             },
           });
           await changeInvoicePaid(tx, inv, applyAmt);
@@ -722,6 +729,7 @@ async function POST_(request: NextRequest) {
       const receipts = await prisma.$transaction(async (tx) => {
         let budget = amount;
         let payCount = await lastReceiptSeq(tx);
+        const sigSnapshot = (await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } }))?.accountantSignature || "";
         const createdPayments = [];
 
         for (let i = 0; i < invoices.length; i++) {
@@ -751,6 +759,7 @@ async function POST_(request: NextRequest) {
               pdcDate,
               bankName,
               recordedById: session.id,
+              accountantSignatureSnapshot: sigSnapshot,
             },
           });
 
@@ -854,6 +863,7 @@ async function POST_(request: NextRequest) {
 
     const result = await prisma.$transaction(async (tx) => {
       const paymentCount = (await lastReceiptSeq(tx)) + 1;
+      const sigSnapshot = (await tx.schoolConfig.findUnique({ where: { id: "default" }, select: { accountantSignature: true } }))?.accountantSignature || "";
       const receiptNo = `RCPT-${docYear()}-${paymentCount}`;
 
       const payment = await tx.payment.create({
@@ -869,6 +879,7 @@ async function POST_(request: NextRequest) {
           pdcDate,
           bankName,
           recordedById: session.id,
+          accountantSignatureSnapshot: sigSnapshot,
         },
       });
 

@@ -44,12 +44,18 @@ export async function POST(request: NextRequest) {
       return jsonError("Title and message body are required.", 400);
     }
 
+    const cfg = await prisma.schoolConfig.findUnique({
+      where: { id: "default" },
+      select: { principalSignature: true },
+    });
+
     const announcement = await prisma.announcement.create({
       data: {
         title,
         body: content,
         audience,
         priority,
+        principalSignatureSnapshot: cfg?.principalSignature || "",
         authorId: session.id,
       },
       include: {

@@ -6,6 +6,7 @@ import { nextAdmissionNos } from "@/lib/sequence";
 import { hashPassword } from "@/lib/password";
 import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+import { applyStudentFeeBaseline, FeeBaselineError } from "@/lib/fee-baseline";
 
 export async function PATCH(
   request: NextRequest,
@@ -95,6 +96,16 @@ export async function PATCH(
             enrollmentStatus: "ACTIVE",
           },
         });
+        const feePaidTillMonth = body.feePaidTillMonth ? String(body.feePaidTillMonth) : null;
+        const feeStartMonth = body.feeStartMonth ? String(body.feeStartMonth) : null;
+        if (feePaidTillMonth || feeStartMonth) {
+          await applyStudentFeeBaseline(tx, {
+            studentId: student.id,
+            actorId: session.id,
+            feePaidTillMonth,
+            feeStartMonth,
+          });
+        }
         const updatedApp = await tx.admissionApplication.findUniqueOrThrow({ where: { id } });
         return { application: updatedApp, student };
       });
@@ -107,7 +118,7 @@ export async function PATCH(
         "ADMISSION_ENROLLED",
         "StudentProfile",
         result.student.id,
-        `Enrolled ${app.applicantName} as ${result.student.admissionNo}.`
+        `Enrolled ${app.applicantName} as ${result.student.admissionNo}${body.feePaidTillMonth ? ` · paid till: ${String(body.feePaidTillMonth)}` : ""}.`
       );
 
       return jsonOk(result);
@@ -142,6 +153,9 @@ export async function PATCH(
 
     return jsonOk({ application: updated });
   } catch (err) {
+    if (err instanceof FeeBaselineError) {
+      return jsonError(err.message, 400);
+    }
     console.error("PATCH /api/admissions/[id] error:", err);
     return jsonError("Failed to update admission application.", 500);
   }

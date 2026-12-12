@@ -65,6 +65,12 @@ export async function POST(request: NextRequest) {
     const overrideFeeCheck = Boolean(body.overrideFeeCheck);
     const overrideReason = body.overrideReason ? String(body.overrideReason).trim().slice(0, 300) : "";
     const allowDuplicate = Boolean(body.allowDuplicate);
+    const includeSignature = body.includeSignature !== false;
+    const rawCustomSig = typeof body.customSignature === "string" ? body.customSignature.trim() : "";
+    const customSignature =
+      rawCustomSig.startsWith("data:image/") && rawCustomSig.length <= 200000
+        ? rawCustomSig
+        : null;
     const includeFeeStatus =
       session.role === "ADMIN" ? type === "FEE_PAID" || Boolean(body.includeFeeStatus) : false;
 
@@ -144,6 +150,9 @@ export async function POST(request: NextRequest) {
     const certificateNo = `${prefix}/${sessionLabel}/${String(maxSeq + 1).padStart(3, "0")}`;
 
     const feeCleared = pendingBalance === 0;
+    const principalSignatureSnapshot = !includeSignature
+      ? ""
+      : customSignature ?? (schoolConfig?.principalSignature || "");
 
     const cert = await prisma.$transaction(async (tx) => {
       const created = await tx.certificate.create({
@@ -157,6 +166,11 @@ export async function POST(request: NextRequest) {
           includeFeeStatus,
           overrideReason: feeCleared ? null : overrideReason,
           issuedByName: schoolConfig?.principalName || session.name,
+          principalSignatureSnapshot,
+          schoolNameSnapshot: schoolConfig?.schoolName || "",
+          addressSnapshot: schoolConfig?.address || "",
+          udiseCodeSnapshot: schoolConfig?.udiseCode || "",
+          affiliationNoSnapshot: schoolConfig?.affiliationNo || "",
         },
         include: {
           student: {

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Plus, Award, Printer, Edit3, X, Ticket, Download, Trash2, FileSpreadsheet } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
+import { ListSearch, matchesSearch } from "./ListSearch";
 import { Pagination, paginateSlice } from "./Pagination";
 import { StudentPicker } from "@/components/StudentPicker";
 import { SearchableSelect } from "./SearchableSelect";
@@ -114,6 +115,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [examPage, setExamPage] = useState(1);
+  const [examSearch, setExamSearch] = useState("");
   const [showAdmitCard, setShowAdmitCard] = useState(false);
   const [gradeTarget, setGradeTarget] = useState<ExamRow | null>(null);
   const [gradeEntries, setGradeEntries] = useState<
@@ -921,10 +923,21 @@ export function ExamsClient({ user }: { user: SessionUser }) {
 
       {/* Exams Schedule */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="border-b border-slate-200 px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
           <h2 className="text-sm font-semibold text-slate-900">
-            Examinations &amp; Result Creation
+            Examinations &amp; Result Creation ({exams.filter((ex) => matchesSearch(ex, examSearch)).length})
           </h2>
+          <ListSearch
+            value={examSearch}
+            onChange={(v) => {
+              setExamSearch(v);
+              setExamPage(1);
+            }}
+            placeholder="Search exams by title, class, subject, term..."
+            count={exams.filter((ex) => matchesSearch(ex, examSearch)).length}
+            total={exams.length}
+            className="w-full sm:w-72"
+          />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -940,7 +953,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {paginateSlice(exams, examPage, 10).rows.map((ex) => (
+              {paginateSlice(exams.filter((ex) => matchesSearch(ex, examSearch)), examPage, 10).rows.map((ex) => (
                 <tr key={ex.id}>
                   <td className="px-4 py-3">
                     <div className="font-medium text-slate-900">{ex.title}</div>
@@ -1001,7 +1014,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
           </table>
         </div>
         <div className="px-4 pb-3">
-          <Pagination page={examPage} total={exams.length} pageSize={10} onChange={setExamPage} label="exams" />
+          <Pagination page={examPage} total={exams.filter((ex) => matchesSearch(ex, examSearch)).length} pageSize={10} onChange={setExamPage} label="exams" />
         </div>
       </div>
 
