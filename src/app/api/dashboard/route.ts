@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { paperRecordedTotal } from "@/lib/fee-card";
 import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
 import { compareClassNames } from "@/lib/validation";
@@ -94,8 +95,9 @@ export async function GET() {
       ]);
 
       const totalBilled = invoices.reduce((s, inv) => s + invoiceNetPayable(inv), 0);
-      const totalCollected = invoices.reduce((s, inv) => s + inv.paidAmount, 0);
-      const outstandingFees = Math.max(0, totalBilled - totalCollected);
+      const paperRecorded = await paperRecordedTotal();
+      const totalCollected = Math.round((invoices.reduce((s, inv) => s + inv.paidAmount, 0) - paperRecorded) * 100) / 100;
+      const outstandingFees = Math.max(0, Math.round((totalBilled - totalCollected - paperRecorded) * 100) / 100);
       const overdueInvoices = invoices.filter(
         (inv) => inv.status !== "PAID" && inv.status !== "WAIVED" && inv.dueDate < today && invoiceNetPayable(inv) > inv.paidAmount
       );
@@ -105,7 +107,7 @@ export async function GET() {
       const payrollPaid = payrolls.filter((p) => p.status === "PAID").reduce((s, p) => s + p.netPay, 0);
       const payrollPending = payrolls.filter((p) => p.status === "PENDING").reduce((s, p) => s + p.netPay, 0);
       const netSurplus = Math.round(totalCollected - totalExpenses - payrollPaid);
-      const collectionRatePct = totalBilled > 0 ? Math.round((totalCollected / totalBilled) * 100) : 0;
+      const collectionRatePct = totalBilled > 0 ? Math.round(((totalCollected + paperRecorded) / totalBilled) * 100) : 0;
       const presentCount = todayAttendance.filter(
         (a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY"
       ).length;
@@ -134,6 +136,7 @@ export async function GET() {
           classesMarkedToday,
           totalBilled,
           totalCollected,
+          paperRecorded,
           collectionRatePct,
           todayCollected,
           todayTxCount: todayPayments.length,
@@ -260,8 +263,9 @@ export async function GET() {
         prisma.studentProfile.aggregate({ where: { advanceCredit: { gt: 0 } }, _sum: { advanceCredit: true } }),
       ]);
       const totalBilled = invoices.reduce((s, inv) => s + invoiceNetPayable(inv), 0);
-      const totalCollected = invoices.reduce((s, inv) => s + inv.paidAmount, 0);
-      const outstandingFees = Math.max(0, totalBilled - totalCollected);
+      const paperRecorded = await paperRecordedTotal();
+      const totalCollected = Math.round((invoices.reduce((s, inv) => s + inv.paidAmount, 0) - paperRecorded) * 100) / 100;
+      const outstandingFees = Math.max(0, Math.round((totalBilled - totalCollected - paperRecorded) * 100) / 100);
       const overdueInvoices = invoices.filter(
         (inv) => inv.status !== "PAID" && inv.status !== "WAIVED" && inv.dueDate < today && invoiceNetPayable(inv) > inv.paidAmount
       );
@@ -271,13 +275,14 @@ export async function GET() {
       const payrollPaid = payrolls.filter((p) => p.status === "PAID").reduce((s, p) => s + p.netPay, 0);
       const payrollPendingAmount = pendingPayrollsList.reduce((s, p) => s + p.netPay, 0);
       const todayCollected = todayPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
-      const collectionRatePct = totalBilled > 0 ? Math.round((totalCollected / totalBilled) * 100) : 0;
+      const collectionRatePct = totalBilled > 0 ? Math.round(((totalCollected + paperRecorded) / totalBilled) * 100) : 0;
       return jsonOk({
         role: "ACCOUNTANT",
         schoolConfig,
         stats: {
           totalBilled,
           totalCollected,
+          paperRecorded,
           collectionRatePct,
           todayCollected,
           todayTxCount: todayPayments.length,

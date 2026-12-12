@@ -6,7 +6,7 @@ import {
   Search, Printer, Download, Send, CheckCircle2, RotateCcw, Banknote, Smartphone, Landmark, Receipt,
   FileCheck2, RefreshCw, AlertTriangle, Wallet, CalendarCheck, ClipboardList, UserPlus, ChevronDown, Info,
 } from "lucide-react";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { downloadFeeReceiptPdf, downloadThermalFeeReceiptPdf, printThermalFeeReceipt, type FeeReceiptPdfOptions } from "@/lib/download";
 
 // ---------- types (mirror of /api/fees/counter "card") ----------
@@ -228,14 +228,33 @@ export function QuickCollect({
   }, [mode, amt, school.upiId, school.upiPayeeName, card]);
 
   function toggle(k: string) {
-    setPicked((prev) => {
-      const n = new Set(prev);
-      if (n.has(k)) n.delete(k);
-      else n.add(k);
-      return n;
-    });
-    setAmountTouched(false);
     setError("");
+    setAmountTouched(false);
+    const month = card?.months.find((m) => keyOfMonth(m) === k);
+    if (!card || !month) {
+      setPicked((prev) => {
+        const n = new Set(prev);
+        if (n.has(k)) n.delete(k);
+        else n.add(k);
+        return n;
+      });
+      return;
+    }
+    // Months are paid in order: ticking a month adds every earlier open month,
+    // unticking one removes every later month.
+    const open = card.months.filter((m) => SELECTABLE.includes(m.state));
+    const has = picked.has(k);
+    const next = new Set(picked);
+    if (has) {
+      const removed = open.filter((m) => m.ym > month.ym && picked.has(keyOfMonth(m)));
+      for (const m of open) if (m.ym >= month.ym) next.delete(keyOfMonth(m));
+      setNotice(removed.length ? `Removed ${removed.map((m) => m.label).join(", ")} too — months are paid in order.` : "");
+    } else {
+      const added = open.filter((m) => m.ym < month.ym && !picked.has(keyOfMonth(m)));
+      for (const m of open) if (m.ym <= month.ym) next.add(keyOfMonth(m));
+      setNotice(added.length ? `${added.map((m) => m.longLabel).join(", ")} ${added.length > 1 ? "are" : "is"} still open, so ${added.length > 1 ? "they were" : "it was"} added first — months are paid in order.` : "");
+    }
+    setPicked(next);
   }
 
   function pickMonthsUntil(ym: string | null) {
@@ -394,7 +413,7 @@ export function QuickCollect({
       `${school.schoolName} — Fee receipt`,
       `Student: ${card.student.name} (${card.student.admissionNo}), ${card.student.className}`,
       `Paid for: ${done.receipts.map((r) => r.title).join(", ")}`,
-      `Received: Rs.${done.cash}${done.walletUse ? ` + Rs.${done.walletUse} from advance` : ""} on ${formatDate(done.at)}`,
+      `Received: Rs.${done.cash}${done.walletUse ? ` + Rs.${done.walletUse} from advance` : ""} on ${formatDateTime(done.at)}`,
       `Receipt no: ${done.receipts.map((r) => r.receiptNo).join(", ")}`,
       ...(done.extra > 0 ? [`Rs.${done.extra} kept as advance for future fees.`] : []),
       done.balanceAfter > 0 ? `Still due: Rs.${done.balanceAfter}` : "No dues pending. Thank you.",
@@ -425,7 +444,7 @@ export function QuickCollect({
         <div className="text-center">
           <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
           <h2 className="mt-2 text-xl font-bold text-slate-900">{formatCurrency(done.cash)} received</h2>
-          <p className="text-sm text-slate-600">{card.student.name} · {card.student.className} · {MODES.find((m) => m.id === done.method)?.label || done.method}</p>
+          <p className="text-sm text-slate-600">{card.student.name} · {card.student.className} · {MODES.find((m) => m.id === done.method)?.label || done.method} · {formatDateTime(done.at)}</p>
         </div>
         <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
           {done.receipts.map((r) => (
@@ -608,7 +627,7 @@ export function QuickCollect({
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">Monthly fees {card.session}</h3>
-                      <p className="text-[11px] text-slate-500">Tap a month to add it to this payment. Future months can be paid in advance.</p>
+                      <p className="text-[11px] text-slate-500">Tap a month to add it. Months are paid in order — earlier open months are added automatically. Future months can be paid in advance.</p>
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-[11px]">
                       <QuickBtn onClick={() => pickMonthsUntil(card.today.slice(0, 7))}>Till this month</QuickBtn>
@@ -705,7 +724,7 @@ export function QuickCollect({
                         <div className="mb-1 font-semibold text-slate-600">Last receipts</div>
                         {card.recentReceipts.length === 0 ? <p className="text-slate-500">No receipts yet.</p> : card.recentReceipts.map((r) => (
                           <div key={r.receiptNo} className="flex justify-between py-0.5">
-                            <span><span className="font-mono">{r.receiptNo}</span> · {formatDate(r.paidAt)} · {r.invoice.title} · {r.method === "ADVANCE_CREDIT" ? "advance" : r.method === "PAPER_RECORD" ? "paper" : r.method}</span>
+                            <span><span className="font-mono">{r.receiptNo}</span> · {formatDateTime(r.paidAt)} · {r.invoice.title} · {r.method === "ADVANCE_CREDIT" ? "advance" : r.method === "PAPER_RECORD" ? "paper" : r.method}</span>
                             <span>{formatCurrency(r.amount + (r.advanceCredited || 0))}</span>
                           </div>
                         ))}

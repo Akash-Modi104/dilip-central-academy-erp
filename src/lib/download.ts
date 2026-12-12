@@ -1,5 +1,5 @@
 import { jsPDF } from "jspdf";
-import { formatDate, numberToIndianWords } from "./format";
+import { formatDate, formatDateTime, numberToIndianWords } from "./format";
 import { trackClientActivity } from "./client-audit";
 
 export function inrPdf(amount: number): string {
@@ -485,7 +485,7 @@ export async function downloadFeeReceiptPdf(opts: FeeReceiptPdfOptions) {
     doc.setFont("helvetica", "bold");
     doc.text(`Receipt No: ${opts.receiptNo}`, 16.5, y + 5);
     doc.text(`Invoice No: ${opts.invoiceNo}`, 88, y + 5);
-    doc.text(`Date: ${formatDate(opts.paidAt)}`, 193.5, y + 5, { align: "right" });
+    doc.text(`Date: ${formatDateTime(opts.paidAt)}`, 193.5, y + 5, { align: "right" });
 
     doc.setFont("helvetica", "normal");
     doc.text(
@@ -735,7 +735,7 @@ export async function downloadThermalFeeReceiptPdf(
   doc.setFont("courier", "normal");
   doc.text(`Inv : ${opts.invoiceNo}`, pad, y);
   y += 3.6;
-  doc.text(`Date: ${formatDate(opts.paidAt)}`, pad, y);
+  doc.text(`Date: ${formatDateTime(opts.paidAt)}`, pad, y);
   y += 4;
 
   doc.setFont("helvetica", "bold");
@@ -912,7 +912,7 @@ export async function printThermalFeeReceipt(
   ${opts.status === "REVERSED" ? `<div class="cancelled">CANCELLED / REVERSED</div>` : ""}
   <div><span class="b">Rcpt:</span> ${escHtml(opts.receiptNo)}</div>
   <div><span class="b">Inv :</span> ${escHtml(opts.invoiceNo)}</div>
-  <div><span class="b">Date:</span> ${escHtml(formatDate(opts.paidAt))}</div>
+  <div><span class="b">Date:</span> ${escHtml(formatDateTime(opts.paidAt))}</div>
   <div class="dash"></div>
   <div><span class="b">Student:</span> ${escHtml(opts.studentName)}</div>
   ${opts.fatherName ? `<div><span class="b">Parent :</span> ${escHtml(opts.fatherName)}</div>` : ""}
@@ -1673,7 +1673,7 @@ export async function downloadCertificatePdf(opts: {
   doc.setFontSize(9.8);
   const refY = badgeY + 19.5;
   doc.text(`Certificate No: ${opts.certificateNo}`, 20, refY);
-  doc.text(`Issue Date: ${formatDate(opts.issuedAt)}`, 190, refY, { align: "right" });
+  doc.text(`Issue Date: ${formatDateTime(opts.issuedAt)}`, 190, refY, { align: "right" });
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10.3);
@@ -2398,7 +2398,7 @@ export async function downloadFamilyReceiptPdf(opts: {
   doc.setFontSize(9.5);
   doc.setFont("helvetica", "bold");
   doc.text(`Guardian / Father: ${opts.fatherName || opts.primaryStudent}`, 14, y);
-  doc.text(`Date: ${formatDate(opts.paidAt)}`, pageW - 14, y, { align: "right" });
+  doc.text(`Date: ${formatDateTime(opts.paidAt)}`, pageW - 14, y, { align: "right" });
   y += 5.5;
   doc.setFont("helvetica", "normal");
   doc.text(`Payment Mode: ${opts.method}${opts.reference ? ` · Ref: ${opts.reference}` : ""}`, 14, y);

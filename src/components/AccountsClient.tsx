@@ -19,7 +19,7 @@ import { AppShell } from "./AppShell";
 import { StudentPicker } from "./StudentPicker";
 import { Badge, statusVariant } from "./Badge";
 import { Pagination, paginateSlice } from "./Pagination";
-import { formatCurrency, formatDate, todayISO } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, todayISO } from "@/lib/format";
 import {
   downloadCSV,
   downloadFeeDemandSlipsPdf,
@@ -600,6 +600,9 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                   <div className="mt-1 text-xl font-bold text-emerald-700">
                     {money(data.kpis.totalCollected)}
                   </div>
+                  {Number(data.kpis.paperRecorded) > 0 && (
+                    <div className="mt-0.5 text-[11px] text-slate-500">Separately: {money(Number(data.kpis.paperRecorded))} from paper register (not counted)</div>
+                  )}
                   <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
                     <div
                       className="h-full rounded-full bg-emerald-600"
@@ -1561,7 +1564,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                         <strong>{r.refundNo}</strong> ·{" "}
                         {r.kind === "CREDIT_NOTE" ? "Credit note" : r.method}
                         <div className="text-[10px] text-slate-400">
-                          {formatDate(r.createdAt)} · {r.reason} · by {r.createdBy}
+                          {formatDateTime(r.createdAt)} · {r.reason} · by {r.createdBy}
                         </div>
                       </td>
                       <td className={`${td} text-right font-semibold`}>{money(r.amount)}</td>
@@ -1637,7 +1640,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                 {paginateSlice<any>(data.approvals || [], subPage, 15).rows.map((a: any) => (
                   <tr key={a.id}>
                     <td className={td}>
-                      {formatDate(a.createdAt)}
+                      {formatDateTime(a.createdAt)}
                       <div className="text-[10px] text-slate-400">by {a.requestedBy}</div>
                     </td>
                     <td className={td}>
@@ -1731,7 +1734,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
               <tbody className="divide-y divide-slate-100">
                 {paginateSlice<any>(data.reminders || [], subPage, 15).rows.map((r: any) => (
                   <tr key={r.id}>
-                    <td className={td}>{formatDate(r.sentAt)}</td>
+                    <td className={td}>{formatDateTime(r.sentAt)}</td>
                     <td className={td}>
                       {r.student}
                       <div className="text-[10px] text-slate-400">

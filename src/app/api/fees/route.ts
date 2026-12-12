@@ -1,6 +1,7 @@
 import { withLock } from "@/lib/lock";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { paperRecordedTotal } from "@/lib/fee-card";
 import { parseMoney, isISODate, isYearMonth, FEE_CATEGORIES, EXPENSE_CATEGORIES, PAY_METHODS, STRUCTURE_FREQUENCIES, STRUCTURE_APPLICABLE_TO, GST_RATES } from "@/lib/money";
 import { docYear, lastInvoiceSeq, lastReceiptSeq, nextAdmissionNos, nextInvoiceNos } from "@/lib/sequence";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
@@ -158,7 +159,9 @@ export async function GET(request: NextRequest) {
       (s, inv) => s + invoiceNetPayable(inv),
       0
     );
-    const totalCollected = activeInvoices.reduce((s, inv) => s + inv.paidAmount, 0);
+    // "Collected" = money received through this system. Paper-register entries are shown separately.
+    const paperRecorded = await paperRecordedTotal();
+    const totalCollected = r2(activeInvoices.reduce((s, inv) => s + inv.paidAmount, 0) - paperRecorded);
     const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
 
     const counterPayments = todayPayments.filter((p) => p.method !== "ADVANCE_CREDIT" && p.method !== "PAPER_RECORD");
@@ -241,7 +244,8 @@ export async function GET(request: NextRequest) {
       summary: {
         totalBilled,
         totalCollected,
-        outstanding: Math.max(0, totalBilled - totalCollected),
+        paperRecorded,
+        outstanding: Math.max(0, r2(totalBilled - totalCollected - paperRecorded)),
         dueCount: invoices.filter((inv) => ["UNPAID", "PARTIAL", "OVERDUE"].includes(inv.status) && invoiceNetPayable(inv) - inv.paidAmount > 0.005).length,
         totalExpenses,
       },

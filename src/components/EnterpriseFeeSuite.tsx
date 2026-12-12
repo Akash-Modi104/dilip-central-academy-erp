@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Badge, statusVariant } from "./Badge";
 import { StudentPicker } from "./StudentPicker";
-import { formatCurrency, formatDate, todayISO } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, todayISO } from "@/lib/format";
 import { downloadCSV, downloadPdfTable } from "@/lib/download";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -224,7 +224,7 @@ export function EnterpriseFeeSuite({
                       d.deductionAmount || 0,
                       d.refundAmount || 0,
                       d.status,
-                      formatDate(d.receivedAt),
+                      formatDateTime(d.receivedAt),
                     ]),
                   })
                 }
@@ -247,7 +247,7 @@ export function EnterpriseFeeSuite({
                 <tbody className="divide-y divide-slate-100">
                   {deposits.map((d: any) => (
                     <tr key={d.id}>
-                      <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{d.receiptNo}<div className="text-[10px] font-normal text-slate-400">{formatDate(d.receivedAt)} · {d.method}</div></td>
+                      <td className="px-2.5 py-2 font-mono font-semibold text-slate-800">{d.receiptNo}<div className="text-[10px] font-normal text-slate-400">{formatDateTime(d.receivedAt)} · {d.method}</div></td>
                       <td className="px-2.5 py-2">
                         <div className="font-semibold text-slate-900">{d.student?.user?.name}</div>
                         <div className="text-[11px] text-slate-500">{d.student?.admissionNo} · {d.student?.classroom?.name || "—"}</div>

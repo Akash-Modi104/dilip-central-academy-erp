@@ -1,6 +1,7 @@
 import { withLock } from "@/lib/lock";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { monthOrderError } from "@/lib/fee-card";
 import { parseMoney, normalizeRef, isISODate, isYearMonth, PAY_METHODS } from "@/lib/money";
 import { docYear, lastInvoiceSeq, lastReceiptSeq } from "@/lib/sequence";
 import { invoiceNetPayable, todayISO } from "@/lib/format";
@@ -62,6 +63,13 @@ async function POST_(request: NextRequest) {
     }
 
     // Reverse a receipt (wrong entry). The receipt is KEPT and marked REVERSED, so receipt numbers have no gaps.
+    // Monthly fees are paid in order (Dec before Jan before Feb)
+    if (!body.action || body.action === "collect_multiple" || body.action === "apply_advance_credit") {
+      const ids = body.action === "collect_multiple" ? (Array.isArray(body.invoiceIds) ? body.invoiceIds.map(String) : []) : body.invoiceId ? [String(body.invoiceId)] : [];
+      const orderErr = await monthOrderError(ids);
+      if (orderErr) return jsonError(orderErr, 400);
+    }
+
     if (body.action === "reverse_payment") {
       const paymentId = String(body.paymentId || "");
       const reason = String(body.reason || "").trim();

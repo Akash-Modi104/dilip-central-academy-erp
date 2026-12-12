@@ -26,6 +26,7 @@ async function main() {
     return r.data.student?.id || r.data.id;
   };
 
+  const sum0 = (await api("acc", "GET", "/api/fees")).data.summary;
   // ---------- 1. paper-register onboarding ----------
   const A = "Paper register";
   const pid = await mk("Paper Kid One", "EXISTING");
@@ -50,6 +51,13 @@ async function main() {
   const dash = (await api("admin", "GET", "/api/fees")).data;
   ok(A, "paper records are NOT in today's counter total", !(dash.dailyCollection?.byMethod || {}).PAPER_RECORD, dash.dailyCollection?.byMethod);
   ok(A, "setup not asked again", (await card(pid)).setup === "NONE");
+  const sum1 = (await api("acc", "GET", "/api/fees")).data.summary;
+  const paperAmt = r2(c.months.slice(0, sepIdx + 1).reduce((t, m) => t + m.amount, 0));
+  ok(A, `paper ₹${paperAmt} NOT added to "Collected in system"`, r2(sum1.totalCollected) === r2(sum0.totalCollected), `${sum0.totalCollected} -> ${sum1.totalCollected}`);
+  ok(A, "paper amount shown separately", r2(sum1.paperRecorded - (sum0.paperRecorded || 0)) === paperAmt, `${sum0.paperRecorded} -> ${sum1.paperRecorded}`);
+  ok(A, "outstanding still right: billed − collected − paper", r2(sum1.outstanding) === r2(sum1.totalBilled - sum1.totalCollected - sum1.paperRecorded), sum1);
+  const dsh = (await api("admin", "GET", "/api/dashboard")).data.stats;
+  ok(A, "dashboard Collected = Fees Collected (both exclude paper)", r2(dsh.totalCollected) === r2(sum1.totalCollected), `${dsh.totalCollected} vs ${sum1.totalCollected}`);
 
   // ---------- 2. collect: ticked months + other fee, amounts from the card ----------
   const C = "Collect";
@@ -72,6 +80,13 @@ async function main() {
   ok(C, "advance used is applied before cash (oldest first)", col.data.receipts[0].method === "ADVANCE_CREDIT");
   ok(C, "status line shows nothing due now", c.summary.dueNow === 0 && c.summary.unbilledPastMonths.length === 0, c.summary);
   ok(C, "same month can't be paid twice", (await post({ action: "collect", studentId: pid, version: c.version, invoiceIds: [], months: [open[0].ym], amount: 100, expectedTotal: 100, method: "CASH" })).status >= 400);
+
+  // months in order
+  const later = c.months.filter((m) => m.ym > thisMonth && m.state === "UPCOMING");
+  if (later.length >= 2) {
+    const skip = await post({ action: "collect", studentId: pid, version: c.version, months: [later[1].ym], amount: later[1].amount, expectedTotal: later[1].amount, method: "CASH" });
+    ok(C, `paying ${later[1].longLabel} while ${later[0].longLabel} is open is refused`, skip.status === 400 && /first/.test(skip.data.error || ""), skip.data.error);
+  }
 
   // ---------- 3. advance months + wallet-only payment ----------
   const V = "Advance months";

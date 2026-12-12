@@ -17,6 +17,26 @@ export function formatDate(date: string | Date): string {
   }).format(d);
 }
 
+/**
+ * Date and time in India time, e.g. "12 Dec 2026, 03:41 pm".
+ * A plain date ("2026-12-10") has no time, so it is shown as a date only.
+ */
+export function formatDateTime(date: string | Date | null | undefined): string {
+  if (!date) return "—";
+  if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) return formatDate(date);
+  const d = typeof date === "string" ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return String(date);
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata",
+  }).format(d);
+}
+
 export function computeLetterGrade(
   marks: number,
   maxMarks: number,

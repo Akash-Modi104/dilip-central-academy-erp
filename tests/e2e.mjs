@@ -46,7 +46,7 @@ async function main() {
   ok("Dashboard", "loads", dash.status === 200);
   ok("Dashboard", "collected = Fees page collected", r2(dash.data.stats.totalCollected) === r2(feesG.data.summary.totalCollected), `${dash.data.stats.totalCollected} vs ${feesG.data.summary.totalCollected}`);
   ok("Dashboard", "billed = Fees page billed", r2(dash.data.stats.totalBilled) === r2(feesG.data.summary.totalBilled), `${dash.data.stats.totalBilled} vs ${feesG.data.summary.totalBilled}`);
-  ok("Dashboard", "outstanding = billed - collected", r2(dash.data.stats.outstandingFees) === r2(dash.data.stats.totalBilled - dash.data.stats.totalCollected));
+  ok("Dashboard", "outstanding = billed - collected - paid on paper", r2(dash.data.stats.outstandingFees) === r2(dash.data.stats.totalBilled - dash.data.stats.totalCollected - (dash.data.stats.paperRecorded || 0)));
 
   // ---------- FEES: totals must agree everywhere ----------
   const age = await api("acc", "GET", "/api/fees/accounts?view=ageing");

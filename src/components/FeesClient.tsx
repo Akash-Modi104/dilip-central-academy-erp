@@ -38,7 +38,7 @@ import { Pagination, paginateSlice } from "./Pagination";
 import { SearchableSelect } from "./SearchableSelect";
 import {
   formatCurrency,
-  formatDate,
+  formatDate, formatDateTime,
   invoiceNetPayable,
   numberToIndianWords,
 } from "@/lib/format";
@@ -273,6 +273,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
   const [summary, setSummary] = useState({
     totalBilled: 0,
     totalCollected: 0,
+    paperRecorded: 0,
     outstanding: 0,
     totalExpenses: 0,
     dueCount: 0,
@@ -1154,10 +1155,15 @@ export function FeesClient({ user }: { user: SessionUser }) {
           </div>
         </div>
         <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
-          <div className="text-xs font-medium uppercase text-slate-500">Collected</div>
+          <div className="text-xs font-medium uppercase text-slate-500">Collected in system</div>
           <div className="mt-1 text-xl font-bold text-emerald-600">
             {formatCurrency(summary.totalCollected)}
           </div>
+          {(summary.paperRecorded ?? 0) > 0 && (
+            <div className="mt-1 text-[11px] text-slate-500" title="Fees marked paid from the paper register when students were moved into the system. Not counted in Collected.">
+              Separately: {formatCurrency(summary.paperRecorded ?? 0)} paid earlier on paper register
+            </div>
+          )}
         </div>
         <div className="card-hover rounded-xl border border-slate-200 bg-white p-4">
           <div className="text-xs font-medium uppercase text-slate-500">
@@ -2517,7 +2523,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                       <div className="text-slate-500">
                         {p.method}
                         {p.chequeNo ? ` (#${p.chequeNo})` : ""} ·{" "}
-                        {formatDate(p.paidAt)}
+                        {formatDateTime(p.paidAt)}
                       </div>
                       {p.chequeStatus && (
                         <div className="mt-1">
@@ -3040,7 +3046,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                     <div className="mt-1.5 space-y-0.5 text-[10px]">
                       <div><strong>Rcpt:</strong> {opts.receiptNo}</div>
                       <div><strong>Inv :</strong> {opts.invoiceNo}</div>
-                      <div><strong>Date:</strong> {formatDate(opts.paidAt)}</div>
+                      <div><strong>Date:</strong> {formatDateTime(opts.paidAt)}</div>
                       <div><strong>Student:</strong> {opts.studentName}</div>
                       <div><strong>Adm/Cls:</strong> {opts.admissionNo} · {opts.className}</div>
                       <div><strong>Mode:</strong> {opts.method}{opts.reference ? ` (${opts.reference})` : ""}</div>
@@ -3113,7 +3119,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                         <div className="grid grid-cols-2 gap-2 rounded-lg border border-rose-100 bg-[#fffaf3] p-2.5 text-[11px] sm:grid-cols-3">
                           <div><strong>Receipt No:</strong> {opts.receiptNo}</div>
                           <div><strong>Invoice No:</strong> {opts.invoiceNo}</div>
-                          <div><strong>Date:</strong> {formatDate(opts.paidAt)}</div>
+                          <div><strong>Date:</strong> {formatDateTime(opts.paidAt)}</div>
                           <div>
                             <strong>Student:</strong> {opts.studentName}
                             {opts.fatherName ? ` (S/D/o ${opts.fatherName})` : ""}

@@ -7,6 +7,42 @@ import { buildMonthlyCharge, monthLabel, resolveStructuresForStudent, type Month
 /** Payments that are not new money at the counter (wallet use, records copied from the paper register). */
 export const NOT_NEW_MONEY = ["ADVANCE_CREDIT", "PAPER_RECORD"];
 
+/** Total copied from the paper register (paid before this system). Kept OUT of "collected". */
+export async function paperRecordedTotal(): Promise<number> {
+  const agg = await prisma.payment.aggregate({
+    where: { status: "ACTIVE", method: "PAPER_RECORD", invoice: { status: { not: "VOID" } } },
+    _sum: { amount: true },
+  });
+  return r2(agg._sum.amount || 0);
+}
+
+/**
+ * Monthly fees are paid in order. Returns an error if the given invoices pay a month while an
+ * earlier month of the same student is still unpaid and not part of the same payment.
+ */
+export async function monthOrderError(invoiceIds: string[]): Promise<string | null> {
+  if (invoiceIds.length === 0) return null;
+  const paying = await prisma.invoice.findMany({
+    where: { id: { in: invoiceIds }, category: "TUITION", billingMonth: { not: null } },
+    select: { studentId: true, billingMonth: true },
+  });
+  for (const studentId of new Set(paying.map((p) => p.studentId))) {
+    const mine = paying.filter((p) => p.studentId === studentId);
+    const last = mine.map((p) => p.billingMonth!).sort().pop()!;
+    const earlier = await prisma.invoice.findMany({
+      where: { studentId, category: "TUITION", billingMonth: { lt: last }, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] }, id: { notIn: invoiceIds } },
+      select: { billingMonth: true, amount: true, discount: true, lateFine: true, paidAmount: true },
+      orderBy: { billingMonth: "asc" },
+    });
+    const open = earlier.filter((i) => r2(invoiceNetPayable(i) - i.paidAmount) > 0);
+    if (open.length) {
+      const { monthLabel } = await import("./fee-jobs");
+      return `Pay ${open.map((i) => monthLabel(i.billingMonth!)).join(", ")} first — monthly fees are collected in order.`;
+    }
+  }
+  return null;
+}
+
 export type MonthState =
   | "PAID" // fully paid in this system
   | "PAPER" // marked paid from the paper register

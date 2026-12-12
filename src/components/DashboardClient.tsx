@@ -294,7 +294,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
               <StatCard
                 label="Fees Collected"
                 value={formatCurrency(data.stats.totalCollected)}
-                sub={`${data.stats.collectionRatePct ?? 0}% of ${formatCurrency(data.stats.totalBilled)} billed`}
+                sub={`${data.stats.collectionRatePct ?? 0}% of ${formatCurrency(data.stats.totalBilled)} billed settled${Number(data.stats.paperRecorded) > 0 ? ` · ${formatCurrency(Number(data.stats.paperRecorded))} on paper register, not counted here` : ""}`}
                 icon={IndianRupee}
                 accent="bg-sky-50 text-sky-600"
                 href="/fees"
@@ -394,7 +394,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
               <StatCard
                 label="Collected vs Billed"
                 value={formatCurrency(data.stats.totalCollected)}
-                sub={`${data.stats.collectionRatePct ?? 0}% of ${formatCurrency(data.stats.totalBilled)} billed`}
+                sub={`${data.stats.collectionRatePct ?? 0}% of ${formatCurrency(data.stats.totalBilled)} billed settled${Number(data.stats.paperRecorded) > 0 ? ` · ${formatCurrency(Number(data.stats.paperRecorded))} on paper register, not counted here` : ""}`}
                 icon={IndianRupee}
                 accent="bg-emerald-50 text-emerald-600"
                 href="/fees"

@@ -256,6 +256,15 @@ async function collect(session: Session, body: Record<string, unknown>, { card, 
     if (m.state === "NO_FEE") throw new UserError(`No monthly fee is set for ${card.student.className}. Set it in Fees → Easy Setup first.`);
     if (m.state !== "UPCOMING") throw new UserError(`${m.longLabel} is already billed — tick it from the card instead.`, 409, { card, stale: true });
   }
+  // Months are paid in order: no later month while an earlier one is still open
+  const selectedMonths = new Set<string>([...months, ...card.months.filter((m) => m.invoiceId && invoiceIds.includes(m.invoiceId)).map((m) => m.ym)]);
+  if (selectedMonths.size) {
+    const lastSel = [...selectedMonths].sort().pop()!;
+    const skipped = card.months.filter((m) => m.ym < lastSel && ["DUE", "OVERDUE", "PARTIAL", "UPCOMING"].includes(m.state) && !selectedMonths.has(m.ym));
+    if (skipped.length) {
+      throw new UserError(`Pay ${skipped.map((m) => m.longLabel).join(", ")} first — months are collected in order.`);
+    }
+  }
   const total = r2(invoiceIds.reduce((t, id) => t + billed.get(id)!.balance, 0) + months.reduce((t, ym) => t + quotes.get(ym)!.net, 0));
   if (body.expectedTotal !== undefined && Math.abs(Number(body.expectedTotal) - total) > 0.005) {
     throw new UserError(`The total is now ₹${total}, not ₹${body.expectedTotal}. The card has been refreshed.`, 409, { card, stale: true });

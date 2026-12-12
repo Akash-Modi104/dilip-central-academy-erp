@@ -364,6 +364,7 @@ export async function GET(request: NextRequest) {
             dueDate: true,
             status: true,
             category: true,
+            payments: { where: { status: "ACTIVE", method: "PAPER_RECORD" }, select: { amount: true } },
             student: {
               select: {
                 admissionNo: true,
@@ -412,6 +413,7 @@ export async function GET(request: NextRequest) {
       let lateFines = 0;
       let netCollectible = 0;
       let totalInvoicePaid = 0;
+      let paperTotal = 0; // paid before this system (paper register), kept out of "collected"
       let overdueBalance = 0;
       let overdueCount = 0;
 
@@ -438,7 +440,9 @@ export async function GET(request: NextRequest) {
         const cName = inv.student.classroom?.name || "Unassigned";
         const ca = classAgg.get(cName) || { billed: 0, collected: 0, pending: 0 };
         ca.billed = r2(ca.billed + net);
-        ca.collected = r2(ca.collected + Math.min(net, inv.paidAmount));
+        const paperPart = r2(inv.payments.reduce((t, p) => t + p.amount, 0));
+        paperTotal = r2(paperTotal + paperPart);
+        ca.collected = r2(ca.collected + Math.max(0, Math.min(net, inv.paidAmount) - paperPart));
         ca.pending = r2(ca.pending + bal);
         classAgg.set(cName, ca);
 
@@ -595,6 +599,7 @@ export async function GET(request: NextRequest) {
           lateFines,
           netCollectible,
           totalCollected: periodCollected,
+          paperRecorded: paperTotal,
           collectionRatePct,
           outstandingBalance: Math.max(0, r2(netCollectible - totalInvoicePaid)),
           overdueBalance,
