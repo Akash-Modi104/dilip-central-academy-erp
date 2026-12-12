@@ -57,7 +57,12 @@ export default function ChangePasswordPage() {
   }
 
   async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    const success = await fetch("/api/auth/logout", { method: "POST" })
+      .then((response) => response.ok).catch(() => false);
+    if (!success) {
+      setError("Could not sign out. Please try again.");
+      return;
+    }
     router.push("/login");
   }
 

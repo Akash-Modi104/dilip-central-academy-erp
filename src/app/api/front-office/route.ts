@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { GatePass } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { normalizeIndianMobile } from "@/lib/validation";
@@ -85,36 +87,40 @@ export async function POST(request: NextRequest) {
         if (!st || st.enrollmentStatus !== "ACTIVE") return jsonError("Student not found or not active.", 400);
       }
 
-      const year = docYear();
-      const prev = await prisma.gatePass.findMany({ where: { passNo: { startsWith: `GP-${year}-` } }, select: { passNo: true } });
-      const next = prev.reduce((m, r) => Math.max(m, parseInt(r.passNo.slice(`GP-${year}-`.length), 10) || 0), 0) + 1;
-      const passNo = `GP-${year}-${String(next).padStart(3, "0")}`;
-      const nowTime = new Date().toLocaleTimeString("en-IN", {
+      const prefix = `GP-${docYear()}-`;
+      const issuedAt = new Date();
+      const nowTime = issuedAt.toLocaleTimeString("en-IN", {
         hour: "2-digit",
         minute: "2-digit",
         timeZone: "Asia/Kolkata",
       });
+      const studentId = body.studentId ? String(body.studentId) : null;
+      const inTime = passType === "VISITOR" ? nowTime : null;
+      const outTime = passType === "STUDENT_EARLY_LEAVE" ? nowTime : null;
 
-      const gatePass = await prisma.gatePass.create({
-        data: {
-          passNo,
-          passType,
-          studentId: body.studentId ? String(body.studentId) : null,
-          visitorName,
-          visitorPhone: phoneNorm,
-          purpose,
-          approvedBy: session.name,
-          inTime: passType === "VISITOR" ? nowTime : null,
-          outTime: passType === "STUDENT_EARLY_LEAVE" ? nowTime : null,
-        },
-      });
+      // The write statement takes SQLite's writer lock before reading the current maximum.
+      const [gatePass] = await prisma.$queryRaw<GatePass[]>`
+        INSERT INTO "GatePass" (
+          "id", "passNo", "passType", "studentId", "visitorName", "visitorPhone", "purpose",
+          "approvedBy", "inTime", "outTime", "createdAt"
+        )
+        SELECT
+          ${randomUUID()},
+          ${prefix} || printf('%03d', MAX(0, COALESCE(MAX(CAST(substr("passNo", ${prefix.length + 1}) AS INTEGER)), 0)) + 1),
+          ${passType}, ${studentId}, ${visitorName}, ${phoneNorm}, ${purpose},
+          ${session.name}, ${inTime}, ${outTime}, ${BigInt(issuedAt.getTime())}
+        FROM "GatePass"
+        WHERE "passNo" LIKE ${`${prefix}%`}
+        RETURNING *
+      `;
+      if (!gatePass) throw new Error("Gate pass insert did not return a record.");
 
       await recordAudit(
         session,
         "GATE_PASS_ISSUED",
         "GatePass",
         gatePass.id,
-        `Issued ${passType} (${passNo}) for ${visitorName}.`
+        `Issued ${passType} (${gatePass.passNo}) for ${visitorName}.`
       );
       return jsonOk({ gatePass }, 201);
     }

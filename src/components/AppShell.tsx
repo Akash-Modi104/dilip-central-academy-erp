@@ -203,10 +203,14 @@ export function AppShell({
   }, []);
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", {
+    const success = await fetch("/api/auth/logout", {
       method: "POST",
       credentials: "same-origin",
-    }).catch(() => {});
+    }).then((response) => response.ok).catch(() => false);
+    if (!success) {
+      window.alert("Could not sign out. Please try again.");
+      return;
+    }
     window.location.assign("/login");
   }
 

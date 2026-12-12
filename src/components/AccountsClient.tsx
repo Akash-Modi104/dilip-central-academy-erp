@@ -323,6 +323,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
   // Store data paired with the tab that produced it so rapid tab switches NEVER crash on mismatched keys
   const [loaded, setLoaded] = useState<{ tab: Tab; payload: any } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [printingDemandSlips, setPrintingDemandSlips] = useState(false);
   const [banner, setBanner] = useState<{ text: string; error?: boolean } | null>(null);
   const [date, setDate] = useState(todayISO());
   const [from, setFrom] = useState(fyStart());
@@ -406,6 +407,18 @@ export function AccountsClient({ user }: { user: SessionUser }) {
         .map(([k, v]) => `${k}: ${v}`)
         .join(", ");
       setBanner({ text: `${label} done — ${parts}` });
+    }
+  }
+
+  async function printDemandSlips(report: Parameters<typeof downloadFeeDemandSlipsPdf>[0]) {
+    setPrintingDemandSlips(true);
+    setBanner(null);
+    try {
+      await downloadFeeDemandSlipsPdf(report);
+    } catch {
+      setBanner({ text: "Could not generate the fee demand slips.", error: true });
+    } finally {
+      setPrintingDemandSlips(false);
     }
   }
 
@@ -827,23 +840,17 @@ export function AccountsClient({ user }: { user: SessionUser }) {
                     {(data.topDefaulters || []).length > 0 && (
                       <button
                         type="button"
+                        disabled={printingDemandSlips}
                         onClick={() =>
-                          void downloadFeeDemandSlipsPdf({
-                            schoolName: "Dilip Central Academy",
-                            asOfDate: todayISO(),
-                            slips: (data.topDefaulters || []).map((d: any) => ({
-                              name: d.name,
-                              admissionNo: d.admissionNo,
-                              className: d.className,
-                              oldestDue: todayISO(),
-                              totalDue: d.total,
-                              d90: d.d90,
-                            })),
+                          void printDemandSlips({
+                            school: data.school,
+                            asOfDate: data.asOf,
+                            slips: data.topDefaulters,
                           })
                         }
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#4c0f22]"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#4c0f22] disabled:opacity-50"
                       >
-                        <Printer className="h-3.5 w-3.5" /> 6-Up Diary Demand Slips
+                        <Printer className="h-3.5 w-3.5" /> {printingDemandSlips ? "Preparing slips…" : "6-Up Slips for Top Accounts"}
                       </button>
                     )}
                   </div>
@@ -1074,23 +1081,17 @@ export function AccountsClient({ user }: { user: SessionUser }) {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
+                  disabled={printingDemandSlips || !data.rows?.length}
                   onClick={() =>
-                    void downloadFeeDemandSlipsPdf({
-                      schoolName: "Dilip Central Academy",
+                    void printDemandSlips({
+                      school: data.school,
                       asOfDate: data.asOf,
-                      slips: (data.rows || []).slice(0, 60).map((r: any) => ({
-                        name: r.name,
-                        admissionNo: r.admissionNo,
-                        className: r.className,
-                        oldestDue: r.oldestDue,
-                        totalDue: r.total,
-                        d90: r.d90,
-                      })),
+                      slips: data.rows,
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4c0f22]"
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4c0f22] disabled:opacity-50"
                 >
-                  <Printer className="h-3.5 w-3.5" /> 6-Up Diary Demand Slips PDF
+                  <Printer className="h-3.5 w-3.5" /> {printingDemandSlips ? "Preparing slips…" : "6-Up Diary Demand Slips PDF"}
                 </button>
                 <button
                   type="button"

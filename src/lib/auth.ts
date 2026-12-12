@@ -52,16 +52,32 @@ function getSecret(): string {
   return secret;
 }
 
-export function createSessionToken(userId: string, role: UserRole, rememberMe = true): string {
-  const now = Math.floor(Date.now() / 1000);
+type SessionIdentity = SessionPayload & { jti: string };
+
+interface SessionRenewal {
+  payload: SessionIdentity;
+  checkedAt: number;
+}
+
+export function createSessionToken(
+  userId: string,
+  role: UserRole,
+  rememberMe = true,
+  renewal?: SessionRenewal,
+): string {
+  const nowMs = renewal?.checkedAt ?? Date.now();
+  const now = Math.floor(nowMs / 1000);
   const ttl = rememberMe ? SESSION_TTL_SECONDS : SESSION_SHORT_TTL_SECONDS;
+  const issuedMs = renewal
+    ? renewal.payload.iatMs ?? (renewal.payload.iat ?? 0) * 1000
+    : nowMs;
   const payload: SessionPayload = {
     userId,
     role,
-    iat: now,
-    iatMs: Date.now(),
+    iat: Math.floor(issuedMs / 1000),
+    iatMs: issuedMs,
     exp: now + ttl,
-    jti: crypto.randomBytes(12).toString("base64url"),
+    jti: renewal?.payload.jti ?? crypto.randomBytes(12).toString("base64url"),
     rem: rememberMe,
   };
   const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -91,27 +107,35 @@ export function verifySessionToken(token: string): SessionPayload | null {
       Buffer.from(data, "base64url").toString("utf8")
     ) as SessionPayload;
 
-    if (!payload.userId || !payload.role || !payload.exp) return null;
-    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!payload.userId || !payload.role || !Number.isSafeInteger(payload.exp)) return null;
+    if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
     return payload;
   } catch {
     return null;
   }
 }
 
-export async function getSessionWithMeta(): Promise<{
-  user: SessionUser;
-  payload: SessionPayload;
-  needsRefresh: boolean;
-} | null> {
+function revokedSessionId(jti: string): string {
+  return crypto.createHash("sha256").update(jti).digest("hex");
+}
+
+export async function getSessionWithMeta(
+  options: { failOnStorageError?: boolean } = {},
+): Promise<(SessionRenewal & { user: SessionUser; needsRefresh: boolean }) | null> {
+  const checkedAt = Date.now();
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
 
-  const payload = verifySessionToken(token);
-  if (!payload) return null;
+  const verified = verifySessionToken(token);
+  if (!verified) return null;
+  // Preserve a stable session identity for cookies issued before jti was added.
+  const payload: SessionIdentity = {
+    ...verified,
+    jti: verified.jti ?? `legacy:${crypto.createHash("sha256").update(token).digest("hex")}`,
+  };
 
-  const fetchUser = () =>
+  const fetchSession = () => Promise.all([
     prisma.user.findUnique({
       where: { id: payload.userId },
       include: {
@@ -124,26 +148,35 @@ export async function getSessionWithMeta(): Promise<{
           },
         },
       },
-    });
+    }),
+    prisma.revokedSession.findUnique({
+      where: { id: revokedSessionId(payload.jti) },
+      select: { id: true },
+    }),
+  ]);
 
-  let user;
+  let state;
   try {
-    user = await fetchUser();
+    state = await fetchSession();
   } catch {
-    // Brief SQLite busy lock retry so heavy exports/backups never kick an active staff user out
-    await new Promise((r) => setTimeout(r, 80));
-    user = await fetchUser().catch(() => null);
+    // Allow a short retry for transient SQLite write locks and fail closed.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    try {
+      state = await fetchSession();
+    } catch (error) {
+      if (options.failOnStorageError) throw error;
+      return null;
+    }
   }
 
-  if (!user || !user.isActive) return null;
-  // Role changed since login, or password changed / sessions revoked -> force re-login
-  if (user.role !== payload.role) return null;
+  const [user, revoked] = state;
+  if (!user || !user.isActive || revoked || user.role !== payload.role) return null;
   const issuedMs = payload.iatMs ?? (payload.iat ?? 0) * 1000;
   if (user.passwordChangedAt && issuedMs < user.passwordChangedAt.getTime()) {
     return null;
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = Math.floor(checkedAt / 1000);
   const rememberMe = payload.rem !== false;
   const fullTtl = rememberMe ? SESSION_TTL_SECONDS : SESSION_SHORT_TTL_SECONDS;
   const remainingSec = payload.exp - nowSec;
@@ -164,6 +197,7 @@ export async function getSessionWithMeta(): Promise<{
       mustChangePassword: user.mustChangePassword,
     },
     payload,
+    checkedAt,
     needsRefresh,
   };
 }
@@ -176,11 +210,11 @@ export async function getSession(): Promise<SessionUser | null> {
 export async function setSessionCookie(
   userId: string,
   role: UserRole,
-  options: { rememberMe?: boolean; headers?: Headers } = {}
+  options: { rememberMe?: boolean; headers?: Headers; renewal?: SessionRenewal } = {}
 ) {
   const rememberMe = options.rememberMe !== false;
   const ttl = rememberMe ? SESSION_TTL_SECONDS : SESSION_SHORT_TTL_SECONDS;
-  const token = createSessionToken(userId, role, rememberMe);
+  const token = createSessionToken(userId, role, rememberMe, options.renewal);
   const cookieStore = await cookies();
   const fwdProto = options.headers?.get("x-forwarded-proto");
   const isSecure =
@@ -195,6 +229,21 @@ export async function setSessionCookie(
     path: "/",
     maxAge: ttl,
   });
+}
+
+export async function revokeSession(payload: SessionIdentity) {
+  const id = revokedSessionId(payload.jti);
+  const now = new Date();
+  // A renewal already in progress may extend this session for the full cookie lifetime.
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_SECONDS * 1000);
+  await prisma.$transaction([
+    prisma.revokedSession.deleteMany({ where: { expiresAt: { lte: now } } }),
+    prisma.revokedSession.upsert({
+      where: { id },
+      create: { id, expiresAt },
+      update: { expiresAt },
+    }),
+  ]);
 }
 
 export async function clearSessionCookie() {

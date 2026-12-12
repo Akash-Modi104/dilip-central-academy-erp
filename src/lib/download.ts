@@ -1874,24 +1874,26 @@ export async function downloadPayslipPdf(opts: {
  * Generates 6 cut-out Fee Demand Slips per A4 page (for stapling into student diaries).
  */
 export async function downloadFeeDemandSlipsPdf(opts: {
-  schoolName: string;
-  upiId?: string;
-  phone?: string;
+  school: { schoolName: string; address: string; phone: string; email: string } | null;
   asOfDate: string;
   slips: Array<{
     name: string;
     admissionNo: string;
     className: string;
     oldestDue: string;
-    totalDue: number;
-    d90?: number;
+    total: number;
   }>;
 }) {
   if (opts.slips.length === 0) return;
-  const [crest, sigs] = await Promise.all([getCrestAsset(), getSignatures()]);
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const { accountantSignature } = await getSignatures();
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
   const cardW = 91;
   const cardH = 87;
+  const textW = cardW - 8;
+  const schoolName = opts.school?.schoolName.trim() || "School";
+  const address = opts.school?.address.trim();
+  const phone = opts.school?.phone.trim();
+  const email = opts.school?.email.trim();
 
   opts.slips.forEach((s, idx) => {
     const pos = idx % 6;
@@ -1914,44 +1916,52 @@ export async function downloadFeeDemandSlipsPdf(opts: {
     doc.rect(x, y, cardW, 14, "F");
     doc.setFillColor(...GOLD_BRIGHT);
     doc.rect(x, y + 14, cardW, 0.9, "F");
-    drawCrestBadge(doc, crest, x + 2.5, y + 2, 10, true);
 
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8.5);
-    doc.text(opts.schoolName.toUpperCase(), x + 15, y + 6.2, { maxWidth: cardW - 17 });
+    doc.text(doc.splitTextToSize(schoolName.toUpperCase(), textW).slice(0, 2), x + 4, y + 5);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
     doc.setTextColor(...GOLD_TEXT);
-    doc.text("DIARY FEE DEMAND REMINDER SLIP", x + 15, y + 11.2);
+    doc.text("DIARY FEE DEMAND SLIP", x + 4, y + 12);
 
     doc.setTextColor(...SLATE_INK);
     doc.setFontSize(7.5);
     doc.setFont("helvetica", "bold");
-    doc.text(s.name, x + 4, y + 20.5, { maxWidth: cardW - 8 });
+    doc.text(doc.splitTextToSize(s.name, textW).slice(0, 2), x + 4, y + 19.5);
     doc.setFont("helvetica", "normal");
-    doc.text(`Adm: ${s.admissionNo}  |  Class: ${s.className}`, x + 4, y + 25.5);
-    doc.text(`As of: ${formatDate(opts.asOfDate)}  |  Oldest Due: ${formatDate(s.oldestDue)}`, x + 4, y + 30.5);
+    doc.text(doc.splitTextToSize(`Adm: ${s.admissionNo}  |  Class: ${s.className}`, textW).slice(0, 2), x + 4, y + 26.5);
+    doc.text(`As of: ${formatDate(opts.asOfDate)}  |  Oldest Due: ${formatDate(s.oldestDue)}`, x + 4, y + 33);
 
     doc.setFillColor(...ROSE_TINT);
     doc.setDrawColor(...BORDER_ROSE);
-    doc.roundedRect(x + 4, y + 34, cardW - 8, 12, 1.2, 1.2, "FD");
+    doc.roundedRect(x + 4, y + 36, textW, 12, 1.2, 1.2, "FD");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9.5);
     doc.setTextColor(...MAROON_DARK);
-    doc.text(`Total Pending: ${inrPdf(s.totalDue)}`, x + cardW / 2, y + 41.5, { align: "center" });
+    doc.text(`Total Pending: ${inrPdf(s.total)}`, x + cardW / 2, y + 43.5, { align: "center" });
 
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.9);
     doc.setTextColor(...SLATE_MUTED);
     doc.text(
-      `Dear Parent, kindly deposit the above pending school fee at the fee counter or via UPI (${opts.upiId || "dilipcentral@sbi"}) within 5 days to avoid late fine.`,
+      "Please pay the pending fee at the school fee counter.",
       x + 4,
-      y + 52,
-      { maxWidth: cardW - 8 }
+      y + 54,
+      { maxWidth: textW }
     );
-    doc.text(`Counter Helplines: ${opts.phone || "+91-7352164288"}`, x + 4, y + 73);
-    drawSignatureAboveLine(doc, sigs.accountantSignature, x + cardW - 18, y + 77.5, 24, 7.5);
+    doc.setFontSize(6.5);
+    const contactLines: string[] = address ? doc.splitTextToSize(address, textW).slice(0, 2) : [];
+    if (phone) contactLines.push(`Phone: ${phone}`);
+    if (email) contactLines.push(`Email: ${email}`);
+    contactLines.forEach((line, index) => {
+      doc.setFontSize(6.5);
+      const width = doc.getTextWidth(line);
+      if (width > textW) doc.setFontSize(6.5 * textW / width);
+      doc.text(line, x + 4, y + 59.5 + index * 2.8);
+    });
+    drawSignatureAboveLine(doc, accountantSignature, x + cardW - 18, y + 77.5, 24, 7.5);
     doc.setFont("helvetica", "bold");
     doc.setTextColor(...MAROON_DARK);
     doc.text("Accounts Office", x + cardW - 4, y + 81.5, { align: "right" });

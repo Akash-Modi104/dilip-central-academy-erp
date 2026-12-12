@@ -564,6 +564,14 @@ model AuditLog {
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 }
 
+// A server-side record for each individually signed-out session.
+model RevokedSession {
+  id        String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 model PasswordResetToken {
   id          String    @id @default(cuid())
   userId      String

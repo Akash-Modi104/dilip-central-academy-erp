@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The npm prebuild script runs the configured ESLint checks.
+  eslint: { ignoreDuringBuilds: true },
   async headers() {
     return [
       {

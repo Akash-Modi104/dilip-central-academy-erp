@@ -17,6 +17,7 @@ const dayEnd = (d: string) => new Date(`${d}T23:59:59.999${IST}`);
 const istDate = (dt: Date) => new Date(dt.getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 const isCash = (m: string) => m === "CASH";
 const BANK_MODES = new Set(["UPI", "BANK_TRANSFER", "NEFT", "CARD", "ONLINE", "CHEQUE", "DD"]);
+const demandSlipSchoolFields = { schoolName: true, address: true, phone: true, email: true } as const;
 
 /** Financial year (Apr–Mar) containing a date: returns [from, to] as YYYY-MM-DD */
 function fyRange(d: string): [string, string] {
@@ -155,10 +156,13 @@ export async function GET(request: NextRequest) {
     }
 
     if (view === "ageing") {
-      const invoices = await prisma.invoice.findMany({
-        where: { status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
-        include: { student: { include: { user: { select: { name: true } }, classroom: { select: { name: true } } } } },
-      });
+      const [school, invoices] = await Promise.all([
+        prisma.schoolConfig.findUnique({ where: { id: "default" }, select: demandSlipSchoolFields }),
+        prisma.invoice.findMany({
+          where: { status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } },
+          include: { student: { include: { user: { select: { name: true } }, classroom: { select: { name: true } } } } },
+        }),
+      ]);
       const rows = new Map<string, { studentId: string; name: string; admissionNo: string; className: string; phone: string | null; notDue: number; d0_30: number; d31_60: number; d61_90: number; d90: number; total: number; oldestDue: string }>();
       for (const inv of invoices) {
         const bal = r2(invoiceNetPayable(inv) - inv.paidAmount);
@@ -181,7 +185,7 @@ export async function GET(request: NextRequest) {
       const list = [...rows.values()].sort((a, b) => b.d90 - a.d90 || b.total - a.total);
       const sum = (k: "notDue" | "d0_30" | "d31_60" | "d61_90" | "d90" | "total") => r2(list.reduce((t, r) => t + r[k], 0));
       return jsonOk({
-        asOf: today, rows: list,
+        school, asOf: today, rows: list,
         totals: { notDue: sum("notDue"), d0_30: sum("d0_30"), d31_60: sum("d31_60"), d61_90: sum("d61_90"), d90: sum("d90"), total: sum("total") },
       });
     }
@@ -310,6 +314,7 @@ export async function GET(request: NextRequest) {
       const endMonth = to.slice(0, 7);
 
       const [
+        school,
         allInvoices,
         periodPayments,
         allExpenses,
@@ -322,6 +327,7 @@ export async function GET(request: NextRequest) {
         classrooms,
         cashNow,
       ] = await Promise.all([
+        prisma.schoolConfig.findUnique({ where: { id: "default" }, select: demandSlipSchoolFields }),
         prisma.invoice.findMany({
           where: { status: { not: "VOID" } },
           select: {
@@ -386,7 +392,7 @@ export async function GET(request: NextRequest) {
       let overdueCount = 0;
 
       const classAgg = new Map<string, { billed: number; collected: number; pending: number }>();
-      const defMap = new Map<string, { studentId: string; name: string; admissionNo: string; className: string; phone: string | null; overdue: number; total: number; d90: number }>();
+      const defMap = new Map<string, { studentId: string; name: string; admissionNo: string; className: string; phone: string | null; oldestDue: string; overdue: number; total: number; d90: number }>();
       const slabs = {
         notDue: { amount: 0, students: new Set<string>() },
         d0_30: { amount: 0, students: new Set<string>() },
@@ -440,6 +446,7 @@ export async function GET(request: NextRequest) {
             admissionNo: inv.student.admissionNo,
             className: cName,
             phone: inv.student.guardianPhone,
+            oldestDue: inv.dueDate,
             overdue: 0,
             total: 0,
             d90: 0,
@@ -447,6 +454,7 @@ export async function GET(request: NextRequest) {
           if (late > 0) dRow.overdue = r2(dRow.overdue + bal);
           if (late > 90) dRow.d90 = r2(dRow.d90 + bal);
           dRow.total = r2(dRow.total + bal);
+          if (inv.dueDate < dRow.oldestDue) dRow.oldestDue = inv.dueDate;
           defMap.set(inv.studentId, dRow);
         }
       }
@@ -554,6 +562,8 @@ export async function GET(request: NextRequest) {
       return jsonOk({
         from,
         to,
+        school,
+        asOf: today,
         kpis: {
           grossBilled,
           totalConcessions,

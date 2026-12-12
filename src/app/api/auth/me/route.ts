@@ -12,6 +12,7 @@ export async function GET(request: NextRequest) {
     await setSessionCookie(meta.user.id, meta.user.role, {
       rememberMe: meta.payload.rem !== false,
       headers: request.headers,
+      renewal: meta,
     });
   }
   return jsonNoStore({ user: meta.user, renewed: meta.needsRefresh });

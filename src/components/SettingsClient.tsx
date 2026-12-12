@@ -370,12 +370,16 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 type="button"
                 onClick={async () => {
                   if (!window.confirm("Sign out of all active browsers and devices right now?")) return;
-                  await fetch("/api/auth/logout", {
+                  const success = await fetch("/api/auth/logout", {
                     method: "POST",
                     credentials: "same-origin",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ allDevices: true }),
-                  }).catch(() => {});
+                  }).then((response) => response.ok).catch(() => false);
+                  if (!success) {
+                    window.alert("Could not sign out of all devices. Please try again.");
+                    return;
+                  }
                   window.location.assign("/login");
                 }}
                 className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"

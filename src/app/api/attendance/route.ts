@@ -5,9 +5,10 @@ import { recordAudit } from "@/lib/audit";
 import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
 import { todayISO } from "@/lib/format";
 import { isISODate } from "@/lib/money";
+import { ACADEMIC_READ_ROLES, teacherClassroomFilter } from "@/lib/classroom-access";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await requireSession(ACADEMIC_READ_ROLES);
   if (errorResponse) return errorResponse;
 
   try {
@@ -37,11 +38,15 @@ export async function GET(request: NextRequest) {
       return jsonOk({ mode: "history", records });
     }
 
+    const teacherScope = session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : undefined;
     const [classrooms, holiday] = await Promise.all([
-      prisma.classroom.findMany({ orderBy: { name: "asc" } }).then(sortByClassName),
+      prisma.classroom.findMany({ where: teacherScope, orderBy: { name: "asc" } }).then(sortByClassName),
       prisma.holiday.findUnique({ where: { date } }),
     ]);
 
+    if (teacherScope && classroomId && !classrooms.some((classroom) => classroom.id === classroomId)) {
+      return jsonError("You can only view attendance for classes you teach.", 403);
+    }
     const targetClassroomId = classroomId || classrooms[0]?.id || "";
     const [students, existing, allHistory] = targetClassroomId
       ? await Promise.all([
@@ -112,6 +117,13 @@ export async function POST(request: NextRequest) {
 
     if (!classroomId || entries.length === 0) {
       return jsonError("Classroom and attendance entries are required.", 400);
+    }
+    if (session.role === "TEACHER") {
+      const classroom = await prisma.classroom.findFirst({
+        where: { id: classroomId, AND: teacherClassroomFilter(session.teacherProfileId) },
+        select: { id: true },
+      });
+      if (!classroom) return jsonError("You can only mark attendance for classes you teach.", 403);
     }
     const VALID = ["PRESENT", "ABSENT", "LATE", "HALF_DAY", "EXCUSED"];
     if (!isISODate(date)) return jsonError("A valid YYYY-MM-DD date is required.", 400);

@@ -1,4 +1,10 @@
-const B = "http://127.0.0.1:3999";
+const base = new URL(process.env.BASE || "http://127.0.0.1:3999");
+if (base.hostname === "localhost") base.hostname = "127.0.0.1";
+if (base.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(base.hostname) ||
+    base.username || base.password || base.pathname !== "/" || base.search || base.hash || base.port === "0") {
+  throw new Error("BASE must be a loopback HTTP origin.");
+}
+const B = base.origin;
 const jars = {}; const out = [];
 const r2 = (n) => Math.round(n * 100) / 100;
 async function api(who, method, path, body) {
@@ -252,6 +258,8 @@ async function main() {
   fact(G, "Fees outstanding = dues ageing total", r2(fg.outstanding) === r2(ag.totals.total), `${fg.outstanding} vs ${ag.totals.total}`);
 
   for (const r of out) console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.area} | ${r.name}${r.pass ? "" : `  -> ${r.detail}`}`);
-  console.log(`\n${out.filter((r) => r.pass).length}/${out.length} passed`);
+  const passed = out.filter((r) => r.pass).length;
+  console.log(`\n${passed}/${out.length} passed`);
+  if (passed !== out.length) process.exitCode = 1;
 }
 main().catch((e) => { console.error("SCRIPT ERROR", e); process.exit(1); });

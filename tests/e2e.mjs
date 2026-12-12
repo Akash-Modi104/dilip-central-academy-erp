@@ -1,5 +1,11 @@
 // End-to-end checks for School ERP. Run against a freshly seeded server.
-const B = process.env.BASE || "http://127.0.0.1:3999";
+const base = new URL(process.env.BASE || "http://127.0.0.1:3999");
+if (base.hostname === "localhost") base.hostname = "127.0.0.1";
+if (base.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(base.hostname) ||
+    base.username || base.password || base.pathname !== "/" || base.search || base.hash || base.port === "0") {
+  throw new Error("BASE must be a loopback HTTP origin.");
+}
+const B = base.origin;
 const results = [];
 const jars = {};
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -16,7 +22,7 @@ async function api(who, method, path, body) {
   return { status: res.status, data };
 }
 const login = (who, email, pw = "password123") => api(who, "POST", "/api/auth/login", { email, password: pw });
-const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+const today = (days = 0) => new Date(Date.now() + 5.5 * 3600e3 + days * 864e5).toISOString().slice(0, 10);
 
 async function main() {
   // ---------- AUTH & ROLES ----------
@@ -265,7 +271,14 @@ async function main() {
     const gross = pf ? pf.baseSalary + pf.daAllowance + pf.hraAllowance : 0;
     ok("Payroll", "2 days LOP in Feb (28 days) deducted = gross/28 x 2", pf && r2(pf.lopDeduction) === r2((gross / 28) * 2), pf ? `${pf.lopDeduction} vs ${r2((gross / 28) * 2)}` : "no payslip");
   }
-  ok("Leave", "overlapping leave rejected", (await api("teacher", "POST", "/api/hr", { action: "request_leave", leaveType: "CL", startDate: "2026-12-13", endDate: "2026-12-14", reason: "dup" })).status === 409);
+  const firstLeave = await api("teacher", "POST", "/api/hr", {
+    action: "request_leave", leaveType: "CL", startDate: today(120), endDate: today(122), reason: "Overlap fixture",
+  });
+  const overlappingLeave = await api("teacher", "POST", "/api/hr", {
+    action: "request_leave", leaveType: "CL", startDate: today(121), endDate: today(123), reason: "Overlapping leave",
+  });
+  ok("Leave", "overlapping leave rejected", firstLeave.status === 201 && overlappingLeave.status === 409,
+    `first request ${firstLeave.status}, overlapping request ${overlappingLeave.status}`);
 
   // Admission full flow
   const app = await api("none", "POST", "/api/public/apply", { applicantName: "Kavya Kumari", email: "kavya.k@example.in", guardianPhone: "9835012345", dateOfBirth: "2019-06-01", gender: "Female", applyingGrade: "Class I", fatherName: "Ravi Kumar", category: "GENERAL" });
@@ -354,5 +367,6 @@ async function main() {
   const fails = results.filter((r) => !r.pass);
   for (const r of results) console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.area} | ${r.name}${r.pass ? "" : `  -> ${r.detail}`}`);
   console.log(`\n${results.length - fails.length}/${results.length} passed`);
+  if (fails.length) process.exitCode = 1;
 }
 main().catch((e) => { console.error("SCRIPT ERROR", e); process.exit(1); });

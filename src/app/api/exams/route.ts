@@ -4,15 +4,17 @@ import { recordAudit } from "@/lib/audit";
 import { sortByClassName } from "@/lib/validation";
 import { isISODate } from "@/lib/money";
 import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+import { ACADEMIC_READ_ROLES, teacherClassroomFilter } from "@/lib/classroom-access";
 
 export async function GET(request: NextRequest) {
-  const { session, errorResponse } = await requireSession();
+  const { session, errorResponse } = await requireSession(ACADEMIC_READ_ROLES);
   if (errorResponse) return errorResponse;
 
   try {
+    const teacherScope = session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : undefined;
     const [schoolConfig, classrooms, subjects] = await Promise.all([
       prisma.schoolConfig.findUnique({ where: { id: "default" } }),
-      prisma.classroom.findMany({ orderBy: { name: "asc" } }).then(sortByClassName),
+      prisma.classroom.findMany({ where: teacherScope, orderBy: { name: "asc" } }).then(sortByClassName),
       prisma.subject.findMany({ orderBy: { name: "asc" } }),
     ]);
 
@@ -102,17 +104,9 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // ADMIN or TEACHER — loaded in small pieces, never every student/grade at once
+    // Staff views load only the requested class, student or gradebook.
     const sp = request.nextUrl.searchParams;
-    let classScope: string[] | null = null;
-    if (session.role === "TEACHER") {
-      const tid = session.teacherProfileId ?? "__none__";
-      const mine = await prisma.classroom.findMany({
-        where: { OR: [{ classTeacherId: tid }, { classSubjects: { some: { teacherId: tid } } }] },
-        select: { id: true },
-      });
-      classScope = mine.map((c) => c.id);
-    }
+    const classScope = teacherScope ? classrooms.map((classroom) => classroom.id) : null;
     const inScope = (cid: string | null | undefined) => !classScope || (!!cid && classScope.includes(cid));
 
     const examId = sp.get("examId");
@@ -181,7 +175,7 @@ export async function GET(request: NextRequest) {
       schoolConfig,
       exams,
       grades: [],
-      classrooms: classScope ? classrooms.filter((c) => classScope!.includes(c.id)) : classrooms,
+      classrooms,
       subjects,
       students: [],
     });
@@ -209,9 +203,9 @@ export async function POST(request: NextRequest) {
       const existing = await prisma.exam.findUnique({ where: { id: examId } });
       if (!existing) return jsonError("Exam not found.", 404);
       if (session.role === "TEACHER") {
-        const tid = session.teacherProfileId ?? "__none__";
         const teaches = await prisma.classroom.findFirst({
-          where: { id: existing.classroomId, OR: [{ classTeacherId: tid }, { classSubjects: { some: { teacherId: tid } } }] },
+          where: { id: existing.classroomId, AND: teacherClassroomFilter(session.teacherProfileId) },
+          select: { id: true },
         });
         if (!teaches) return jsonError("You can only update exams for classes you teach.", 403);
       }
@@ -244,9 +238,9 @@ export async function POST(request: NextRequest) {
       return jsonError(`Passing marks must be between 0 and max marks (${maxMarks}).`, 400);
     }
     if (session.role === "TEACHER") {
-      const tid = session.teacherProfileId ?? "__none__";
       const teaches = await prisma.classroom.findFirst({
-        where: { id: classroomId, OR: [{ classTeacherId: tid }, { classSubjects: { some: { teacherId: tid } } }] },
+        where: { id: classroomId, AND: teacherClassroomFilter(session.teacherProfileId) },
+        select: { id: true },
       });
       if (!teaches) return jsonError("You can only schedule exams for classes you teach.", 403);
     }
@@ -293,9 +287,9 @@ export async function DELETE(request: NextRequest) {
     const existing = await prisma.exam.findUnique({ where: { id } });
     if (!existing) return jsonError("Exam not found.", 404);
     if (session.role === "TEACHER") {
-      const tid = session.teacherProfileId ?? "__none__";
       const teaches = await prisma.classroom.findFirst({
-        where: { id: existing.classroomId, OR: [{ classTeacherId: tid }, { classSubjects: { some: { teacherId: tid } } }] },
+        where: { id: existing.classroomId, AND: teacherClassroomFilter(session.teacherProfileId) },
+        select: { id: true },
       });
       if (!teaches) return jsonError("You can only delete exams for classes you teach.", 403);
     }

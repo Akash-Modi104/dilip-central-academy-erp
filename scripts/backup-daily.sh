@@ -1,109 +1,116 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
-# Dilip Central Academy — Automated Nightly Online Backup
-APP_DIR="/opt/school-erp"
-DB_FILE="/opt/school-erp/prisma/dev.db"
-BACKUP_ROOT="/var/backups/school-erp"
-DAILY_DIR="$BACKUP_ROOT/daily"
-WEEKLY_DIR="$BACKUP_ROOT/weekly"
-MONTHLY_DIR="$BACKUP_ROOT/monthly"
+script_dir="$(cd "$(dirname "$0")" && pwd -P)"
+source "$script_dir/sqlite-backup.sh"
 
-mkdir -p "$DAILY_DIR" "$WEEKLY_DIR" "$MONTHLY_DIR"
-chmod 700 "$BACKUP_ROOT" "$DAILY_DIR" "$WEEKLY_DIR" "$MONTHLY_DIR"
+fail() { echo "School ERP backup: $*" >&2; exit 1; }
 
-STAMP="$(date -u +%Y-%m-%d_%H%M%S)"
-TMP_DB="$BACKUP_ROOT/tmp-${STAMP}.sqlite"
-OUT_DB="$DAILY_DIR/school-erp-${STAMP}.sqlite"
-OUT_GZ="${OUT_DB}.gz"
+# Prisma resolves the legacy ./dev.db URL inside the stock checkout's prisma directory.
+case "${DATABASE_URL:-}" in
+  file:/*) db_file="${DATABASE_URL#file:}" ;;
+  file:./dev.db) db_file="/opt/school-erp/prisma/dev.db" ;;
+  *) fail "Set DATABASE_URL to the service's SQLite file URL in the backup job environment." ;;
+esac
+db_file="${db_file%%\?*}"
+backup_root="${BACKUP_DIR:-/var/backups/school-erp}"
+[[ "$backup_root" =~ ^/[a-zA-Z0-9/._-]+$ ]] || fail "Set BACKUP_DIR to an absolute directory path."
+[[ -f "$db_file" ]] || fail "The configured SQLite database does not exist."
+for command in sqlite3 gzip sha256sum flock; do
+  command -v "$command" >/dev/null || fail "Install $command before running the backup."
+done
 
-cleanup() {
-  rm -f "$TMP_DB" "$OUT_DB"
-}
-trap cleanup EXIT
+mkdir -p -- "$backup_root"/{daily,weekly,monthly}
+exec 9>"$backup_root/.nightly.lock"
+flock -n 9 || fail "A nightly backup is already running."
 
-if command -v sqlite3 >/dev/null 2>&1; then
-  sqlite3 "$DB_FILE" ".backup '$TMP_DB'"
-  CHECK="$(sqlite3 "$TMP_DB" "PRAGMA integrity_check;")"
-  if [ "$CHECK" != "ok" ]; then
-    echo "ERROR: SQLite integrity_check failed: $CHECK" >&2
-    exit 1
+staging="$(mktemp -d "$backup_root/.snapshot.XXXXXXXX")"
+trap 'rm -rf -- "$staging"' EXIT
+stamp="$(date -u +%Y-%m-%d_%H%M%S)"
+archive="school-erp-nightly-$stamp-${staging##*.}.sqlite.gz"
+sqlite_backup "$db_file" "$staging/snapshot.sqlite" || fail "Unable to create a verified SQLite snapshot."
+gzip -9 -c "$staging/snapshot.sqlite" > "$staging/$archive"
+(cd "$staging" && sha256sum "$archive" > "$archive.sha256")
+
+# Publish completed files and leave earlier archives intact.
+mv -- "$staging/$archive.sha256" "$staging/$archive" "$backup_root/daily/"
+tiers=(daily)
+if [[ "$(date -u +%u)" == 7 ]]; then tiers+=(weekly); fi
+if [[ "$(date -u +%d)" == 01 ]]; then tiers+=(monthly); fi
+for tier in "${tiers[@]:1}"; do
+  cp -- "$backup_root/daily/$archive" "$backup_root/daily/$archive.sha256" "$backup_root/$tier/"
+done
+
+echo "School ERP backup: verified local SQLite snapshot saved."
+
+# Keep the prior nightly structured export wherever its Node toolchain is available.
+# Both artifacts now describe the same verified database point in time.
+node_bin="${BACKUP_NODE_BIN:-/opt/node22/bin/node}"
+if [[ -x "$node_bin" ]]; then
+  export_archive="school-erp-snapshot-nightly-${archive#school-erp-nightly-}"
+  export_archive="${export_archive%.sqlite.gz}.json.gz"
+  if ! "$node_bin" "$script_dir/export-backup-data.mjs" "$staging/snapshot.sqlite" "$staging/$export_archive"; then
+    fail "Local SQLite snapshot retained. The nightly structured export failed."
   fi
-else
-  cp "$DB_FILE" "$TMP_DB"
+  (cd "$staging" && sha256sum "$export_archive" > "$export_archive.sha256")
+  mv -- "$staging/$export_archive.sha256" "$staging/$export_archive" "$backup_root/daily/"
+fi
+rm -- "$staging/snapshot.sqlite"
+if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
+  command -v age >/dev/null || fail "Local snapshot retained. Install age before enabling off-site uploads."
+  command -v rclone >/dev/null || fail "Local snapshot retained. Install rclone before enabling off-site uploads."
+  [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]] || fail "Local snapshot retained. Configure the public age recipient for off-site uploads."
+
+  [[ "$BACKUP_RCLONE_REMOTE" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*: ]] ||
+    fail "Local snapshot retained. Set BACKUP_RCLONE_REMOTE to a named rclone remote."
+  target_id="$(printf '%s\0%s' "$BACKUP_RCLONE_REMOTE" "$BACKUP_AGE_RECIPIENT" | sha256sum | cut -c1-16)"
+
+  # Keep the same ciphertext for retries, including after a partial transfer.
+  # Names distinguish different encryption recipients and destinations.
+  for tier in daily weekly monthly; do
+    mkdir -p -- "$staging/upload/$tier"
+    for local_archive in "$backup_root/$tier"/school-erp-nightly-*.sqlite.gz \
+                         "$backup_root/$tier"/school-erp-snapshot-nightly-*.json.gz; do
+      [[ -f "$local_archive" ]] || continue
+      [[ ! -f "$local_archive.$target_id.offsite-ok" ]] || continue
+      pending="$local_archive.$target_id.age.pending"
+      if [[ ! -f "$pending" ]]; then
+        (cd "$backup_root/$tier" && sha256sum --status -c "${local_archive##*/}.sha256") ||
+          fail "Local snapshot retained. An archive failed checksum verification before upload."
+        age --recipient "$BACKUP_AGE_RECIPIENT" --output "$staging/new.age" "$local_archive" ||
+          fail "Local snapshot retained. Off-site encryption failed."
+        mv -- "$staging/new.age" "$pending"
+      fi
+      ln -- "$pending" "$staging/upload/$tier/${local_archive##*/}.$target_id.age"
+    done
+  done
+
+  if ! rclone copy "$staging/upload" "$BACKUP_RCLONE_REMOTE" --immutable --retries 3 --transfers 2; then
+    fail "Local snapshot retained. Encrypted off-site upload failed and will be retried."
+  fi
+  for tier in daily weekly monthly; do
+    for encrypted in "$staging/upload/$tier"/*.age; do
+      [[ -f "$encrypted" ]] || continue
+      archive_name="${encrypted##*/}"
+      touch -- "$backup_root/$tier/${archive_name%.age}.offsite-ok"
+      rm -- "$backup_root/$tier/$archive_name.pending"
+    done
+  done
+  echo "School ERP backup: encrypted off-site copy complete."
 fi
 
-gzip -9 -c "$TMP_DB" > "$OUT_GZ"
-chmod 600 "$OUT_GZ"
-sha256sum "$OUT_GZ" > "${OUT_GZ}.sha256"
-chmod 600 "${OUT_GZ}.sha256"
-
-# Generate companion CSV+JSON ZIP via local app helper (uses node22 directly on Prisma)
-if [ -x /opt/node22/bin/node ]; then
-  (
-    cd "$APP_DIR"
-    set -a && . /etc/school-erp.env && set +a
-    /opt/node22/bin/node -e '
-      const fs = require("fs");
-      const zlib = require("zlib");
-      const crypto = require("crypto");
-      const { PrismaClient } = require("@prisma/client");
-      const prisma = new PrismaClient();
-      (async () => {
-        const tables = await Promise.all([
-          prisma.schoolConfig.findUnique({ where: { id: "default" } }),
-          prisma.studentProfile.findMany({ include: { user: { select: { name: true, email: true } }, classroom: true, transportRoute: true } }),
-          prisma.invoice.findMany({ include: { items: true } }),
-          prisma.payment.findMany(),
-          prisma.expenseRecord.findMany(),
-          prisma.attendance.findMany(),
-          prisma.grade.findMany(),
-          prisma.teacherProfile.findMany({ include: { user: { select: { name: true, email: true } } } }),
-          prisma.payrollRecord.findMany(),
-          prisma.auditLog.findMany({ orderBy: { createdAt: "desc" } }),
-        ]);
-        const payload = JSON.stringify({
-          exportedAt: new Date().toISOString(),
-          schoolConfig: tables[0],
-          students: tables[1],
-          invoices: tables[2],
-          payments: tables[3],
-          expenses: tables[4],
-          attendance: tables[5],
-          grades: tables[6],
-          teachers: tables[7],
-          payroll: tables[8],
-          auditLogs: tables[9],
-        });
-        const outJsonGz = "'"$DAILY_DIR"'/school-erp-snapshot-'"$STAMP"'.json.gz";
-        const gz = zlib.gzipSync(Buffer.from(payload, "utf8"), { level: 9 });
-        fs.writeFileSync(outJsonGz, gz, { mode: 0o600 });
-        const sum = crypto.createHash("sha256").update(gz).digest("hex");
-        fs.writeFileSync(outJsonGz + ".sha256", sum + "  school-erp-snapshot-'"$STAMP"'.json.gz\n", { mode: 0o600 });
-        await prisma.$disconnect();
-      })();
-    '
-  ) || true
-fi
-
-# Weekly copy on Sunday (day 7) & Monthly on 1st
-if [ "$(date -u +%u)" = "7" ]; then
-  cp "$OUT_GZ" "$WEEKLY_DIR/"
-  cp "${OUT_GZ}.sha256" "$WEEKLY_DIR/"
-fi
-if [ "$(date -u +%d)" = "01" ]; then
-  cp "$OUT_GZ" "$MONTHLY_DIR/"
-  cp "${OUT_GZ}.sha256" "$MONTHLY_DIR/"
-fi
-
-# Retention pruning: 14 days daily backups, 8 weekly, 12 monthly
-find "$DAILY_DIR" -type f -mtime +14 -delete || true
-ls -1t "$WEEKLY_DIR"/*.sqlite.gz 2>/dev/null | tail -n +9 | xargs -r rm -f || true
-ls -1t "$MONTHLY_DIR"/*.sqlite.gz 2>/dev/null | tail -n +13 | xargs -r rm -f || true
-
-# Optional Off-Site Cloud Sync (e.g. BACKUP_RCLONE_REMOTE="gdrive:DilipCentralAcademy_Backups")
-if [ -n "${BACKUP_RCLONE_REMOTE:-}" ] && command -v rclone >/dev/null 2>&1; then
-  rclone copy "$BACKUP_ROOT" "$BACKUP_RCLONE_REMOTE" --transfers 2 --quiet || true
-fi
-
-echo "Backup succeeded: $OUT_GZ ($(du -h "$OUT_GZ" | cut -f1))"
+# Apply retention only to archives produced by this job. Legacy and manual archives
+# are retained for the operator, and a failed off-site run exits before pruning.
+retain_archives() {
+  local directory="$1" keep="$2" prefix="$3" suffix="$4" index path
+  local archives=("$directory/$prefix"*."$suffix")
+  for ((index=0; index < ${#archives[@]} - keep; index++)); do
+    path="${archives[$index]}"
+    rm -f -- "$path" "$path.sha256" "$path".*.offsite-ok "$path".*.age.pending
+  done
+}
+retain_archives "$backup_root/daily" 14 school-erp-nightly- sqlite.gz
+retain_archives "$backup_root/daily" 14 school-erp-snapshot-nightly- json.gz
+retain_archives "$backup_root/weekly" 8 school-erp-nightly- sqlite.gz
+retain_archives "$backup_root/monthly" 12 school-erp-nightly- sqlite.gz

@@ -1,6 +1,10 @@
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../src/lib/password";
 
+if (process.env.NODE_ENV === "production") {
+  throw new Error("Demo seeding is disabled in production. Use a disposable development database.");
+}
+
 const prisma = new PrismaClient();
 
 function daysAgoISO(days: number): string {

@@ -4,9 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "npm run lint",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint --quiet src prisma tests",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma db push --force-reset && tsx prisma/seed.ts"
@@ -18,7 +19,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "^0.487.0",
     "next": "^15.3.0",
-    "nodemailer": "^6.10.1",
+    "nodemailer": "^10.6.6",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
@@ -28,6 +29,8 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@typescript-eslint/parser": "^8.75.0",
+    "eslint": "^9.39.5",
     "prisma": "^6.6.0",
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.3",
@@ -35,5 +38,14 @@
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.34"
+    },
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.2",
+      "effect": "3.22.6"
+    }
   }
 }

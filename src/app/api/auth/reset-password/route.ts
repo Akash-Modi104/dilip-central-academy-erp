@@ -12,7 +12,7 @@ async function findValidToken(token: string) {
     where: { tokenHash: sha256(token) },
     include: { user: { select: { id: true, email: true, name: true, isActive: true } } },
   });
-  if (!rec || rec.usedAt || rec.expiresAt < new Date() || !rec.user.isActive) return null;
+  if (!rec || rec.usedAt || rec.expiresAt <= new Date() || !rec.user.isActive) return null;
   return rec;
 }
 
@@ -44,22 +44,33 @@ export async function POST(request: NextRequest) {
     const policy = passwordPolicyError(newPassword, rec.user.email);
     if (policy) return jsonError(policy, 400);
 
-    await prisma.$transaction([
-      prisma.user.update({
+    const passwordHash = hashPassword(newPassword);
+    const applied = await prisma.$transaction(async (tx) => {
+      const now = new Date();
+      // Claim the link before updating the password so simultaneous uses can only have one winner.
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { id: rec.id, usedAt: null, expiresAt: { gt: now }, user: { isActive: true } },
+        data: { usedAt: now },
+      });
+      if (claimed.count !== 1) return false;
+
+      await tx.user.update({
         where: { id: rec.userId },
         data: {
-          passwordHash: hashPassword(newPassword),
+          passwordHash,
           mustChangePassword: false,
-          passwordChangedAt: new Date(), // signs out every existing session
+          passwordChangedAt: now,
           failedLoginCount: 0,
           lockedUntil: null,
         },
-      }),
-      prisma.passwordResetToken.updateMany({
+      });
+      await tx.passwordResetToken.updateMany({
         where: { userId: rec.userId, usedAt: null },
-        data: { usedAt: new Date() },
-      }),
-    ]);
+        data: { usedAt: now },
+      });
+      return true;
+    });
+    if (!applied) return jsonError("This reset link is invalid or has expired. Ask for a new one.", 400);
     await recordAudit(null, "PASSWORD_RESET_COMPLETED", "User", rec.userId, `Password reset via ${rec.purpose === "ADMIN_RESET" ? "admin-issued" : "emailed"} link for ${rec.user.email}.`);
     return jsonOk({ ok: true });
   } catch (err) {
