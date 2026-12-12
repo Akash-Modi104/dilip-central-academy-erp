@@ -645,7 +645,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         {/* Principal, Accountant & Admin: Authorized Digital Signatures */}
         {(user.role === "ADMIN" || user.role === "PRINCIPAL" || user.role === "ACCOUNTANT") && (
-          <div className="rounded-xl border border-rose-200/80 bg-white p-5 shadow-xs lg:col-span-2">
+          <div data-tour="settings-signatures" className="rounded-xl border border-rose-200/80 bg-white p-5 shadow-xs lg:col-span-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -952,7 +952,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         {/* Admin: Daily Data Export & Automated Backups */}
         {user.role === "ADMIN" && (
-          <div className="rounded-xl border border-indigo-200 bg-white p-5 shadow-xs lg:col-span-2">
+          <div data-tour="settings-backups" className="rounded-xl border border-indigo-200 bg-white p-5 shadow-xs lg:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">

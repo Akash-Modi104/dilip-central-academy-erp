@@ -1023,7 +1023,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
       title="Fees"
       subtitle="Collect fees, invoices, fee structures and reminders"
       actions={
-        <div className="no-print flex flex-wrap items-center gap-2">
+        <div data-tour="fees-actions" className="no-print flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowReminderBox(true)}

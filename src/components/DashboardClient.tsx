@@ -233,7 +233,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
       ) : (
         <div className="space-y-6">
           {/* Clean Role-Specific Visual Header */}
-          <div className="animate-fade-in-up overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <div data-tour="dash-hero" className="animate-fade-in-up overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
             <div className="grid items-center gap-4 p-5 sm:p-6 md:grid-cols-3">
               <div className="md:col-span-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700">
@@ -274,7 +274,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
 
           {/* OWNER / ADMIN — 6 clean clickable KPI cards */}
           {data.role === "ADMIN" && (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div data-tour="dash-kpis" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <StatCard
                 label="Active Students"
                 value={data.stats.totalStudents}

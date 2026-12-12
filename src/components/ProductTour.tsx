@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  ArrowRight,
   ChevronLeft,
   ChevronRight,
   Compass,
   Languages,
+  MapPin,
   Sparkles,
   X,
 } from "lucide-react";
@@ -15,320 +16,353 @@ import type { SessionUser, UserRole } from "@/lib/auth";
 
 export interface TourStep {
   id: string;
+  route?: string; // if provided, navigating to this step auto-opens that route
   target: string; // matches [data-tour="..."]
+  fallbackTarget?: string;
   title: string;
   description: string;
   hindi: string;
-  href?: string;
   isSidebarNav?: boolean;
 }
 
-const COMMON_INTRO: TourStep = {
+const WELCOME_STEP: TourStep = {
   id: "welcome",
   target: "page-header",
   title: "Welcome to Dilip Central Academy ERP",
   description:
-    "Let's take a quick 1-minute guided tour of your role's daily workspace. Click Next to highlight each tool step-by-step.",
+    "Follow this quick guided tour across your role's key screens. Each step highlights the exact button or workspace on screen.",
   hindi:
-    "दिलीप सेंट्रल एकेडमी ERP में आपका स्वागत है! आइए 1 मिनट में आपके काम के सभी बटन और स्क्रीन देखते हैं।",
+    "दिलीप सेंट्रल एकेडमी ERP में आपका स्वागत है! आइए आपके रोल की मुख्य स्क्रीन और बटन एक-एक करके देखते हैं।",
+};
+
+const LOGOUT_STEP: TourStep = {
+  id: "logout",
+  target: "header-logout",
+  title: "Safe Sign Out & Replay Tour Anytime",
+  description:
+    "Always click Logout when stepping away from a shared counter computer. Click the Tour button in the header anytime to replay this walkthrough.",
+  hindi:
+    "साझा कंप्यूटर से उठते समय Logout ज़रूर दबाएं। ऊपर दिए 'Tour' बटन से आप यह टूर कभी भी दोबारा चला सकते हैं!",
 };
 
 const ROLE_TOUR_STEPS: Partial<Record<UserRole, TourStep[]>> = {
   ADMIN: [
-    COMMON_INTRO,
+    WELCOME_STEP,
     {
-      id: "dash",
-      target: "nav-/",
-      isSidebarNav: true,
-      href: "/",
-      title: "Owner Dashboard & Live KPIs",
+      id: "dash-hero",
+      route: "/",
+      target: "dash-hero",
+      fallbackTarget: "page-header",
+      title: "1. Owner Command Center",
       description:
-        "Track student strength, today's fee counter, overdue invoices, expenses, and campus circulars from one home screen.",
+        "See your school name, UDISE code, academic session, and quick shortcuts tailored exclusively for Owner / Admin.",
       hindi:
-        "यहाँ एक ही स्क्रीन पर कुल छात्र, आज की फीस वसूली, बकाया और खर्च का पूरा हिसाब दिखता है।",
+        "यहाँ आपका स्कूल नाम, UDISE कोड, सत्र और एडमिन के त्वरित शॉर्टकट दिखते हैं।",
+    },
+    {
+      id: "dash-kpis",
+      route: "/",
+      target: "dash-kpis",
+      fallbackTarget: "dash-hero",
+      title: "2. Live Clickable KPI Cards",
+      description:
+        "Every financial and attendance KPI card is clickable — tap Fees Collected, Overdue, or Today Attendance to jump straight to that screen.",
+      hindi:
+        "हर कार्ड पर क्लिक किया जा सकता है — आज की वसूली, बकाया या हाजिरी देखने के लिए सीधे कार्ड पर टैप करें।",
     },
     {
       id: "students",
-      target: "nav-/students",
-      isSidebarNav: true,
-      href: "/students",
-      title: "Student Registry (UDISE+, Photo, RTE/Sibling)",
+      route: "/students",
+      target: "students-toolbar",
+      fallbackTarget: "page-header",
+      title: "3. 700+ Students & UDISE+ Registry",
       description:
-        "Search any of 700+ students, edit guardian/SOS details, upload photos, or download CSV/ID lists.",
+        "Export CSV/PDF registers, generate Student ID cards, edit guardian SOS contacts, upload photos, or add a new student from this toolbar.",
       hindi:
-        "यहाँ से किसी भी छात्र की जानकारी, फोटो, मोबाइल नंबर और RTE/भाई-बहन छूट बदलें या लिस्ट डाउनलोड करें।",
+        "यहाँ से छात्र लिस्ट CSV/PDF डाउनलोड करें, ID कार्ड बनाएं, फोटो जोड़ें या नया छात्र दर्ज करें।",
     },
     {
       id: "fees",
-      target: "nav-/fees",
-      isSidebarNav: true,
-      href: "/fees",
-      title: "Fee Counter, Multi-Month & 1-Click WhatsApp",
+      route: "/fees",
+      target: "fees-actions",
+      fallbackTarget: "page-header",
+      title: "4. Fee Counter, Multi-Month & 1-Click WhatsApp",
       description:
-        "Collect single or multi-month tuition + bus fees, print POS/A4 dual receipts, issue credit notes, and send 1-click WhatsApp reminders.",
+        "Prepare 1-click WhatsApp fee reminders, collect Annual/Session fees, run monthly class billing (+Bus), or issue individual invoices right here.",
       hindi:
-        "यहाँ से 1 या कई महीनों की फीस जमा करें, थर्मल/A4 रसीद निकालें और एक क्लिक में व्हाट्सएप रिमाइंडर भेजें।",
+        "यहाँ से एक क्लिक में व्हाट्सएप रिमाइंडर भेजें, सालाना/मासिक फीस (बस सहित) बनाएं और POS/A4 रसीद काटें।",
     },
     {
       id: "accounts",
-      target: "nav-/accounts",
-      isSidebarNav: true,
-      href: "/accounts",
-      title: "Accounts, Bank Deposits & Tally XML",
+      route: "/accounts",
+      target: "accounts-tabs",
+      fallbackTarget: "page-header",
+      title: "5. Analytics, Day Book, Deposits & Tally XML",
       description:
-        "Check cash vs UPI daybooks, approve accountant concessions above your threshold, reconcile bank deposits, and export TallyPrime XML.",
+        "Switch tabs to inspect Cash vs UPI visual KPIs, daily Day Book reconciliation, Dues Ageing, Concession Approvals, Bank Slips, and TallyPrime XML.",
       hindi:
-        "यहाँ कैश/बैंक डे-बुक, छूट की मंजूरी, बैंक जमा पर्ची और टैली (Tally) रिपोर्ट देखें।",
+        "इन टैब्स से कैश/UPI ग्राफ, शाम की डे-बुक मिलान, बैंक जमा पर्ची, छूट की मंजूरी और टैली XML देखें।",
     },
     {
       id: "audit",
-      target: "nav-/audit",
-      isSidebarNav: true,
-      href: "/audit",
-      title: "Dedicated Audit & Security Logs",
+      route: "/audit",
+      target: "audit-filters",
+      fallbackTarget: "page-header",
+      title: "6. Dedicated Security & Audit Trail",
       description:
-        "Review every sensitive login, receipt, credit note, certificate, signature, and backup event with Admin-level transparency.",
+        "Search or filter every login, receipt edit, credit note, certificate, digital signature, and backup event — separated cleanly from School Settings.",
       hindi:
-        "यहाँ हर लॉगिन, रसीद बदलाव, बैकअप और सुरक्षा गतिविधि का पक्का रिकॉर्ड (Audit Log) सुरक्षित रहता है।",
+        "हर लॉगिन, रसीद बदलाव, सर्टिफिकेट और बैकअप का पूरा ऑडिट रिकॉर्ड अलग से यहाँ खोजें और PDF निकालें।",
     },
     {
-      id: "settings",
-      target: "nav-/settings",
-      isSidebarNav: true,
-      href: "/settings",
-      title: "School Rules, Staff Control & Backups",
+      id: "settings-sig",
+      route: "/settings",
+      target: "settings-signatures",
+      fallbackTarget: "page-header",
+      title: "7. Own-Account Digital Signatures",
       description:
-        "Configure UDISE+ & affiliation, fee limits, staff passwords/lockouts, and download verified SQLite + ZIP backups.",
+        "Each officer signs from their own login for strict audit safety; Owner / Admin can inspect status and Revoke outdated signatures here.",
       hindi:
-        "यहाँ स्कूल का नाम, जुर्माना नियम, स्टाफ आईडी-पासवर्ड और डेली डेटा बैकअप सेट करें।",
+        "सुरक्षा के लिए प्रिंसिपल और अकाउंटेंट अपने ही लॉगिन से हस्ताक्षर करते हैं — एडमिन यहाँ से पुराने हस्ताक्षर हटा सकते हैं।",
+    },
+    {
+      id: "settings-bak",
+      route: "/settings",
+      target: "settings-backups",
+      fallbackTarget: "page-header",
+      title: "8. Automated Backups & Zero-Data-Loss Vault",
+      description:
+        "Download full 15-file ZIP exports or verified SQLite snapshots, trigger instant server backups, or email an off-server copy.",
+      hindi:
+        "यहाँ से एक क्लिक में पूरे डेटा का ZIP बैकअप या वेरिफाइड डेटाबेस कॉपी डाउनलोड और ईमेल करें।",
     },
     {
       id: "guide",
-      target: "header-guide",
-      href: "/guide",
-      title: "Step-by-Step Illustrated User Guide",
+      route: "/guide",
+      target: "page-header",
+      title: "9. Full Step-by-Step Illustrated Manual",
       description:
-        "Anytime you get stuck, open the Guide for screenshots, Hindi tips, Word Meanings, and button-by-button help.",
+        "Explore role-specific guides with real screenshots, Word Meanings glossary, A-to-Z button dictionaries, and सरल हिंदी help.",
       hindi:
-        "कभी भी मदद चाहिए तो यहाँ क्लिक करें — हर स्क्रीन के फोटो और हिंदी समझ के साथ पूरी गाइड मिलेगी।",
+        "स्क्रीनशॉट, शब्दकोश और हर बटन के सरल हिंदी विवरण के लिए कभी भी यह गाइड खोलें।",
     },
   ],
   PRINCIPAL: [
-    COMMON_INTRO,
+    WELCOME_STEP,
     {
-      id: "dash",
-      target: "nav-/",
-      isSidebarNav: true,
-      href: "/",
-      title: "Principal Academic Overview",
+      id: "dash-hero",
+      route: "/",
+      target: "dash-hero",
+      fallbackTarget: "page-header",
+      title: "1. Principal Academic Overview",
       description:
-        "Monitor classroom capacities, daily attendance progress, upcoming exams, and faculty announcements (strictly non-financial view).",
+        "Track student strength, classroom capacities, attendance, and upcoming exams — with financial accounts strictly separated.",
       hindi:
-        "यहाँ हर क्लास की क्षमता, आज की हाजिरी और आने वाली परीक्षाओं की जानकारी देखें।",
+        "यहाँ स्कूल की कक्षा क्षमता, आज की हाजिरी और परीक्षाओं की पूरी जानकारी देखें (वित्तीय हिस्से से अलग)।",
     },
     {
       id: "students",
-      target: "nav-/students",
-      isSidebarNav: true,
-      href: "/students",
-      title: "Student Profiles & Academic Records",
+      route: "/students",
+      target: "students-toolbar",
+      fallbackTarget: "page-header",
+      title: "2. Student Profiles & UDISE+ Records",
       description:
-        "Update student house, medical notes, emergency SOS, UDISE+ PEN, and enrollment records across classes.",
+        "Search 700+ students, export UDISE+ registers & ID cards, and update student house, emergency SOS, or medical notes.",
       hindi:
-        "यहाँ से छात्र की प्रोफाइल, हाउस, इमरजेंसी नंबर और UDISE+ जानकारी अपडेट करें।",
+        "छात्र प्रोफाइल खोजें, UDISE रजिस्टर/ID कार्ड निकालें और हाउस व इमरजेंसी नंबर अपडेट करें।",
     },
     {
       id: "admissions",
+      route: "/admissions",
       target: "nav-/admissions",
       isSidebarNav: true,
-      href: "/admissions",
-      title: "Admissions & Entrance Tests",
+      title: "3. Online Enquiries & Entrance Pipeline",
       description:
-        "Review online enquiries from /apply, schedule entrance tests, enter marks, and enroll approved students.",
+        "Schedule entrance tests, enter entrance scores, and convert approved /apply candidates straight into enrolled students.",
       hindi:
-        "नए एडमिशन फॉर्म देखें, टेस्ट की तारीख और नंबर डालें और छात्र को क्लास में दाखिला दें।",
+        "नए एडमिशन फॉर्म की जांच करें, टेस्ट शेड्यूल करें और चयनित बच्चों को कक्षा में दाखिला दें।",
     },
     {
       id: "exams",
+      route: "/exams",
       target: "nav-/exams",
       isSidebarNav: true,
-      href: "/exams",
-      title: "Exams, Marks & Batch TR/Marksheets",
+      title: "4. Exams, Grace Moderation & Batch TR",
       description:
-        "Create exam schedules, review marks with grace moderation, and download class-wise TR & JAC/CBSE report cards.",
+        "Schedule exams, review marks with grace adjustment, and generate class-wide TR & JAC/CBSE report cards in one PDF.",
       hindi:
-        "परीक्षा बनाएं, नंबर जांचें और एक साथ पूरी क्लास के रिपोर्ट कार्ड (Marksheet/TR) डाउनलोड करें।",
+        "परीक्षा शेड्यूल करें, नंबर जांचें और एक क्लिक में पूरी कक्षा के रिपोर्ट कार्ड (Marksheet/TR) निकालें।",
     },
     {
       id: "certificates",
+      route: "/certificates",
       target: "nav-/certificates",
       isSidebarNav: true,
-      href: "/certificates",
-      title: "TC, Bonafide & Character Certificates",
+      title: "5. Transfer, Bonafide & Character Certificates",
       description:
-        "Issue signed Transfer & Character certificates with automatic pending-dues protection.",
+        "Issue signed Transfer Certificates (with automatic pending-dues guard), Bonafide, and Character certificates.",
       hindi:
-        "यहाँ से ट्रांसफर सर्टिफिकेट (TC), बोनाफाइड और चरित्र प्रमाण पत्र जारी करें।",
+        "यहाँ से TC (बकाया जांच के साथ), बोनाफाइड और चरित्र प्रमाण पत्र जारी करें।",
     },
     {
       id: "audit",
-      target: "nav-/audit",
-      isSidebarNav: true,
-      href: "/audit",
-      title: "Academic & Security Audit Logs",
+      route: "/audit",
+      target: "audit-filters",
+      fallbackTarget: "page-header",
+      title: "6. Academic & Security Audit Logs",
       description:
-        "Inspect student, attendance, exam, and login logs separately from School Settings.",
+        "Review admissions, attendance, exam, and sign-in logs separately from School Settings (financial logs stay hidden).",
       hindi:
-        "यहाँ केवल शैक्षणिक और लॉगिन सुरक्षा से जुड़े ऑडिट लॉग देख सकते हैं।",
+        "यहाँ केवल शैक्षणिक और लॉगिन ऑडिट रिकॉर्ड अलग से देख सकते हैं।",
     },
     {
-      id: "settings",
-      target: "nav-/settings",
-      isSidebarNav: true,
-      href: "/settings",
-      title: "Your Principal Digital Signature",
+      id: "settings-sig",
+      route: "/settings",
+      target: "settings-signatures",
+      fallbackTarget: "page-header",
+      title: "7. Your Principal Digital Signature",
       description:
-        "Draw and save your own Principal Digital Signature (strictly own-account) to sign report cards and TCs automatically.",
+        "Draw and save your own Principal Digital Signature here — it prints automatically on Report Cards, Admit Cards, TCs, and ID Cards.",
       hindi:
-        "यहाँ अपना खुद का डिजिटल हस्ताक्षर (Signature) बनाएं, जो रिपोर्ट कार्ड और TC पर छपेगा।",
+        "यहाँ अपना डिजिटल हस्ताक्षर बनाएं और सेव करें — यह रिपोर्ट कार्ड, एडमिट कार्ड और TC पर अपने आप छपेगा।",
     },
   ],
   ACCOUNTANT: [
-    COMMON_INTRO,
+    WELCOME_STEP,
     {
       id: "fees",
-      target: "nav-/fees",
-      isSidebarNav: true,
-      href: "/fees",
-      title: "Daily Fee Counter & Multi-Month Billing",
+      route: "/fees",
+      target: "fees-actions",
+      fallbackTarget: "page-header",
+      title: "1. Daily Fee Counter & Reminders",
       description:
-        "Search students quickly, collect single/multi-month fees via Cash/UPI/Cheque, print 2-copy receipts, and send WhatsApp reminders.",
+        "Collect single/multi-month fees via Cash/UPI/Cheque, print 2-copy POS/A4 receipts, manage annual fees, and send 1-click WhatsApp reminders.",
       hindi:
-        "रोज़ की फीस यहाँ से लें — छात्र खोजें, Cash/UPI/Cheque से जमा करें और POS या A4 रसीद प्रिंट करें।",
+        "रोज़ की फीस यहाँ से जमा करें, POS या A4 रसीद प्रिंट करें और एक क्लिक में व्हाट्सएप रिमाइंडर भेजें।",
     },
     {
       id: "accounts",
-      target: "nav-/accounts",
-      isSidebarNav: true,
-      href: "/accounts",
-      title: "Daybook, Bank Deposits & Ageing Reports",
+      route: "/accounts",
+      target: "accounts-tabs",
+      fallbackTarget: "page-header",
+      title: "2. Day Book, Deposits & Tally Export",
       description:
-        "Reconcile closing cash every evening, log bank deposit slips, track overdue ageing slabs, and export Tally XML.",
+        "Balance closing cash every evening, log bank deposit slips, monitor overdue ageing, and download TallyPrime XML vouchers.",
       hindi:
-        "शाम को कैश मिलाएं, बैंक जमा पर्ची बनाएं और बकाया लिस्ट या टैली XML डाउनलोड करें।",
+        "शाम को कैश डे-बुक मिलाएं, बैंक जमा पर्ची भरें और टैली (Tally) वाउचर डाउनलोड करें।",
     },
     {
       id: "hr",
+      route: "/hr",
       target: "nav-/hr",
       isSidebarNav: true,
-      href: "/hr",
-      title: "Staff Payroll & Bank NEFT Sheet",
+      title: "3. Staff Payroll & Bank NEFT Sheet",
       description:
-        "Generate monthly staff payroll, export bank NEFT CSV, disburse salaries, and print payslips.",
+        "Generate monthly staff payroll with EPF/PT/TDS deductions, download bank NEFT CSV, and mark salaries paid.",
       hindi:
-        "यहाँ से शिक्षकों का मासिक वेतन (Payroll) और बैंक NEFT शीट निकालें।",
+        "मासिक स्टाफ वेतन तैयार करें, बैंक NEFT शीट निकालें और वेतन भुगतान दर्ज करें।",
     },
     {
-      id: "settings",
-      target: "nav-/settings",
-      isSidebarNav: true,
-      href: "/settings",
-      title: "Your Accountant Digital Signature",
+      id: "settings-sig",
+      route: "/settings",
+      target: "settings-signatures",
+      fallbackTarget: "page-header",
+      title: "4. Your Accountant / Cashier Signature",
       description:
-        "Draw and save your own Cashier/Accountant Digital Signature shown on official fee receipts.",
+        "Draw and save your own Digital Signature here — it prints cleanly on every Fee Receipt and Demand Slip.",
       hindi:
-        "यहाँ अपना खुद का डिजिटल हस्ताक्षर बनाएं जो हर फीस रसीद पर दिखेगा।",
+        "यहाँ अपना खुद का हस्ताक्षर सेव करें ताकि हर फीस रसीद पर आपका नाम और साइन दिखे।",
     },
     {
       id: "guide",
-      target: "header-guide",
-      href: "/guide",
-      title: "Accountant Training Guide",
+      route: "/guide",
+      target: "page-header",
+      title: "5. Accountant Manual & Button Guide",
       description:
-        "Need help with bounce cheques, credit notes, or POS receipts? Open the step-by-step Guide anytime.",
+        "Learn bounce-cheque handling, credit notes, and POS printer setup anytime with step-by-step screenshots.",
       hindi:
-        "चेक बाउंस, क्रेडिट नोट या रसीद प्रिंटर की जानकारी के लिए गाइड देखें।",
+        "चेक बाउंस, क्रेडिट नोट और थर्मल प्रिंटर की पूरी जानकारी गाइड में देखें।",
     },
   ],
   TEACHER: [
-    COMMON_INTRO,
+    WELCOME_STEP,
     {
       id: "attendance",
+      route: "/attendance",
       target: "nav-/attendance",
       isSidebarNav: true,
-      href: "/attendance",
-      title: "Daily Class Attendance",
+      title: "1. Daily Class Roll Call",
       description:
-        "Pick your class and date, mark Present/Absent/Late in seconds, and save with full register history.",
+        "Select your class and date, mark Present/Absent/Late quickly, and export attendance registers.",
       hindi:
-        "अपनी क्लास चुनें और रोज़ की हाजिरी (Present/Absent) कुछ ही सेकंड में सेव करें।",
+        "अपनी क्लास और तारीख चुनें और कुछ सेकंड में रोज़ की हाजिरी दर्ज करें।",
     },
     {
       id: "homework",
+      route: "/homework",
       target: "nav-/homework",
       isSidebarNav: true,
-      href: "/homework",
-      title: "Homework & Classwork Diary",
+      title: "2. Homework & Diary",
       description:
-        "Post daily assignments with due dates so students and the office stay synced.",
+        "Assign daily classwork and homework with due dates by class and subject.",
       hindi:
-        "रोज़ का होमवर्क और जमा करने की तारीख यहाँ डालें।",
+        "हर विषय का रोज़ाना होमवर्क और जमा करने की अंतिम तारीख यहाँ डालें।",
     },
     {
       id: "exams",
+      route: "/exams",
       target: "nav-/exams",
       isSidebarNav: true,
-      href: "/exams",
-      title: "Marks Entry & Report Cards",
+      title: "3. Marks Entry & Divisions",
       description:
-        "Enter subject marks or mark absentees cleanly; grades and divisions compute automatically.",
+        "Enter marks or mark absent cleanly — JAC/CBSE grades, percentages, and 1st/2nd/3rd divisions calculate automatically.",
       hindi:
-        "परीक्षा के नंबर यहाँ भरें — डिवीजन और ग्रेड अपने आप बन जाएंगे।",
+        "परीक्षा के नंबर भरें — प्रतिशत, ग्रेड और डिवीजन अपने आप बन जाएंगे।",
     },
     {
       id: "hr",
+      route: "/hr",
       target: "nav-/hr",
       isSidebarNav: true,
-      href: "/hr",
-      title: "Leave Applications & Salary Slips",
+      title: "4. Leave Requests & Payslips",
       description:
-        "Submit CL/SL/EL leave requests with dates and view your approved salary slips.",
+        "Apply for CL/SL/EL leave and download your monthly salary slips.",
       hindi:
-        "यहाँ से छुट्टी की अर्जी भेजें और अपनी सैलरी स्लिप देखें।",
+        "यहाँ से छुट्टी का आवेदन करें और अपनी सैलरी स्लिप देखें।",
     },
     {
       id: "guide",
-      target: "header-guide",
-      href: "/guide",
-      title: "Teacher Quick Guide",
+      route: "/guide",
+      target: "page-header",
+      title: "5. Faculty Training Guide",
       description:
-        "Check screenshots and Hindi step-by-step help for attendance and marks entry anytime.",
+        "View step-by-step screenshots and Hindi instructions anytime.",
       hindi:
-        "हाजिरी और नंबर भरने की पूरी विधि हिंदी में देखने के लिए गाइड खोलें।",
+        "किसी भी समय हिंदी और फोटो गाइड के लिए User Guide खोलें।",
     },
   ],
   LIBRARIAN: [
-    COMMON_INTRO,
+    WELCOME_STEP,
     {
       id: "library",
+      route: "/library",
       target: "nav-/library",
       isSidebarNav: true,
-      href: "/library",
-      title: "Book Catalog, Issue & Returns",
+      title: "1. Book Catalog, Issue & Returns",
       description:
-        "Add new books with accession numbers, issue copies to students by search, and record returns with auto overdue fine calculation.",
+        "Manage accession numbers, search students to issue books, and process returns with automatic overdue fine notices.",
       hindi:
-        "नई किताबें जोड़ें, छात्र को किताब जारी (Issue) करें और वापसी पर लेट फाइन देखें।",
+        "किताबों की सूची जोड़ें, छात्र को किताब जारी करें और वापसी पर लेट फाइन देखें।",
     },
     {
       id: "guide",
-      target: "header-guide",
-      href: "/guide",
-      title: "Librarian Guide",
+      route: "/guide",
+      target: "page-header",
+      title: "2. Librarian Quick Manual",
       description:
-        "Open the step-by-step Library manual with screenshots and button guides whenever needed.",
+        "Check illustrated library workflows and Hindi button explanations anytime.",
       hindi:
-        "लाइब्रेरी के हर बटन की आसान जानकारी गाइड में देखें।",
+        "लाइब्रेरी के हर बटन की जानकारी इस गाइड में देखें।",
     },
   ],
 };
@@ -340,6 +374,8 @@ interface BoxRect {
   height: number;
 }
 
+type ArrowSide = "top" | "bottom" | "left" | "right" | "none";
+
 export function ProductTour({
   user,
   onSetMobileNav,
@@ -349,63 +385,31 @@ export function ProductTour({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const maskId = useMemo(() => `dca-tour-mask-${user.id.replace(/[^a-zA-Z0-9_-]/g, "")}`, [user.id]);
+
   const steps = useMemo<TourStep[]>(() => {
-    const roleSteps = ROLE_TOUR_STEPS[user.role] || ROLE_TOUR_STEPS.TEACHER || [COMMON_INTRO];
-    return [
-      ...roleSteps,
-      {
-        id: "logout",
-        target: "header-logout",
-        title: "Safe Sign Out When Done",
-        description:
-          "Always click Logout when stepping away from a shared office or counter computer. You can replay this tour anytime using the Tour button!",
-        hindi:
-          "काम पूरा होने पर Logout दबाना न भूलें। आप ऊपर दिए 'Tour' बटन से यह टूर कभी भी दोबारा चला सकते हैं!",
-      },
-    ];
+    const roleSteps = ROLE_TOUR_STEPS[user.role] || ROLE_TOUR_STEPS.TEACHER || [WELCOME_STEP];
+    return [...roleSteps, LOGOUT_STEP];
   }, [user.role]);
 
-  const activeStorageKey = `dca_tour_active_${user.id}`;
-  const doneStorageKey = `dca_tour_done_${user.id}`;
+  const activeKey = `dca_tour_active_${user.id}`;
+  const doneKey = `dca_tour_done_${user.id}`;
 
+  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [stepIdx, setStepIdx] = useState(0);
   const [showHindi, setShowHindi] = useState(true);
   const [hasCompletedOnce, setHasCompletedOnce] = useState(true);
   const [rect, setRect] = useState<BoxRect | null>(null);
+  const [cardSize, setCardSize] = useState({ w: 360, h: 280 });
   const [viewport, setViewport] = useState({ w: 1200, h: 800 });
 
-  const startTour = useCallback(
-    (startIndex = 0) => {
-      setStepIdx(Math.max(0, Math.min(steps.length - 1, startIndex)));
-      setOpen(true);
-      try {
-        localStorage.setItem(activeStorageKey, String(startIndex));
-      } catch {}
-    },
-    [activeStorageKey, steps.length]
-  );
-
-  const closeTour = useCallback(
-    (markDone = true) => {
-      setOpen(false);
-      onSetMobileNav(false);
-      try {
-        localStorage.removeItem(activeStorageKey);
-        if (markDone) {
-          localStorage.setItem(doneStorageKey, "1");
-          setHasCompletedOnce(true);
-        }
-      } catch {}
-    },
-    [activeStorageKey, doneStorageKey, onSetMobileNav]
-  );
-
-  // Restore tour if user clicked "Open Screen" across routes, and check first-time dot
   useEffect(() => {
+    setMounted(true);
     try {
-      setHasCompletedOnce(Boolean(localStorage.getItem(doneStorageKey)));
-      const saved = localStorage.getItem(activeStorageKey);
+      setHasCompletedOnce(Boolean(localStorage.getItem(doneKey)));
+      const saved = localStorage.getItem(activeKey);
       if (saved !== null) {
         const idx = parseInt(saved, 10);
         if (!Number.isNaN(idx) && idx >= 0 && idx < steps.length) {
@@ -414,103 +418,484 @@ export function ProductTour({
         }
       }
     } catch {}
-  }, [activeStorageKey, doneStorageKey, steps.length]);
+  }, [activeKey, doneKey, steps.length]);
 
-  // Listen for global event from /guide ("Start Interactive Screen Tour")
+  const goToStep = useCallback(
+    (nextIdx: number) => {
+      const clamped = Math.max(0, Math.min(steps.length - 1, nextIdx));
+      const targetStep = steps[clamped];
+      setStepIdx(clamped);
+      setOpen(true);
+      try {
+        localStorage.setItem(activeKey, String(clamped));
+      } catch {}
+      if (targetStep?.route && pathname !== targetStep.route) {
+        setRect(null);
+        router.push(targetStep.route);
+      }
+    },
+    [activeKey, pathname, router, steps]
+  );
+
+  const startTour = useCallback(() => {
+    goToStep(0);
+  }, [goToStep]);
+
+  const closeTour = useCallback(
+    (markDone = true) => {
+      setOpen(false);
+      setRect(null);
+      onSetMobileNav(false);
+      try {
+        localStorage.removeItem(activeKey);
+        if (markDone) {
+          localStorage.setItem(doneKey, "1");
+          setHasCompletedOnce(true);
+        }
+      } catch {}
+    },
+    [activeKey, doneKey, onSetMobileNav]
+  );
+
   useEffect(() => {
-    const onStart = () => startTour(0);
+    const onStart = () => startTour();
     window.addEventListener("dca:start-tour", onStart);
     return () => window.removeEventListener("dca:start-tour", onStart);
   }, [startTour]);
 
   const currentStep = steps[Math.min(stepIdx, steps.length - 1)];
 
-  // Locate target DOM element, open mobile nav automatically when needed, and track resize/scroll
+  const findTargetEl = useCallback((): HTMLElement | null => {
+    if (!currentStep) return null;
+    const primary = document.querySelector(`[data-tour="${currentStep.target}"]`) as HTMLElement | null;
+    if (primary) {
+      const r = primary.getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) return primary;
+    }
+    if (currentStep.fallbackTarget) {
+      const fb = document.querySelector(`[data-tour="${currentStep.fallbackTarget}"]`) as HTMLElement | null;
+      if (fb) {
+        const r = fb.getBoundingClientRect();
+        if (r.width > 0 || r.height > 0) return fb;
+      }
+    }
+    return null;
+  }, [currentStep]);
+
   const measureTarget = useCallback(() => {
     if (!open || !currentStep) return;
     setViewport({ w: window.innerWidth, h: window.innerHeight });
-    const el = document.querySelector(`[data-tour="${currentStep.target}"]`) as HTMLElement | null;
+    const el = findTargetEl();
     if (!el) {
       setRect(null);
       return;
     }
-    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     const r = el.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) {
+    // Clamp tall workspace sections safely so the spotlight stays cleanly inside the screen
+    const top = Math.max(4, r.top);
+    const bottom = Math.min(window.innerHeight - 4, r.bottom);
+    const left = Math.max(4, r.left);
+    const right = Math.min(window.innerWidth - 4, r.right);
+    if (right <= left || bottom <= top) {
       setRect(null);
       return;
     }
-    setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
-  }, [open, currentStep]);
+    setRect({
+      top,
+      left,
+      width: right - left,
+      height: bottom - top,
+    });
+  }, [open, currentStep, findTargetEl]);
 
+  // Wait cleanly for target element after route navigation / async data loading, scroll into view & observe layout
   useEffect(() => {
     if (!open || !currentStep) return;
-    try {
-      localStorage.setItem(activeStorageKey, String(stepIdx));
-    } catch {}
     const isMobile = window.innerWidth < 1024;
-    if (isMobile) {
-      onSetMobileNav(Boolean(currentStep.isSidebarNav));
-    }
-    const t = setTimeout(measureTarget, isMobile && currentStep.isSidebarNav ? 260 : 80);
+    onSetMobileNav(Boolean(isMobile && currentStep.isSidebarNav));
+
+    let cancelled = false;
+    let scrolled = false;
+    let tries = 0;
+
+    const tick = () => {
+      if (cancelled) return;
+      const el = findTargetEl();
+      if (el) {
+        if (!scrolled) {
+          scrolled = true;
+          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        measureTarget();
+        return;
+      }
+      tries += 1;
+      if (tries < 25) {
+        setTimeout(tick, 120);
+      } else {
+        measureTarget();
+      }
+    };
+
+    const initialTimer = setTimeout(tick, isMobile && currentStep.isSidebarNav ? 260 : 80);
+    const obs = new MutationObserver(() => {
+      if (!scrolled) tick();
+      else measureTarget();
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", measureTarget);
     window.addEventListener("scroll", measureTarget, true);
+
     return () => {
-      clearTimeout(t);
+      cancelled = true;
+      clearTimeout(initialTimer);
+      obs.disconnect();
       window.removeEventListener("resize", measureTarget);
       window.removeEventListener("scroll", measureTarget, true);
     };
-  }, [open, stepIdx, currentStep, activeStorageKey, measureTarget, onSetMobileNav]);
+  }, [open, currentStep, pathname, findTargetEl, measureTarget, onSetMobileNav]);
 
-  // Keyboard shortcuts (Left/Right/Escape) while tour is active
+  // Measure real popover card dimensions for exact, overlap-free placement
+  useLayoutEffect(() => {
+    if (!open || !cardRef.current) return;
+    const updateSize = () => {
+      if (!cardRef.current) return;
+      const r = cardRef.current.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setCardSize({ w: Math.round(r.width), h: Math.round(r.height) });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(cardRef.current);
+    return () => ro.disconnect();
+  }, [open, stepIdx, showHindi, viewport.w]);
+
+  // Keyboard shortcuts
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeTour(true);
       else if (e.key === "ArrowRight") {
-        if (stepIdx < steps.length - 1) setStepIdx((i) => i + 1);
+        if (stepIdx < steps.length - 1) goToStep(stepIdx + 1);
         else closeTour(true);
       } else if (e.key === "ArrowLeft") {
-        if (stepIdx > 0) setStepIdx((i) => i - 1);
+        if (stepIdx > 0) goToStep(stepIdx - 1);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, stepIdx, steps.length, closeTour]);
+  }, [open, stepIdx, steps.length, goToStep, closeTour]);
 
-  // Calculate safe non-overflowing card coordinates
-  const cardWidth = Math.min(360, Math.max(280, viewport.w - 24));
-  const cardHeightEst = showHindi ? 295 : 230;
-  let cardLeft = Math.max(12, Math.round((viewport.w - cardWidth) / 2));
-  let cardTop = Math.max(12, Math.round((viewport.h - cardHeightEst) / 2));
+  // Compute optimal placement + pointer arrow
+  const pad = 6;
+  const hole = rect
+    ? {
+        top: Math.max(2, rect.top - pad),
+        left: Math.max(2, rect.left - pad),
+        width: rect.width + pad * 2,
+        height: rect.height + pad * 2,
+      }
+    : null;
 
-  if (rect) {
-    if (viewport.w >= 1024 && currentStep.isSidebarNav) {
-      cardLeft = Math.min(viewport.w - cardWidth - 16, Math.round(rect.left + rect.width + 18));
-      cardTop = Math.max(16, Math.min(viewport.h - cardHeightEst - 16, Math.round(rect.top - 12)));
-    } else if (viewport.w < 1024 && currentStep.isSidebarNav) {
-      // Bottom right / bottom edge so user clearly sees the opened mobile drawer item above
-      cardLeft = Math.max(12, viewport.w - cardWidth - 12);
-      cardTop = Math.max(12, viewport.h - cardHeightEst - 14);
-    } else {
-      cardLeft = Math.max(12, Math.min(viewport.w - cardWidth - 12, Math.round(rect.left)));
-      const spaceBelow = viewport.h - (rect.top + rect.height);
-      if (spaceBelow >= cardHeightEst + 20) {
-        cardTop = Math.round(rect.top + rect.height + 12);
-      } else if (rect.top >= cardHeightEst + 20) {
-        cardTop = Math.round(rect.top - cardHeightEst - 12);
+  const vw = viewport.w;
+  const vh = viewport.h;
+  const cardWidth = Math.min(370, Math.max(280, vw - 24));
+  const ch = cardSize.h || 260;
+
+  let cardLeft = Math.max(12, Math.round((vw - cardWidth) / 2));
+  let cardTop = Math.max(12, Math.round((vh - ch) / 2));
+  let arrowSide: ArrowSide = "none";
+  let arrowOffset = 28;
+
+  if (hole) {
+    const isSmall = vw < 640;
+    const holeCenterY = hole.top + hole.height / 2;
+    const holeCenterX = hole.left + hole.width / 2;
+
+    if (isSmall) {
+      // Mobile: attach directly below/above spotlighted control when space fits, else dock cleanly
+      cardLeft = Math.max(12, Math.round((vw - cardWidth) / 2));
+      const spaceBelow = vh - (hole.top + hole.height + 14);
+      const spaceAbove = hole.top - 14;
+      if (spaceBelow >= ch) {
+        cardTop = Math.round(hole.top + hole.height + 12);
+        arrowSide = "top";
+      } else if (spaceAbove >= ch) {
+        cardTop = Math.round(hole.top - ch - 12);
+        arrowSide = "bottom";
+      } else if (holeCenterY < vh * 0.48) {
+        cardTop = Math.max(12, vh - ch - 14);
+        arrowSide = "none";
       } else {
-        cardTop = Math.max(12, viewport.h - cardHeightEst - 16);
+        cardTop = 12;
+        arrowSide = "none";
+      }
+      arrowOffset = Math.max(20, Math.min(cardWidth - 28, Math.round(holeCenterX - cardLeft - 6)));
+    } else {
+      const spaceRight = vw - (hole.left + hole.width + 16);
+      const spaceLeft = hole.left - 16;
+      const spaceBelow = vh - (hole.top + hole.height + 16);
+      const spaceAbove = hole.top - 16;
+
+      if (currentStep?.isSidebarNav && spaceRight >= cardWidth) {
+        cardLeft = Math.round(hole.left + hole.width + 14);
+        cardTop = Math.max(12, Math.min(vh - ch - 12, Math.round(holeCenterY - ch / 2)));
+        arrowSide = "left";
+        arrowOffset = Math.max(18, Math.min(ch - 26, Math.round(holeCenterY - cardTop - 6)));
+      } else if (spaceBelow >= ch) {
+        cardLeft = Math.max(12, Math.min(vw - cardWidth - 12, Math.round(holeCenterX - cardWidth / 2)));
+        cardTop = Math.round(hole.top + hole.height + 14);
+        arrowSide = "top";
+        arrowOffset = Math.max(20, Math.min(cardWidth - 28, Math.round(holeCenterX - cardLeft - 6)));
+      } else if (spaceAbove >= ch) {
+        cardLeft = Math.max(12, Math.min(vw - cardWidth - 12, Math.round(holeCenterX - cardWidth / 2)));
+        cardTop = Math.round(hole.top - ch - 14);
+        arrowSide = "bottom";
+        arrowOffset = Math.max(20, Math.min(cardWidth - 28, Math.round(holeCenterX - cardLeft - 6)));
+      } else if (spaceRight >= cardWidth) {
+        cardLeft = Math.round(hole.left + hole.width + 14);
+        cardTop = Math.max(12, Math.min(vh - ch - 12, Math.round(holeCenterY - ch / 2)));
+        arrowSide = "left";
+        arrowOffset = Math.max(18, Math.min(ch - 26, Math.round(holeCenterY - cardTop - 6)));
+      } else if (spaceLeft >= cardWidth) {
+        cardLeft = Math.round(hole.left - cardWidth - 14);
+        cardTop = Math.max(12, Math.min(vh - ch - 12, Math.round(holeCenterY - ch / 2)));
+        arrowSide = "right";
+        arrowOffset = Math.max(18, Math.min(ch - 26, Math.round(holeCenterY - cardTop - 6)));
+      } else {
+        // Large workspace fallback: center safely near bottom/top opposite center
+        cardLeft = Math.max(12, Math.round((vw - cardWidth) / 2));
+        cardTop = Math.max(12, vh - ch - 20);
       }
     }
   }
+
+  const progressPct = Math.round(((stepIdx + 1) / steps.length) * 100);
+
+  const portalOverlay =
+    mounted && open && currentStep
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Interactive ERP Product Tour"
+            className="fixed inset-0 z-[9998]"
+          >
+            {/* Click-outside scrim catcher */}
+            <div
+              onClick={() => closeTour(true)}
+              className="fixed inset-0"
+              aria-hidden="true"
+            />
+
+            {/* Crisp Full-Viewport SVG Spotlight Mask (Zero stacking-context clipping) */}
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 h-full w-full"
+            >
+              <defs>
+                <mask id={maskId}>
+                  <rect x="0" y="0" width="100%" height="100%" fill="white" />
+                  {hole && (
+                    <rect
+                      x={hole.left}
+                      y={hole.top}
+                      width={hole.width}
+                      height={hole.height}
+                      rx="12"
+                      ry="12"
+                      fill="black"
+                    />
+                  )}
+                </mask>
+              </defs>
+              <rect
+                x="0"
+                y="0"
+                width="100%"
+                height="100%"
+                fill="rgba(15, 23, 42, 0.62)"
+                mask={`url(#${maskId})`}
+              />
+            </svg>
+
+            {/* Glowing Spotlight Ring */}
+            {hole && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none fixed z-[9998] rounded-xl border-2 border-indigo-400 shadow-[0_0_0_4px_rgba(99,102,241,0.28)] transition-all duration-200"
+                style={{
+                  top: hole.top,
+                  left: hole.left,
+                  width: hole.width,
+                  height: hole.height,
+                }}
+              />
+            )}
+
+            {/* Floating Tour Callout Card */}
+            <div
+              ref={cardRef}
+              className="fixed z-[9999] overflow-visible rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl transition-all duration-200"
+              style={{ width: cardWidth, left: cardLeft, top: cardTop }}
+            >
+              {/* Directional Pointer Arrow */}
+              {arrowSide === "top" && (
+                <div
+                  aria-hidden="true"
+                  className="absolute -top-1.5 h-3 w-3 rotate-45 border-t border-l border-indigo-200 bg-white"
+                  style={{ left: arrowOffset }}
+                />
+              )}
+              {arrowSide === "bottom" && (
+                <div
+                  aria-hidden="true"
+                  className="absolute -bottom-1.5 h-3 w-3 rotate-45 border-r border-b border-indigo-200 bg-white"
+                  style={{ left: arrowOffset }}
+                />
+              )}
+              {arrowSide === "left" && (
+                <div
+                  aria-hidden="true"
+                  className="absolute -left-1.5 h-3 w-3 rotate-45 border-b border-l border-indigo-200 bg-white"
+                  style={{ top: arrowOffset }}
+                />
+              )}
+              {arrowSide === "right" && (
+                <div
+                  aria-hidden="true"
+                  className="absolute -right-1.5 h-3 w-3 rotate-45 border-t border-r border-indigo-200 bg-white"
+                  style={{ top: arrowOffset }}
+                />
+              )}
+
+              {/* Smooth Progress Bar */}
+              <div className="mb-3 h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#6d1832] to-indigo-600 transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#6d1832] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-100">
+                    <Sparkles className="h-3 w-3" />
+                    Step {stepIdx + 1} of {steps.length} · {user.role}
+                  </span>
+                  {currentStep.route && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                      <MapPin className="h-2.5 w-2.5" />
+                      {currentStep.route}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowHindi((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                      showHindi
+                        ? "border-amber-300 bg-amber-50 text-amber-950"
+                        : "border-slate-200 bg-slate-50 text-slate-600"
+                    }`}
+                  >
+                    <Languages className="h-3 w-3" />
+                    हिंदी {showHindi ? "ON" : "OFF"}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close tour"
+                    onClick={() => closeTour(true)}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <h3 className="mt-2.5 text-sm font-bold text-slate-900">
+                {currentStep.title}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                {currentStep.description}
+              </p>
+              {showHindi && (
+                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-medium leading-relaxed text-amber-950">
+                  सरल हिंदी: {currentStep.hindi}
+                </p>
+              )}
+
+              {/* Clickable Step Dots */}
+              <div className="mt-3 flex flex-wrap items-center gap-1">
+                {steps.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-label={`Go to step ${idx + 1}: ${s.title}`}
+                    onClick={() => goToStep(idx)}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === stepIdx
+                        ? "w-5 bg-[#6d1832]"
+                        : idx < stepIdx
+                        ? "w-2 bg-emerald-500"
+                        : "w-2 bg-slate-200 hover:bg-slate-300"
+                    }`}
+                  />
+                ))}
+              </div>
+
+              <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  disabled={stepIdx === 0}
+                  onClick={() => goToStep(stepIdx - 1)}
+                  className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Back
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => closeTour(true)}
+                    className="px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    Skip
+                  </button>
+                  {stepIdx < steps.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => goToStep(stepIdx + 1)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4c0f22]"
+                    >
+                      Next <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => closeTour(true)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      Finish Tour
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <>
       <button
         type="button"
         data-tour="tour-trigger"
-        onClick={() => startTour(0)}
+        onClick={startTour}
         title="Start interactive guided tour"
         className="relative inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/80 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
       >
@@ -523,148 +908,7 @@ export function ProductTour({
           />
         )}
       </button>
-
-      {open && currentStep && (
-        <div role="dialog" aria-modal="true" aria-label="Interactive ERP Product Tour">
-          {/* Clickable dim backdrop when no target rect (or covers rest of screen via spotlight) */}
-          {!rect && (
-            <div
-              onClick={() => closeTour(true)}
-              className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-[1px]"
-            />
-          )}
-
-          {/* Spotlight cutout ring over exact live DOM element */}
-          {rect && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none fixed z-[70] rounded-xl border-2 border-indigo-400 transition-all duration-200"
-              style={{
-                top: Math.max(2, rect.top - 4),
-                left: Math.max(2, rect.left - 4),
-                width: rect.width + 8,
-                height: rect.height + 8,
-                boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.58)",
-              }}
-            />
-          )}
-
-          {/* Interactive Callout Card */}
-          <div
-            className="fixed z-[75] rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl transition-all duration-200"
-            style={{ width: cardWidth, left: cardLeft, top: cardTop }}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#6d1832] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-100">
-                <Sparkles className="h-3 w-3" />
-                Step {stepIdx + 1} of {steps.length} · {user.role}
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setShowHindi((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                    showHindi
-                      ? "border-amber-300 bg-amber-50 text-amber-950"
-                      : "border-slate-200 bg-slate-50 text-slate-600"
-                  }`}
-                >
-                  <Languages className="h-3 w-3" />
-                  हिंदी {showHindi ? "ON" : "OFF"}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Close tour"
-                  onClick={() => closeTour(true)}
-                  className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <h3 className="mt-2.5 text-sm font-bold text-slate-900">
-              {currentStep.title}
-            </h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
-              {currentStep.description}
-            </p>
-            {showHindi && (
-              <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-medium leading-relaxed text-amber-950">
-                सरल हिंदी: {currentStep.hindi}
-              </p>
-            )}
-
-            {/* Step Dots */}
-            <div className="mt-3 flex items-center gap-1">
-              {steps.map((s, idx) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  aria-label={`Go to step ${idx + 1}`}
-                  onClick={() => setStepIdx(idx)}
-                  className={`h-1.5 rounded-full transition-all ${
-                    idx === stepIdx
-                      ? "w-5 bg-[#6d1832]"
-                      : idx < stepIdx
-                      ? "w-2 bg-emerald-500"
-                      : "w-2 bg-slate-200"
-                  }`}
-                />
-              ))}
-            </div>
-
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={stepIdx === 0}
-                  onClick={() => setStepIdx((s) => Math.max(0, s - 1))}
-                  className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" /> Back
-                </button>
-                {currentStep.href && pathname !== currentStep.href && (
-                  <button
-                    type="button"
-                    onClick={() => router.push(currentStep.href!)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                  >
-                    Open <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => closeTour(true)}
-                  className="px-2 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800"
-                >
-                  Skip
-                </button>
-                {stepIdx < steps.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => setStepIdx((s) => Math.min(steps.length - 1, s + 1))}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#6d1832] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4c0f22]"
-                  >
-                    Next <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => closeTour(true)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    Finish Tour
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {portalOverlay}
     </>
   );
 }

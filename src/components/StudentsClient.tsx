@@ -725,7 +725,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
       subtitle="Student profiles, UDISE PEN / APAAR ID, category, RTE & transport allocation"
       actions={
         user.role === "PRINCIPAL" || user.role === "ADMIN" ? (
-          <div className="flex flex-wrap gap-2">
+          <div data-tour="students-toolbar" className="flex flex-wrap gap-2">
             <a
               href="/api/students?format=csv"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"

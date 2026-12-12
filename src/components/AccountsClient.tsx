@@ -449,7 +449,7 @@ export function AccountsClient({ user }: { user: SessionUser }) {
         </div>
       }
     >
-      <div className="no-print mb-4 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+      <div data-tour="accounts-tabs" className="no-print mb-4 flex gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {TABS.map(([k, label]) => (
           <button
             key={k}
