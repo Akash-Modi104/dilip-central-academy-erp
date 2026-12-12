@@ -1,0 +1,383 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { busCapacityError, classCapacityError } from "@/lib/capacity";
+import {
+  BLOOD_GROUP_OPTIONS,
+  CATEGORY_OPTIONS,
+  isNonStringValue,
+  isValidEmail,
+  normalizeIndianMobile,
+  optStr,
+  sortByClassName,
+  validateStudentDob,
+} from "@/lib/validation";
+import { toCsv } from "@/lib/zip";
+import { generateTempPassword } from "@/lib/security";
+import { nextAdmissionNos } from "@/lib/sequence";
+import { hashPassword } from "@/lib/password";
+import { recordAudit } from "@/lib/audit";
+import { jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+
+export async function GET(request: NextRequest) {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const search = request.nextUrl.searchParams.get("search")?.trim() || "";
+    const classroomId = request.nextUrl.searchParams.get("classroomId") || "";
+    const format = request.nextUrl.searchParams.get("format") || "";
+    const page = Math.max(1, parseInt(request.nextUrl.searchParams.get("page") || "1", 10) || 1);
+    const pageSize = Math.min(2000, Math.max(1, parseInt(request.nextUrl.searchParams.get("pageSize") || "50", 10) || 50));
+    const status = request.nextUrl.searchParams.get("status") || "";
+
+    // Accountant and librarian use the student search box, not the full register (personal data).
+    if (session.role === "ACCOUNTANT" || session.role === "LIBRARIAN") {
+      return jsonError("You don't have access to the student register.", 403);
+    }
+    if (format === "csv" && session.role !== "ADMIN" && session.role !== "PRINCIPAL") return jsonError("Only the Principal or System Admin can export the register.", 403);
+
+    const where: Record<string, unknown> = {};
+
+    if (session.role === "STUDENT") {
+      where.id = session.studentProfileId ?? "__none__";
+    } else if (session.role === "PARENT") {
+      where.id = { in: session.childIds };
+    } else if (session.role === "TEACHER") {
+      // only classes the teacher takes (class teacher or subject teacher)
+      const tid = session.teacherProfileId ?? "__none__";
+      const mine = await prisma.classroom.findMany({
+        where: { OR: [{ classTeacherId: tid }, { classSubjects: { some: { teacherId: tid } } }] },
+        select: { id: true },
+      });
+      where.classroomId = { in: mine.map((c) => c.id) };
+    }
+    if (status) where.enrollmentStatus = status;
+
+    if (classroomId) {
+      const allowed = where.classroomId as { in: string[] } | undefined;
+      if (allowed && !allowed.in.includes(classroomId)) return jsonError("You don't teach this class.", 403);
+      where.classroomId = classroomId;
+    }
+
+    if (search) {
+      where.OR = [
+        { admissionNo: { contains: search } },
+        { udisePen: { contains: search } },
+        { user: { name: { contains: search } } },
+        { user: { email: { contains: search } } },
+      ];
+    }
+
+    const exporting = format === "csv";
+    const [total, students, classrooms, routes] = await Promise.all([
+      prisma.studentProfile.count({ where }),
+      prisma.studentProfile.findMany({
+        where,
+        ...(exporting ? {} : { skip: (page - 1) * pageSize, take: pageSize }),
+        include: {
+          user: { select: { id: true, name: true, email: true, phone: true } },
+          classroom: true,
+          transportRoute: true,
+          parent: {
+            include: { user: { select: { name: true, email: true, phone: true } } },
+          },
+        },
+        orderBy: { admissionNo: "asc" },
+      }),
+      prisma.classroom.findMany({ orderBy: { name: "asc" } }).then(sortByClassName),
+      prisma.transportRoute.findMany({ orderBy: { routeCode: "asc" } }),
+    ]);
+
+    if (format === "csv") {
+      const csv = toCsv(
+        [
+          "AdmissionNo",
+          "RollNo",
+          "Name",
+          "Email",
+          "Classroom",
+          "Category",
+          "UDISE_PEN",
+          "APAAR_ID",
+          "FatherName",
+          "FatherPhone",
+          "MotherName",
+          "MotherPhone",
+          "GuardianPhone",
+          "EmergencyContact",
+          "BloodGroup",
+          "House",
+          "PreviousSchool",
+          "RTE",
+          "Status",
+        ],
+        students.map((s) => [
+          s.admissionNo,
+          s.rollNumber || "",
+          s.user.name,
+          s.user.email,
+          s.classroom?.name || "Unassigned",
+          s.category,
+          s.udisePen || "",
+          s.apaarId || "",
+          s.fatherName || "",
+          s.fatherPhone || "",
+          s.motherName || "",
+          s.motherPhone || "",
+          s.guardianPhone || "",
+          s.emergencyContact || "",
+          s.bloodGroup || "",
+          s.houseName || "",
+          s.previousSchool || "",
+          s.rteQuota ? "YES" : "NO",
+          s.enrollmentStatus,
+        ])
+      );
+      return new NextResponse(csv, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="students-register.csv"',
+        },
+      });
+    }
+
+    return jsonOk({ students, classrooms, routes, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) });
+  } catch (err) {
+    console.error("GET /api/students error:", err);
+    return jsonError("Failed to fetch students.", 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { body, errorResponse: bodyErr } = await parseJsonBody(request);
+    if (bodyErr) return bodyErr;
+
+    // Bulk CSV import support
+    if (body.action === "bulk_import" && Array.isArray(body.rows)) {
+      if (body.classroomId) {
+        const room = await prisma.classroom.findUnique({
+          where: { id: String(body.classroomId) },
+          include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
+        });
+        if (!room) return jsonError("Target classroom not found.", 404);
+        if (room._count.students + body.rows.length > room.capacity) {
+          return jsonError(
+            `${room.name} only has ${Math.max(0, room.capacity - room._count.students)} open seat(s) left for ${body.rows.length} imported student(s).`,
+            409
+          );
+        }
+      }
+      let createdCount = 0;
+      let skippedCount = 0;
+      const seenEmails = new Set<string>();
+      const admissionPool = await nextAdmissionNos(body.rows.length);
+      const pwHash = hashPassword(generateTempPassword()); // portal access is enabled later via a reset link
+
+      for (let i = 0; i < body.rows.length; i++) {
+        const row = body.rows[i];
+        const name = String(row.name || "").trim();
+        const email = String(row.email || "").trim().toLowerCase();
+        if (!name || !email || !isValidEmail(email) || seenEmails.has(email)) {
+          skippedCount++;
+          continue;
+        }
+        seenEmails.add(email);
+        const exists = await prisma.user.findUnique({ where: { email } });
+        if (exists) {
+          skippedCount++;
+          continue;
+        }
+        const admissionNo = admissionPool[createdCount];
+        await prisma.$transaction(async (tx) => {
+          const user = await tx.user.create({
+            data: { name, email, phone: optStr(row.phone, 30), passwordHash: pwHash, role: "STUDENT" },
+          });
+          await tx.studentProfile.create({
+            data: {
+              userId: user.id,
+              admissionNo,
+              rollNumber: optStr(row.rollNumber, 30),
+              classroomId: optStr(body.classroomId, 64) || optStr(row.classroomId, 64),
+              fatherName: optStr(row.fatherName, 100),
+              motherName: optStr(row.motherName, 100),
+              guardianName: optStr(row.guardianName, 100) || optStr(row.fatherName, 100),
+              guardianPhone: optStr(row.guardianPhone, 30) || optStr(row.phone, 30),
+              category: optStr(row.category, 20) || "GENERAL",
+              udisePen: optStr(row.udisePen, 40),
+              enrollmentStatus: "ACTIVE",
+            },
+          });
+        });
+        createdCount++;
+      }
+
+      await recordAudit(
+        session,
+        "BULK_STUDENT_IMPORT",
+        "StudentProfile",
+        null,
+        `Imported ${createdCount} students (${skippedCount} skipped).`
+      );
+      return jsonOk({ createdCount, skippedCount }, 201);
+    }
+
+    const SCALAR_STR_FIELDS = [
+      "name", "email", "phone", "rollNumber", "dateOfBirth", "gender", "bloodGroup",
+      "photoDataUrl", "nationality", "motherTongue", "birthPlace", "previousSchool",
+      "houseName", "documentsChecked", "address", "fatherName", "fatherPhone",
+      "fatherOccupation", "motherName", "motherPhone", "guardianName", "guardianPhone",
+      "emergencyContact", "medicalNotes", "udisePen", "apaarId", "aadhaarMasked",
+      "category", "religion", "ekalyanId", "boardRegNo", "classroomId",
+      "parentId", "transportRouteId",
+    ] as const;
+    for (const field of SCALAR_STR_FIELDS) {
+      if (isNonStringValue(body[field])) {
+        return jsonError(`Invalid field type for ${field}.`, 400);
+      }
+    }
+
+    const name = optStr(body.name, 120) || "";
+    const email = (optStr(body.email, 120) || "").toLowerCase();
+    if (!name || !email) {
+      return jsonError("Student name and email are required.", 400);
+    }
+
+    if (!isValidEmail(email)) return jsonError("Enter a valid email address.", 400);
+    let guardianPhoneNorm: string | null = null;
+    if (body.guardianPhone) {
+      guardianPhoneNorm = normalizeIndianMobile(String(body.guardianPhone));
+      if (!guardianPhoneNorm) return jsonError("Guardian phone must be a valid 10-digit Indian mobile number.", 400);
+    }
+    if (body.dateOfBirth) {
+      const dobErr = validateStudentDob(String(body.dateOfBirth));
+      if (dobErr) return jsonError(dobErr, 400);
+    }
+    const sib = Number(body.siblingDiscount || 0);
+    if (!Number.isFinite(sib) || sib < 0 || sib > 100) return jsonError("Sibling discount must be between 0 and 100%.", 400);
+    if (body.classroomId) {
+      const capErr = await classCapacityError(String(body.classroomId));
+      if (capErr) return jsonError(capErr, capErr.includes("not found") ? 404 : 409);
+    }
+    if (body.transportRouteId) {
+      const busErr = await busCapacityError(String(body.transportRouteId));
+      if (busErr) return jsonError(busErr, busErr.includes("not found") ? 404 : 409);
+    }
+    if (body.parentId) {
+      const parentExists = await prisma.parentProfile.findUnique({ where: { id: String(body.parentId) }, select: { id: true } });
+      if (!parentExists) return jsonError("Parent profile not found.", 404);
+    }
+    if (body.category && !CATEGORY_OPTIONS.includes(String(body.category))) {
+      return jsonError("Invalid social category.", 400);
+    }
+    if (body.bloodGroup && !BLOOD_GROUP_OPTIONS.includes(String(body.bloodGroup))) {
+      return jsonError("Invalid blood group.", 400);
+    }
+    const optPhone = (raw: unknown, label: string) => {
+      const v = String(raw || "").trim();
+      if (!v) return null;
+      const n = normalizeIndianMobile(v);
+      if (!n) throw new Error(`${label} must be a valid 10-digit Indian mobile number.`);
+      return n;
+    };
+    let fatherPhoneNorm: string | null = null;
+    let motherPhoneNorm: string | null = null;
+    let emergencyContactNorm: string | null = null;
+    try {
+      fatherPhoneNorm = optPhone(body.fatherPhone, "Father phone");
+      motherPhoneNorm = optPhone(body.motherPhone, "Mother phone");
+      emergencyContactNorm = optPhone(body.emergencyContact, "Emergency contact");
+    } catch (e) {
+      return jsonError((e as Error).message, 400);
+    }
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      return jsonError("A user with this email already exists.", 409);
+    }
+
+    const photoRaw = body.photoDataUrl ? String(body.photoDataUrl).trim() : "";
+    if (
+      photoRaw &&
+      !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]{10,220000}$/.test(photoRaw)
+    ) {
+      return jsonError("Student photo must be a PNG/JPEG image under 160 KB.", 400);
+    }
+
+    const [admissionNo] = await nextAdmissionNos(1);
+    const passwordHash = hashPassword(generateTempPassword());
+
+    const student = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          name,
+          email,
+          phone: body.phone ? String(body.phone).trim() : null,
+          passwordHash,
+          role: "STUDENT",
+        },
+      });
+      return tx.studentProfile.create({
+        data: {
+          userId: user.id,
+          admissionNo,
+          rollNumber: optStr(body.rollNumber, 30),
+          dateOfBirth: optStr(body.dateOfBirth, 20),
+          gender: optStr(body.gender, 20),
+          bloodGroup: optStr(body.bloodGroup, 10),
+          photoDataUrl: photoRaw,
+          nationality: optStr(body.nationality, 60) || "Indian",
+          motherTongue: optStr(body.motherTongue, 60),
+          birthPlace: optStr(body.birthPlace, 120),
+          previousSchool: optStr(body.previousSchool, 160),
+          houseName: optStr(body.houseName, 60),
+          documentsChecked: optStr(body.documentsChecked, 240),
+          address: optStr(body.address, 250),
+          fatherName: optStr(body.fatherName, 100),
+          fatherPhone: fatherPhoneNorm,
+          fatherOccupation: optStr(body.fatherOccupation, 100),
+          motherName: optStr(body.motherName, 100),
+          motherPhone: motherPhoneNorm,
+          guardianName: optStr(body.guardianName, 100) || optStr(body.fatherName, 100),
+          guardianPhone: guardianPhoneNorm,
+          emergencyContact: emergencyContactNorm,
+          medicalNotes: optStr(body.medicalNotes, 250),
+          udisePen: optStr(body.udisePen, 40),
+          apaarId: optStr(body.apaarId, 40),
+          aadhaarMasked: optStr(body.aadhaarMasked, 20),
+          category: optStr(body.category, 20) || "GENERAL",
+          religion: optStr(body.religion, 40),
+          rteQuota: Boolean(body.rteQuota),
+          bplStatus: Boolean(body.bplStatus),
+          ekalyanId: optStr(body.ekalyanId, 60),
+          boardRegNo: optStr(body.boardRegNo, 60),
+          siblingDiscount: Number(body.siblingDiscount) || 0,
+          classroomId: optStr(body.classroomId, 64),
+          parentId: optStr(body.parentId, 64),
+          transportRouteId: optStr(body.transportRouteId, 64),
+          enrollmentStatus: "ACTIVE",
+        },
+        include: {
+          user: { select: { id: true, name: true, email: true, phone: true } },
+          classroom: true,
+        },
+      });
+    });
+
+    await recordAudit(
+      session,
+      "STUDENT_ENROLLED",
+      "StudentProfile",
+      student.id,
+      `Enrolled ${name} (${admissionNo})`
+    );
+
+    return jsonOk({ student }, 201);
+  } catch (err) {
+    console.error("POST /api/students error:", err);
+    return jsonError("Failed to enroll student.", 500);
+  }
+}

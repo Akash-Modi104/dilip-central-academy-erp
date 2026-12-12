@@ -1,0 +1,638 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model SchoolConfig {
+  id              String   @id @default("default")
+  schoolName      String   @default("Dilip Central Academy")
+  tagline         String   @default("Light of Knowledge · English Medium Co-Ed Public School (Est. 2006) · Mandu, Ramgarh, Jharkhand")
+  board           String   @default("JAC / State Pattern")
+  udiseCode       String   @default("20241204507")
+  affiliationNo   String   @default("")
+  academicSession String   @default("2026-27")
+  address         String   @default("Mandu, District - Ramgarh, Jharkhand - 825316")
+  phone           String   @default("+91 7352164288")
+  email           String   @default("dilipcentralacademy100@gmail.com")
+  principalName   String   @default("Dr. Arvind Kumar Sinha")
+  lateFinePerDay  Float    @default(20)
+  lateFineCap     Float    @default(500)  // max late fine per invoice
+  graceDays       Int      @default(0)    // days after due date before fines start
+  concessionApprovalLimit Float @default(500) // discounts/waivers above this by an Accountant/Admin need Principal approval
+  accountantExpenseLimit  Float @default(5000) // expenses, receipt reversals, and voids above this by Accountant require Principal/Admin
+  // Automatic jobs: each has its own on/off switch in Settings, and all start OFF
+  autoInvoiceEnabled  Boolean @default(false) // raise monthly invoices automatically
+  autoInvoiceDay      Int     @default(1)     // on this day of the month (1-28)
+  autoLateFineEnabled Boolean @default(false) // add late fines every night
+  autoReminderEnabled Boolean @default(false) // send fee reminders automatically
+  autoReminderDaysBefore Int  @default(3)     // reminder this many days before the due date (and on the day after it)
+  upiId           String   @default("dilipcentral@sbi")
+  upiPayeeName    String   @default("Dilip Central Academy")
+  principalSignature  String @default("")
+  accountantSignature String @default("")
+  updatedAt       DateTime @updatedAt
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("STUDENT") // PRINCIPAL | ADMIN | ACCOUNTANT | LIBRARIAN | TEACHER | STUDENT | PARENT
+  phone        String?
+  isActive     Boolean  @default(true)
+  // Login security
+  mustChangePassword Boolean   @default(false) // forced on first login / after admin reset
+  passwordChangedAt  DateTime? // sessions issued before this are invalid
+  failedLoginCount   Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  resetTokens    PasswordResetToken[]
+
+  studentProfile StudentProfile?
+  teacherProfile TeacherProfile?
+  parentProfile  ParentProfile?
+  announcements  Announcement[]
+  auditLogs      AuditLog[]
+}
+
+model Classroom {
+  id             String   @id @default(cuid())
+  name           String   @unique // e.g. "Class X - A"
+  gradeLevel     String   // e.g. "Class X"
+  section        String   // e.g. "A"
+  stream         String?  // Science | Commerce | Arts | General
+  academicYear   String   @default("2026-27")
+  capacity       Int      @default(40)
+  roomNumber     String?
+  classTeacherId String?
+  classTeacher   TeacherProfile? @relation("ClassTeacher", fields: [classTeacherId], references: [id])
+
+  students       StudentProfile[]
+  classSubjects  ClassSubject[]
+  timetableSlots TimetableSlot[]
+  attendances    Attendance[]
+  exams          Exam[]
+  homeworks      Homework[]
+}
+
+model TeacherProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeId      String   @unique
+  department      String
+  designation     String
+  qualification   String
+  joiningDate     DateTime @default(now())
+  baseSalary      Float    @default(35000)
+  daAllowance     Float    @default(5000)
+  hraAllowance    Float    @default(6000)
+  bankAccount     String?
+  ifscCode        String?
+  panNumber       String?
+  clBalance       Int      @default(12)
+  slBalance       Int      @default(10)
+  elBalance       Int      @default(15)
+  status          String   @default("ACTIVE") // ACTIVE | ON_LEAVE | INACTIVE
+
+  homeroomClasses Classroom[]     @relation("ClassTeacher")
+  classSubjects   ClassSubject[]
+  timetableSlots  TimetableSlot[]
+  leaves          StaffLeave[]    @relation("LeaveTeacher")
+  substitutions   StaffLeave[]    @relation("LeaveSubstitute")
+  payrolls        PayrollRecord[]
+  homeworks       Homework[]
+}
+
+model ParentProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  occupation     String?
+  address        String?
+  emergencyPhone String?
+
+  children StudentProfile[]
+}
+
+model TransportRoute {
+  id            String   @id @default(cuid())
+  routeCode     String   @unique // e.g. "BUS-R1"
+  routeName     String   // e.g. "Lalpur - Circular Rd - Kanke"
+  vehicleNumber String   // e.g. "JH-01-ER-4412"
+  driverName    String
+  driverPhone   String
+  stops         String   // comma-separated stops
+  monthlyFee    Float    @default(1200)
+  capacity      Int      @default(40)
+
+  students StudentProfile[]
+}
+
+model StudentProfile {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admissionNo      String   @unique
+  rollNumber       String?
+  dateOfBirth      String?
+  gender           String?
+  address          String?
+  bloodGroup       String?
+  photoDataUrl     String   @default("")
+  nationality      String   @default("Indian")
+  motherTongue     String?
+  birthPlace       String?
+  previousSchool   String?
+  houseName        String?
+  documentsChecked String?
+  fatherName       String?
+  fatherPhone      String?
+  fatherOccupation String?
+  motherName       String?
+  motherPhone      String?
+  guardianName     String?
+  guardianPhone    String?
+  emergencyContact String?
+  medicalNotes     String?
+  // Indian & Jharkhand statutory fields
+  udisePen         String?
+  apaarId          String?
+  aadhaarMasked    String?
+  category         String   @default("GENERAL") // GENERAL | OBC | BC-I | BC-II | SC | ST
+  religion         String?
+  rteQuota         Boolean  @default(false)
+  bplStatus        Boolean  @default(false)
+  ekalyanId        String?
+  boardRegNo       String?
+  siblingDiscount  Float    @default(0) // percentage 0..100
+  advanceCredit    Float    @default(0) // advance / excess fee balance carried forward
+  enrollmentStatus String   @default("ACTIVE") // ACTIVE | PENDING | GRADUATED | WITHDRAWN | TC_ISSUED
+  admissionDate    DateTime @default(now())
+
+  classroomId      String?
+  classroom        Classroom?      @relation(fields: [classroomId], references: [id])
+  parentId         String?
+  parent           ParentProfile?  @relation(fields: [parentId], references: [id])
+  transportRouteId String?
+  transportRoute   TransportRoute? @relation(fields: [transportRouteId], references: [id])
+
+  attendances   Attendance[]
+  grades        Grade[]
+  invoices      Invoice[]
+  reminders     FeeReminder[]
+  certificates  Certificate[]
+  libraryIssues LibraryIssue[]
+  gatePasses    GatePass[]
+}
+
+model AdmissionApplication {
+  id             String    @id @default(cuid())
+  applicationNo  String?   @unique // human-readable ref e.g. APP-2026-0001
+  applicantName  String
+  email          String
+  phone          String
+  dateOfBirth    String
+  gender         String
+  applyingGrade  String
+  fatherName     String?
+  motherName     String?
+  guardianName   String
+  guardianPhone  String
+  category       String    @default("GENERAL")
+  aadhaarMasked  String?
+  previousSchool String?
+  entranceScore  Float?
+  notes          String?
+  status         String    @default("PENDING") // PENDING | TEST_SCHEDULED | APPROVED | REJECTED | ENROLLED
+  createdAt      DateTime  @default(now())
+  reviewedAt     DateTime?
+}
+
+model Subject {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  name        String
+  department  String
+  credits     Int     @default(4)
+  isOptional  Boolean @default(false)
+  description String?
+
+  classSubjects  ClassSubject[]
+  timetableSlots TimetableSlot[]
+  exams          Exam[]
+  homeworks      Homework[]
+}
+
+model ClassSubject {
+  id          String @id @default(cuid())
+  classroomId String
+  subjectId   String
+  teacherId   String
+
+  classroom Classroom      @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  subject   Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@unique([classroomId, subjectId])
+}
+
+model TimetableSlot {
+  id          String  @id @default(cuid())
+  classroomId String
+  subjectId   String
+  teacherId   String
+  dayOfWeek   String // MONDAY..SATURDAY
+  startTime   String
+  endTime     String
+  room        String?
+
+  classroom Classroom      @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  subject   Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+}
+
+model Attendance {
+  id          String   @id @default(cuid())
+  studentId   String
+  classroomId String
+  date        String // YYYY-MM-DD
+  status      String // PRESENT | ABSENT | LATE | EXCUSED | HALF_DAY
+  remarks     String?
+  alertSent   Boolean  @default(false)
+  markedById  String?
+  createdAt   DateTime @default(now())
+
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classroom Classroom      @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, date])
+}
+
+model Exam {
+  id           String   @id @default(cuid())
+  title        String   // e.g. "Half-Yearly Examination 2026-27"
+  term         String   @default("Half-Yearly") // PT-1 | Half-Yearly | PT-2 | Annual | Pre-Board
+  boardPattern String   @default("JAC") // JAC | CBSE
+  classroomId  String
+  subjectId    String
+  examDate     String // YYYY-MM-DD
+  maxMarks     Float    @default(100)
+  passingMarks Float    @default(33) // JAC/CBSE standard 33%
+  status       String   @default("SCHEDULED") // SCHEDULED | COMPLETED | PUBLISHED
+  createdAt    DateTime @default(now())
+
+  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  subject   Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  grades    Grade[]
+}
+
+model Grade {
+  id            String   @id @default(cuid())
+  examId        String
+  studentId     String
+  marksObtained Float    @default(0)
+  isAbsent      Boolean  @default(false)
+  graceMarks    Float    @default(0)
+  letterGrade   String   // CBSE A1..E2 or JAC division grade
+  division      String?  // 1st Div | 2nd Div | 3rd Div | Fail | AB
+  remarks       String?
+  gradedById    String?
+  updatedAt     DateTime @updatedAt
+
+  exam    Exam           @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([examId, studentId])
+}
+
+model FeeStructure {
+  id               String  @id @default(cuid())
+  title            String
+  gradeLevel       String
+  category         String  @default("TUITION")
+  amount           Float
+  frequency        String  @default("MONTHLY") // MONTHLY | QUARTERLY | ANNUAL | ONE_TIME
+  includeTransport Boolean @default(true)
+  dueDay           Int     @default(10)
+}
+
+model Invoice {
+  id           String    @id @default(cuid())
+  invoiceNo    String    @unique
+  studentId    String
+  title        String
+  category     String    @default("TUITION") // TUITION | TRANSPORT | LAB | LIBRARY | EXAM | UNIFORM | ADMISSION | OTHER
+  billingMonth String?   // YYYY-MM e.g. 2026-12 for Apr-Mar fee card tracking
+  amount       Float
+  discount     Float     @default(0) // Concession / RTE / Sibling waiver
+  lateFine     Float     @default(0)
+  fineWaived   Boolean   @default(false) // once waived, the daily fine job leaves this invoice alone
+  paidAmount   Float     @default(0)
+  parentInvoiceId String? // set on instalments split from another invoice
+  dueDate      String // YYYY-MM-DD
+  status       String    @default("UNPAID") // UNPAID | PARTIAL | PAID | OVERDUE | WAIVED | VOID
+  voidReason   String?
+  voidedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt // last change (payment, fine, discount...) - used to list recent activity first
+
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  items     InvoiceItem[]
+  payments  Payment[]
+  reminders FeeReminder[]
+  approvals FeeApproval[]
+}
+
+model InvoiceItem {
+  id        String @id @default(cuid())
+  invoiceId String
+  head      String // e.g. "Tuition Fee", "Bus Route BUS-R1 (Lalpur - Kanke)"
+  category  String @default("TUITION")
+  amount    Float
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model Payment {
+  id           String   @id @default(cuid())
+  receiptNo    String   @unique
+  invoiceId    String
+  amount       Float
+  method       String   @default("UPI") // UPI | CASH | CHEQUE | DD | BANK_TRANSFER | CARD | ONLINE
+  reference    String?
+  chequeNo     String?
+  chequeStatus String?  // CLEARED | PENDING | BOUNCED
+  advanceCredited Float @default(0) // part of the money received that went to the student's advance wallet
+  status       String   @default("ACTIVE") // ACTIVE | REVERSED (receipt kept for audit, excluded from totals)
+  reversedAt   DateTime?
+  reversedById String?
+  reverseReason String?
+  depositId    String?  // bank deposit slip this cash/cheque went into
+  paidAt       DateTime @default(now())
+  recordedById String?
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model FeeReminder {
+  id           String   @id @default(cuid())
+  invoiceId    String
+  studentId    String
+  recipient    String
+  phone        String?
+  channel      String   @default("PORTAL_WHATSAPP") // PORTAL_WHATSAPP | SMS | EMAIL
+  templateType String   @default("POLITE_DUE") // POLITE_DUE | OVERDUE_1 | FINAL_NOTICE
+  language     String   @default("EN") // EN | HI
+  message      String
+  deliveryStatus String @default("TO_SEND") // EMAILED | TO_SEND (staff send it with one click on WhatsApp) | SENT_WHATSAPP (staff confirmed)
+  deliveryNote String?
+  sentById     String
+  sentAt       DateTime @default(now())
+
+  invoice Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model StaffLeave {
+  id           String   @id @default(cuid())
+  teacherId    String
+  leaveType    String // CL | SL | EL | LOP
+  startDate    String // YYYY-MM-DD
+  endDate      String // YYYY-MM-DD
+  reason       String
+  status       String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  substituteId String?
+  reviewedById String?
+  createdAt    DateTime @default(now())
+
+  teacher    TeacherProfile  @relation("LeaveTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  substitute TeacherProfile? @relation("LeaveSubstitute", fields: [substituteId], references: [id])
+}
+
+model PayrollRecord {
+  id              String    @id @default(cuid())
+  teacherId       String
+  month           String // YYYY-MM
+  baseSalary      Float
+  daAllowance     Float     @default(0)
+  hraAllowance    Float     @default(0)
+  otherAllowances Float     @default(0)
+  epfDeduction    Float     @default(0)
+  esiDeduction    Float     @default(0)
+  professionalTax Float     @default(200) // Jharkhand PT
+  tdsDeduction    Float     @default(0)
+  lopDeduction    Float     @default(0)
+  netPay          Float
+  status          String    @default("PENDING") // PENDING | PAID
+  paidAt          DateTime?
+  notes           String?
+
+  teacher TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherId, month])
+}
+
+model Announcement {
+  id          String   @id @default(cuid())
+  title       String
+  body        String
+  audience    String   @default("ALL") // ALL | TEACHERS | STUDENTS | PARENTS
+  priority    String   @default("NORMAL") // NORMAL | IMPORTANT | URGENT
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  publishedAt DateTime @default(now())
+}
+
+model Homework {
+  id          String   @id @default(cuid())
+  classroomId String
+  subjectId   String
+  teacherId   String
+  title       String
+  description String
+  dueDate     String // YYYY-MM-DD
+  createdAt   DateTime @default(now())
+
+  classroom Classroom      @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  subject   Subject        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+}
+
+model Certificate {
+  id             String   @id @default(cuid())
+  certificateNo  String   @unique // e.g. TC/2026-27/001
+  type           String   // TRANSFER | BONAFIDE | CHARACTER | FEE_PAID
+  studentId      String
+  reason         String?
+  conduct          String   @default("Good & Satisfactory")
+  feeCleared       Boolean  @default(true)
+  includeFeeStatus Boolean  @default(false)
+  overrideReason   String?  // set only when admin explicitly overrides a dues block
+  status         String   @default("ACTIVE") // ACTIVE | REVOKED
+  revokedAt      DateTime?
+  revokeReason   String?
+  issuedByName   String
+  issuedAt       DateTime @default(now())
+
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model LibraryBook {
+  id              String @id @default(cuid())
+  accessionNo     String @unique // e.g. LIB-1001
+  title           String
+  author          String
+  category        String
+  isbn            String?
+  shelf           String?
+  totalCopies     Int    @default(3)
+  availableCopies Int    @default(3)
+
+  issues LibraryIssue[]
+}
+
+model LibraryIssue {
+  id         String    @id @default(cuid())
+  bookId     String
+  studentId  String
+  issuedDate String // YYYY-MM-DD
+  dueDate    String // YYYY-MM-DD
+  returnDate String?
+  fineAmount Float     @default(0)
+  status     String    @default("ISSUED") // ISSUED | RETURNED | OVERDUE
+
+  book    LibraryBook    @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model Holiday {
+  id          String @id @default(cuid())
+  date        String @unique // YYYY-MM-DD
+  title       String
+  type        String @default("STATE_HOLIDAY") // STATE_HOLIDAY | NATIONAL | VACATION | SCHOOL_EVENT
+  description String?
+}
+
+model GatePass {
+  id           String   @id @default(cuid())
+  passNo       String   @unique
+  passType     String   @default("STUDENT_EARLY_LEAVE") // STUDENT_EARLY_LEAVE | VISITOR
+  studentId    String?
+  visitorName  String
+  visitorPhone String
+  purpose      String
+  approvedBy   String
+  outTime      String?
+  inTime       String?
+  createdAt    DateTime @default(now())
+
+  student StudentProfile? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model ExpenseRecord {
+  id          String   @id @default(cuid())
+  title       String
+  category    String   // UTILITIES | MAINTENANCE | TRANSPORT_FUEL | SALARY | SUPPLIES | OTHER
+  amount      Float
+  paidTo      String
+  method      String   @default("BANK_TRANSFER")
+  expenseDate String // YYYY-MM-DD
+  notes       String?
+  createdAt   DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actorName String
+  actorRole String
+  action    String   // e.g. "FEE_WAIVER", "GRADE_UPDATE", "TC_ISSUED", "CLASS_PROMOTION"
+  entity    String   // e.g. "Invoice", "Grade", "Certificate"
+  entityId  String?
+  details   String
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+}
+
+model PasswordResetToken {
+  id          String    @id @default(cuid())
+  userId      String
+  tokenHash   String    @unique // sha256 of the token; the raw token is only ever in the link
+  purpose     String    @default("RESET") // RESET (forgot password) | ADMIN_RESET (link generated by admin)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Discount / waiver above the school's limit, raised by an Accountant and decided by the Principal
+model FeeApproval {
+  id            String    @id @default(cuid())
+  invoiceId     String
+  type          String    // DISCOUNT | WAIVE_FINE
+  amount        Float
+  reason        String
+  status        String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  requestedById String
+  requestedBy   String
+  decidedById   String?
+  decidedBy     String?
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+// Money paid back to a parent (from the advance wallet, or a credit note on a paid invoice)
+model Refund {
+  id          String   @id @default(cuid())
+  refundNo    String   @unique // REF-2026-0001
+  studentId   String
+  invoiceId   String?
+  amount      Float
+  method      String   // CASH | BANK_TRANSFER | UPI | CHEQUE
+  reference   String?
+  reason      String
+  kind        String   @default("WALLET_REFUND") // WALLET_REFUND | CREDIT_NOTE
+  createdById String
+  createdBy   String
+  createdAt   DateTime @default(now())
+}
+
+// Cash and cheques taken to the bank together
+model BankDeposit {
+  id          String   @id @default(cuid())
+  depositNo   String   @unique // DEP-2026-0001
+  depositDate String   // YYYY-MM-DD
+  bankName    String
+  reference   String?  // slip / challan number
+  cashAmount  Float    @default(0)
+  chequeAmount Float   @default(0)
+  reconciled  Boolean  @default(false) // ticked when it appears in the bank statement
+  createdById String
+  createdBy   String
+  createdAt   DateTime @default(now())
+}
+
+// Log of automatic jobs (monthly invoicing, late fines, reminders) so they never run twice
+model JobRun {
+  id        String   @id @default(cuid())
+  job       String   // AUTO_INVOICE | LATE_FINES | REMINDERS
+  runKey    String   @unique // e.g. AUTO_INVOICE:2026-12
+  result    String
+  createdAt DateTime @default(now())
+}

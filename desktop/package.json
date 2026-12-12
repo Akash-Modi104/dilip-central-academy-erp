@@ -1,0 +1,48 @@
+{
+  "name": "dilip-central-academy-desktop",
+  "version": "1.0.0",
+  "description": "Dilip Central Academy (Mandu, Ramgarh) — Offline-First School ERP Desktop App with Automatic Dual Local & Cloud Backups",
+  "main": "main.js",
+  "author": "Dilip Central Academy",
+  "license": "PROPRIETARY",
+  "scripts": {
+    "start": "electron .",
+    "pack:mac": "electron-builder --mac",
+    "pack:win": "electron-builder --win portable nsis"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "tech.dilipcentralacademy.erp",
+    "productName": "Dilip Central Academy ERP",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "package.json",
+      "../.next/**/*",
+      "../public/**/*",
+      "../prisma/schema.prisma",
+      "../prisma/dev.db",
+      "../node_modules/**/*",
+      "../package.json",
+      "../next.config.ts"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dir",
+        "zip"
+      ],
+      "category": "public.app-category.education"
+    }
+  }
+}

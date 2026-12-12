@@ -1,0 +1,246 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { busCapacityError, classCapacityError } from "@/lib/capacity";
+import {
+  BLOOD_GROUP_OPTIONS,
+  CATEGORY_OPTIONS,
+  isNonStringValue,
+  normalizeIndianMobile,
+  optStr,
+  validateStudentDob,
+} from "@/lib/validation";
+import { recordAudit } from "@/lib/audit";
+import { assertSameOrigin, jsonError, jsonOk, parseJsonBody, requireSession } from "@/lib/api-utils";
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { id } = await context.params;
+    const { body, errorResponse: bodyErr } = await parseJsonBody(request);
+    if (bodyErr) return bodyErr;
+
+    const SCALAR_STR_FIELDS = [
+      "name", "phone", "rollNumber", "dateOfBirth", "gender", "bloodGroup",
+      "photoDataUrl", "nationality", "motherTongue", "birthPlace", "previousSchool",
+      "houseName", "documentsChecked", "address", "fatherName", "fatherPhone",
+      "fatherOccupation", "motherName", "motherPhone", "guardianName", "guardianPhone",
+      "emergencyContact", "medicalNotes", "udisePen", "apaarId", "aadhaarMasked",
+      "category", "ekalyanId", "classroomId", "transportRouteId", "enrollmentStatus",
+    ] as const;
+    for (const field of SCALAR_STR_FIELDS) {
+      if (isNonStringValue(body[field])) {
+        return jsonError(`Invalid field type for ${field}.`, 400);
+      }
+    }
+
+    const existing = await prisma.studentProfile.findUnique({
+      where: { id },
+      include: { user: { select: { id: true, name: true, email: true, phone: true } } },
+    });
+    if (!existing) {
+      return jsonError("Student not found.", 404);
+    }
+
+    if (body.classroomId && body.classroomId !== existing.classroomId) {
+      const capErr = await classCapacityError(String(body.classroomId), id);
+      if (capErr) return jsonError(capErr, 409);
+    }
+    if (body.transportRouteId && body.transportRouteId !== existing.transportRouteId) {
+      const capErr = await busCapacityError(String(body.transportRouteId), id);
+      if (capErr) return jsonError(capErr, 409);
+    }
+
+    const VALID_STATUSES = ["ACTIVE", "PENDING", "GRADUATED", "WITHDRAWN", "TC_ISSUED"];
+    if (body.enrollmentStatus && !VALID_STATUSES.includes(String(body.enrollmentStatus))) {
+      return jsonError("Invalid enrollment status.", 400);
+    }
+    if (session.role === "PRINCIPAL" && body.siblingDiscount !== undefined) {
+      return jsonError("Fee concession percentages can only be changed by Owner / Admin.", 403);
+    }
+    if (body.category && !CATEGORY_OPTIONS.includes(String(body.category))) {
+      return jsonError("Invalid social category.", 400);
+    }
+    if (body.bloodGroup && !BLOOD_GROUP_OPTIONS.includes(String(body.bloodGroup))) {
+      return jsonError("Invalid blood group.", 400);
+    }
+    if (body.dateOfBirth !== undefined && String(body.dateOfBirth || "").trim() !== "") {
+      const dobErr = validateStudentDob(String(body.dateOfBirth));
+      if (dobErr) return jsonError(dobErr, 400);
+    }
+    const normOptPhone = (val: unknown, label: string): string | null | undefined => {
+      if (val === undefined) return undefined;
+      const raw = String(val || "").trim();
+      if (!raw) return null;
+      const mob = normalizeIndianMobile(raw);
+      if (!mob) throw new Error(`${label} must be a valid 10-digit Indian mobile number.`);
+      return mob;
+    };
+    let normalizedFatherPhone: string | null | undefined;
+    let normalizedMotherPhone: string | null | undefined;
+    let normalizedEmergencyPhone: string | null | undefined;
+    try {
+      normalizedFatherPhone = normOptPhone(body.fatherPhone, "Father phone");
+      normalizedMotherPhone = normOptPhone(body.motherPhone, "Mother phone");
+      normalizedEmergencyPhone = normOptPhone(body.emergencyContact, "Emergency contact");
+    } catch (e) {
+      return jsonError((e as Error).message, 400);
+    }
+    let normalizedSiblingDisc: number | undefined = undefined;
+    if (body.siblingDiscount !== undefined) {
+      const sib = Number(body.siblingDiscount);
+      if (!Number.isFinite(sib) || sib < 0 || sib > 100) {
+        return jsonError("Sibling discount must be between 0 and 100%.", 400);
+      }
+      normalizedSiblingDisc = sib;
+    }
+    let normalizedGuardianPhone: string | null | undefined = undefined;
+    if (body.guardianPhone !== undefined) {
+      const raw = String(body.guardianPhone || "").trim();
+      if (!raw) {
+        normalizedGuardianPhone = null;
+      } else {
+        const mob = normalizeIndianMobile(raw);
+        if (!mob) return jsonError("Guardian phone must be a valid 10-digit Indian mobile number.", 400);
+        normalizedGuardianPhone = mob;
+      }
+    }
+
+    let normalizedPhoto: string | undefined = undefined;
+    if (body.photoDataUrl !== undefined) {
+      const pRaw = String(body.photoDataUrl || "").trim();
+      if (
+        pRaw &&
+        !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]{10,220000}$/.test(pRaw)
+      ) {
+        return jsonError("Student photo must be a PNG/JPEG image under 160 KB.", 400);
+      }
+      normalizedPhoto = pRaw;
+    }
+
+    const userData = {
+      ...(body.name ? { name: optStr(body.name, 120) || existing.user.name } : {}),
+      ...(body.phone !== undefined ? { phone: optStr(body.phone, 30) } : {}),
+    };
+
+    const profileData = {
+      ...(body.classroomId !== undefined
+        ? { classroomId: optStr(body.classroomId, 64) }
+        : {}),
+      ...(body.transportRouteId !== undefined
+        ? { transportRouteId: optStr(body.transportRouteId, 64) }
+        : {}),
+      ...(body.enrollmentStatus
+        ? { enrollmentStatus: optStr(body.enrollmentStatus, 30) || existing.enrollmentStatus }
+        : {}),
+      ...(body.rollNumber !== undefined ? { rollNumber: optStr(body.rollNumber, 30) } : {}),
+      ...(body.dateOfBirth !== undefined ? { dateOfBirth: optStr(body.dateOfBirth, 20) } : {}),
+      ...(body.gender !== undefined ? { gender: optStr(body.gender, 20) } : {}),
+      ...(body.bloodGroup !== undefined ? { bloodGroup: optStr(body.bloodGroup, 10) } : {}),
+      ...(normalizedPhoto !== undefined ? { photoDataUrl: normalizedPhoto } : {}),
+      ...(body.nationality !== undefined ? { nationality: optStr(body.nationality, 60) || "Indian" } : {}),
+      ...(body.motherTongue !== undefined ? { motherTongue: optStr(body.motherTongue, 60) } : {}),
+      ...(body.birthPlace !== undefined ? { birthPlace: optStr(body.birthPlace, 120) } : {}),
+      ...(body.previousSchool !== undefined ? { previousSchool: optStr(body.previousSchool, 160) } : {}),
+      ...(body.houseName !== undefined ? { houseName: optStr(body.houseName, 60) } : {}),
+      ...(body.documentsChecked !== undefined ? { documentsChecked: optStr(body.documentsChecked, 240) } : {}),
+      ...(body.udisePen !== undefined ? { udisePen: optStr(body.udisePen, 40) } : {}),
+      ...(body.apaarId !== undefined ? { apaarId: optStr(body.apaarId, 40) } : {}),
+      ...(body.aadhaarMasked !== undefined ? { aadhaarMasked: optStr(body.aadhaarMasked, 20) } : {}),
+      ...(body.category !== undefined ? { category: optStr(body.category, 20) || existing.category } : {}),
+      ...(body.ekalyanId !== undefined ? { ekalyanId: optStr(body.ekalyanId, 60) } : {}),
+      ...(body.rteQuota !== undefined ? { rteQuota: Boolean(body.rteQuota) } : {}),
+      ...(body.bplStatus !== undefined ? { bplStatus: Boolean(body.bplStatus) } : {}),
+      ...(normalizedSiblingDisc !== undefined ? { siblingDiscount: normalizedSiblingDisc } : {}),
+      ...(body.fatherName !== undefined ? { fatherName: optStr(body.fatherName, 100) } : {}),
+      ...(normalizedFatherPhone !== undefined ? { fatherPhone: normalizedFatherPhone } : {}),
+      ...(body.fatherOccupation !== undefined ? { fatherOccupation: optStr(body.fatherOccupation, 100) } : {}),
+      ...(body.motherName !== undefined ? { motherName: optStr(body.motherName, 100) } : {}),
+      ...(normalizedMotherPhone !== undefined ? { motherPhone: normalizedMotherPhone } : {}),
+      ...(body.guardianName !== undefined ? { guardianName: optStr(body.guardianName, 100) } : {}),
+      ...(normalizedGuardianPhone !== undefined ? { guardianPhone: normalizedGuardianPhone } : {}),
+      ...(normalizedEmergencyPhone !== undefined ? { emergencyContact: normalizedEmergencyPhone } : {}),
+      ...(body.medicalNotes !== undefined ? { medicalNotes: optStr(body.medicalNotes, 250) } : {}),
+      ...(body.address !== undefined ? { address: optStr(body.address, 250) } : {}),
+    };
+
+    if (Object.keys(userData).length === 0 && Object.keys(profileData).length === 0) {
+      return jsonError("No valid student update fields provided.", 400);
+    }
+
+    const includeStudent = {
+      user: { select: { id: true, name: true, email: true, phone: true } },
+      classroom: true,
+      transportRoute: true,
+    } as const;
+
+    const updated =
+      Object.keys(userData).length > 0
+        ? await prisma.$transaction(
+            async (tx) => {
+              await tx.user.update({ where: { id: existing.userId }, data: userData });
+              return tx.studentProfile.update({
+                where: { id },
+                data: profileData,
+                include: includeStudent,
+              });
+            },
+            { timeout: 15000 }
+          )
+        : await prisma.studentProfile.update({
+            where: { id },
+            data: profileData,
+            include: includeStudent,
+          });
+
+    await recordAudit(
+      session,
+      "STUDENT_UPDATED",
+      "StudentProfile",
+      id,
+      `Updated student profile ${existing.admissionNo}`
+    );
+
+    return jsonOk({ student: updated });
+  } catch (err) {
+    console.error("PATCH /api/students/[id] error:", err);
+    return jsonError("Failed to update student.", 500);
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const csrfErr = assertSameOrigin(request);
+  if (csrfErr) return csrfErr;
+  const { session, errorResponse } = await requireSession(["ADMIN", "PRINCIPAL"]);
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { id } = await context.params;
+    const student = await prisma.studentProfile.findUnique({
+      where: { id },
+      include: { user: { select: { name: true } } },
+    });
+    if (!student) {
+      return jsonError("Student not found.", 404);
+    }
+    await prisma.user.delete({ where: { id: student.userId } });
+    await recordAudit(
+      session,
+      "STUDENT_DELETED",
+      "StudentProfile",
+      id,
+      `Removed student ${student.user.name} (${student.admissionNo})`
+    );
+    return jsonOk({ ok: true });
+  } catch (err) {
+    console.error("DELETE /api/students/[id] error:", err);
+    return jsonError("Failed to remove student.", 500);
+  }
+}

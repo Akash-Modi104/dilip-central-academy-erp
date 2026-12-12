@@ -1,0 +1,135 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { generateTempPassword } from "@/lib/security";
+import { classCapacityError } from "@/lib/capacity";
+import { nextAdmissionNos } from "@/lib/sequence";
+import { hashPassword } from "@/lib/password";
+import { recordAudit } from "@/lib/audit";
+import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { id } = await context.params;
+    const { body, errorResponse: bodyErr } = await parseJsonBody(request);
+    if (bodyErr) return bodyErr;
+    const status = String(body.status || "");
+    const classroomId = body.classroomId ? String(body.classroomId) : null;
+    const entranceScore =
+      body.entranceScore !== undefined && body.entranceScore !== "" && body.entranceScore !== null
+        ? Number(body.entranceScore)
+        : undefined;
+
+    if (!["PENDING", "TEST_SCHEDULED", "APPROVED", "REJECTED", "ENROLLED"].includes(status)) {
+      return jsonError("Invalid application status.", 400);
+    }
+
+    const app = await prisma.admissionApplication.findUnique({ where: { id } });
+    if (!app) {
+      return jsonError("Application not found.", 404);
+    }
+
+    if (app.status === "ENROLLED") {
+      return jsonError("This applicant is already enrolled. Make changes on the student's record instead.", 409);
+    }
+    if (status === "ENROLLED" && !classroomId) return jsonError("Choose the class to enrol into.", 400);
+    if (entranceScore !== undefined && (!Number.isFinite(entranceScore) || entranceScore < 0 || entranceScore > 100)) {
+      return jsonError("Entrance score must be between 0 and 100.", 400);
+    }
+
+    if (status === "ENROLLED") {
+      if (app.status !== "APPROVED") {
+        return jsonError("Only APPROVED applications can be enrolled.", 400);
+      }
+      const capErr = await classCapacityError(classroomId);
+      if (capErr) return jsonError(capErr, 409);
+      const existingUser = await prisma.user.findUnique({
+        where: { email: app.email.toLowerCase() },
+      });
+      if (existingUser) {
+        return jsonError(
+          "A student or user account with this applicant's email already exists.",
+          409
+        );
+      }
+
+      const result = await prisma.$transaction(async (tx) => {
+        const [admissionNo] = await nextAdmissionNos(1, undefined, tx);
+        const user = await tx.user.create({
+          data: {
+            email: app.email.toLowerCase(),
+            name: app.applicantName,
+            phone: app.phone,
+            role: "STUDENT",
+            passwordHash: hashPassword(generateTempPassword()),
+            mustChangePassword: true,
+          },
+        });
+        const student = await tx.studentProfile.create({
+          data: {
+            userId: user.id,
+            admissionNo,
+            dateOfBirth: app.dateOfBirth,
+            gender: app.gender,
+            fatherName: app.fatherName,
+            motherName: app.motherName,
+            guardianName: app.guardianName,
+            guardianPhone: app.guardianPhone,
+            category: app.category,
+            aadhaarMasked: app.aadhaarMasked,
+            previousSchool: app.previousSchool,
+            classroomId,
+            enrollmentStatus: "ACTIVE",
+          },
+        });
+        const updatedApp = await tx.admissionApplication.update({
+          where: { id },
+          data: { status: "ENROLLED", reviewedAt: new Date() },
+        });
+        return { application: updatedApp, student };
+      });
+
+      await recordAudit(
+        session,
+        "ADMISSION_ENROLLED",
+        "StudentProfile",
+        result.student.id,
+        `Enrolled ${app.applicantName} as ${result.student.admissionNo}.`
+      );
+
+      return jsonOk(result);
+    }
+
+    const updated = await prisma.admissionApplication.update({
+      where: { id },
+      data: {
+        status,
+        ...(entranceScore !== undefined && Number.isFinite(entranceScore)
+          ? { entranceScore }
+          : {}),
+        ...(body.notes !== undefined ? { notes: body.notes ? String(body.notes) : null } : {}),
+        reviewedAt: new Date(),
+      },
+    });
+
+    await recordAudit(
+      session,
+      "ADMISSION_UPDATED",
+      "AdmissionApplication",
+      id,
+      `Marked ${app.applicantName} as ${status}${
+        entranceScore !== undefined ? ` (Score: ${entranceScore})` : ""
+      }.`
+    );
+
+    return jsonOk({ application: updated });
+  } catch (err) {
+    console.error("PATCH /api/admissions/[id] error:", err);
+    return jsonError("Failed to update admission application.", 500);
+  }
+}

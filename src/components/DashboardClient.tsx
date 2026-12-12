@@ -1,0 +1,848 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Users,
+  UserCheck,
+  IndianRupee,
+  Calendar,
+  Award,
+  Megaphone,
+  Briefcase,
+  UserPlus,
+  BookOpen,
+  Library,
+  ArrowUpRight,
+  NotebookPen,
+} from "lucide-react";
+import { AppShell } from "./AppShell";
+import { Badge, statusVariant } from "./Badge";
+import { Pagination, paginateSlice } from "./Pagination";
+import { displayFirstName, formatCurrency, formatDate } from "@/lib/format";
+import type { SessionUser } from "@/lib/auth";
+
+interface DashboardData {
+  role: string;
+  schoolConfig?: {
+    schoolName: string;
+    tagline: string;
+    board?: string;
+    udiseCode: string;
+    academicSession: string;
+  } | null;
+  stats: Record<string, number>;
+  announcements: Array<{
+    id: string;
+    title: string;
+    body: string;
+    audience: string;
+    priority: string;
+    publishedAt: string;
+    author: { name: string; role: string };
+  }>;
+  upcomingHolidays?: Array<{
+    id: string;
+    date: string;
+    title: string;
+    type: string;
+  }>;
+  upcomingExams?: Array<{
+    id: string;
+    title: string;
+    examDate: string;
+    classroom: { name: string };
+    subject: { name: string };
+  }>;
+  classrooms?: Array<{
+    id: string;
+    name: string;
+    roomNumber: string | null;
+    capacity: number;
+    _count: { students: number };
+  }>;
+  todaySlots?: Array<{
+    id: string;
+    startTime: string;
+    endTime: string;
+    room: string | null;
+    subject: { name: string };
+    classroom?: { name: string };
+    teacher?: { user: { name: string } };
+  }>;
+  assignedClasses?: Array<{
+    id: string;
+    classroom: { id: string; name: string; _count: { students: number } };
+    subject: { name: string; code: string };
+  }>;
+  recentGrades?: Array<{
+    id: string;
+    marksObtained: number;
+    isAbsent: boolean;
+    letterGrade: string;
+    division?: string | null;
+    exam: { title: string; maxMarks: number; subject: { name: string } };
+  }>;
+  homeworks?: Array<{
+    id: string;
+    title: string;
+    dueDate: string;
+    subject: { name: string };
+  }>;
+  feeReminders?: Array<{
+    id: string;
+    message: string;
+    sentAt: string;
+  }>;
+  children?: Array<{
+    id: string;
+    name: string;
+    admissionNo: string;
+    classroom: string;
+    transportRoute?: string | null;
+    attendanceRate: number;
+    avgScore: number;
+    outstanding: number;
+  }>;
+}
+
+function StatCard({
+  label,
+  value,
+  sub,
+  icon: Icon,
+  accent,
+  href,
+}: {
+  label: string;
+  value: string | number;
+  sub?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  accent: string;
+  href?: string;
+}) {
+  const inner = (
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0">
+        <p className="flex items-center gap-1 text-xs font-medium uppercase tracking-wider text-slate-500">
+          <span className="truncate">{label}</span>
+          {href && <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-indigo-600" />}
+        </p>
+        <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
+        {sub && <p className="mt-1 text-xs text-slate-500">{sub}</p>}
+      </div>
+      <div className={`shrink-0 rounded-lg p-2.5 ${accent}`}>
+        <Icon className="h-5 w-5" />
+      </div>
+    </div>
+  );
+
+  if (href) {
+    return (
+      <Link
+        href={href}
+        className="group card-hover animate-fade-in-up block rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-indigo-300 hover:shadow-md"
+      >
+        {inner}
+      </Link>
+    );
+  }
+  return (
+    <div className="card-hover animate-fade-in-up rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+      {inner}
+    </div>
+  );
+}
+
+export function DashboardClient({ user }: { user: SessionUser }) {
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [classPage, setClassPage] = useState(1);
+
+  useEffect(() => {
+    fetch("/api/dashboard")
+      .then((r) => r.json())
+      .then((d) => setData(d))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const heroMeta: Record<string, { tag: string; headline: string; img: string; ctaHref: string; ctaLabel: string }> = {
+    ADMIN: {
+      tag: "Owner / Director Overview",
+      headline: "Complete financial pulse, admissions, attendance & school governance.",
+      img: "/images/finance-desk.jpg",
+      ctaHref: "/guide",
+      ctaLabel: "ERP User Guide",
+    },
+    PRINCIPAL: {
+      tag: "Academic Leadership Desk",
+      headline: "Student strength, daily attendance, examinations, leaves & certificates.",
+      img: "/images/academic-hall.jpg",
+      ctaHref: "/exams",
+      ctaLabel: "Exams & Results",
+    },
+    ACCOUNTANT: {
+      tag: "Fees, Accounts & Payroll Desk",
+      headline: "Counter receipts, multi-month billing, day book & statutory payroll.",
+      img: "/images/finance-desk.jpg",
+      ctaHref: "/fees",
+      ctaLabel: "Open Fee Counter",
+    },
+    TEACHER: {
+      tag: "Faculty Teaching Workspace",
+      headline: "Today's timetable periods, attendance roll call, homework & marksheets.",
+      img: "/images/academic-hall.jpg",
+      ctaHref: "/attendance",
+      ctaLabel: "Mark Attendance",
+    },
+    LIBRARIAN: {
+      tag: "Library Circulation Desk",
+      headline: "Catalog titles, active issues, returns and overdue fine tracking.",
+      img: "/images/academic-hall.jpg",
+      ctaHref: "/library",
+      ctaLabel: "Open Library",
+    },
+  };
+  const hero = heroMeta[data?.role || user.role] || {
+    tag: "Campus Overview",
+    headline: "Attendance, academic progress, notices and fee updates.",
+    img: "/images/academic-hall.png",
+    ctaHref: "/guide",
+    ctaLabel: "Help & Guide",
+  };
+
+  return (
+    <AppShell
+      user={user}
+      title={`Welcome, ${displayFirstName(user.name)}`}
+      subtitle={
+        data?.schoolConfig
+          ? `${data.schoolConfig.schoolName} · UDISE: ${data.schoolConfig.udiseCode} · Session ${data.schoolConfig.academicSession}`
+          : "School Management Overview"
+      }
+    >
+      {loading || !data ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white"
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Clean Role-Specific Visual Header */}
+          <div className="animate-fade-in-up overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <div className="grid items-center gap-4 p-5 sm:p-6 md:grid-cols-3">
+              <div className="md:col-span-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700">
+                  {hero.tag} · Session {data.schoolConfig?.academicSession || "2026-27"}
+                </span>
+                <h2 className="mt-2.5 text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+                  {data.schoolConfig?.schoolName || "Dilip Central Academy"}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                  {hero.headline}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Link
+                    href={hero.ctaHref}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
+                  >
+                    {hero.ctaLabel} <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                  {hero.ctaHref !== "/guide" && (
+                    <Link
+                      href="/guide"
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                    >
+                      User Guide
+                    </Link>
+                  )}
+                </div>
+              </div>
+              <div className="hidden h-36 overflow-hidden rounded-xl border border-slate-100 bg-slate-50 md:block">
+                <img
+                  src={hero.img}
+                  alt={hero.tag}
+                  className="animate-float-slow h-full w-full object-cover"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* OWNER / ADMIN — 6 clean clickable KPI cards */}
+          {data.role === "ADMIN" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <StatCard
+                label="Active Students"
+                value={data.stats.totalStudents}
+                sub={`${data.stats.classroomCount} classes (${data.stats.seatUtilizationPct ?? 0}% capacity) · ${data.stats.pendingAdmissions} admissions open`}
+                icon={Users}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/students"
+              />
+              <StatCard
+                label="Today Attendance"
+                value={(data.stats.attendanceRate as number | null) == null ? "Not marked" : `${data.stats.attendanceRate}%`}
+                sub={`${data.stats.attendanceMarkedToday}/${data.stats.totalStudents} students · ${data.stats.classesMarkedToday ?? 0}/${data.stats.classroomCount} classes`}
+                icon={UserCheck}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/attendance"
+              />
+              <StatCard
+                label="Fees Collected"
+                value={formatCurrency(data.stats.totalCollected)}
+                sub={`${data.stats.collectionRatePct ?? 0}% of ${formatCurrency(data.stats.totalBilled)} billed`}
+                icon={IndianRupee}
+                accent="bg-sky-50 text-sky-600"
+                href="/fees"
+              />
+              <StatCard
+                label="Today Fee Counter"
+                value={formatCurrency(data.stats.todayCollected ?? 0)}
+                sub={`${data.stats.todayTxCount ?? 0} receipts collected today · ${data.stats.pendingFeeApprovals ?? 0} approvals waiting`}
+                icon={IndianRupee}
+                accent="bg-teal-50 text-teal-600"
+                href="/accounts"
+              />
+              <StatCard
+                label="Outstanding & Overdue"
+                value={formatCurrency(data.stats.outstandingFees)}
+                sub={`${data.stats.overdueInvoicesCount ?? 0} overdue (${formatCurrency(data.stats.overdueAmount ?? 0)})`}
+                icon={IndianRupee}
+                accent="bg-amber-50 text-amber-600"
+                href="/fees"
+              />
+              <StatCard
+                label="Net Surplus & Staff"
+                value={formatCurrency(data.stats.netSurplus ?? 0)}
+                sub={`Exp ${formatCurrency(data.stats.totalExpenses)} · Payroll paid ${formatCurrency(data.stats.payrollPaid ?? 0)} · ${data.stats.pendingLeaves} leaves`}
+                icon={Briefcase}
+                accent="bg-violet-50 text-violet-600"
+                href="/accounts"
+              />
+            </div>
+          )}
+
+          {/* PRINCIPAL — 6 clean academic/ops KPI cards (zero money) */}
+          {data.role === "PRINCIPAL" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <StatCard
+                label="Active Students"
+                value={data.stats.totalStudents}
+                sub={`${data.stats.classroomCount} classrooms (${data.stats.seatUtilizationPct ?? 0}% capacity)`}
+                icon={Users}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/students"
+              />
+              <StatCard
+                label="Today Attendance"
+                value={(data.stats.attendanceRate as number | null) == null ? "Not marked" : `${data.stats.attendanceRate}%`}
+                sub={`${data.stats.attendanceMarkedToday}/${data.stats.totalStudents} students · ${data.stats.classesMarkedToday ?? 0}/${data.stats.classroomCount} classes`}
+                icon={UserCheck}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/attendance"
+              />
+              <StatCard
+                label="Faculty & Leave Queue"
+                value={`${data.stats.totalTeachers} Staff`}
+                sub={`${data.stats.pendingLeaves} pending leave requests`}
+                icon={Briefcase}
+                accent="bg-sky-50 text-sky-600"
+                href="/hr"
+              />
+              <StatCard
+                label="Admissions Open"
+                value={data.stats.pendingAdmissions}
+                sub="Applicants awaiting test or decision"
+                icon={UserPlus}
+                accent="bg-amber-50 text-amber-600"
+                href="/admissions"
+              />
+              <StatCard
+                label="Exams & Report Cards"
+                value={`${data.stats.upcomingExamsCount ?? 0} / ${data.stats.publishedExamsCount ?? 0}`}
+                sub="Scheduled upcoming · Published results"
+                icon={Award}
+                accent="bg-violet-50 text-violet-600"
+                href="/exams"
+              />
+              <StatCard
+                label="Certificates, Library & Gate"
+                value={`${data.stats.certificatesCount ?? 0} Certs`}
+                sub={`${data.stats.issuedBooks} books out · ${data.stats.openGatePasses ?? 0} open gate passes`}
+                icon={BookOpen}
+                accent="bg-teal-50 text-teal-600"
+                href="/certificates"
+              />
+            </div>
+          )}
+
+          {/* ACCOUNTANT — 6 clean financial KPI cards */}
+          {data.role === "ACCOUNTANT" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <StatCard
+                label="Today Collection"
+                value={formatCurrency(data.stats.todayCollected ?? 0)}
+                sub={`${data.stats.todayTxCount ?? 0} counter receipts today`}
+                icon={IndianRupee}
+                accent="bg-teal-50 text-teal-600"
+                href="/accounts"
+              />
+              <StatCard
+                label="Collected vs Billed"
+                value={formatCurrency(data.stats.totalCollected)}
+                sub={`${data.stats.collectionRatePct ?? 0}% of ${formatCurrency(data.stats.totalBilled)} billed`}
+                icon={IndianRupee}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/fees"
+              />
+              <StatCard
+                label="Outstanding & Overdue"
+                value={formatCurrency(data.stats.outstandingFees)}
+                sub={`${data.stats.overdueInvoicesCount ?? 0} overdue (${formatCurrency(data.stats.overdueAmount ?? 0)})`}
+                icon={IndianRupee}
+                accent="bg-amber-50 text-amber-600"
+                href="/fees"
+              />
+              <StatCard
+                label="Net Balance"
+                value={formatCurrency(data.stats.netSurplus ?? 0)}
+                sub={`Expenses ${formatCurrency(data.stats.totalExpenses)} · Wallets ${formatCurrency(data.stats.advanceWallets ?? 0)}`}
+                icon={IndianRupee}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/accounts"
+              />
+              <StatCard
+                label="Owner Approvals & Payroll"
+                value={`${data.stats.pendingFeeApprovals ?? 0} / ${data.stats.pendingPayrolls}`}
+                sub="Pending waivers · Payrolls awaiting NEFT"
+                icon={Briefcase}
+                accent="bg-rose-50 text-rose-600"
+                href="/hr"
+              />
+              <StatCard
+                label="Your Cashier Limits"
+                value={`₹${data.stats.concessionLimit ?? 500} / ₹${data.stats.expenseLimit ?? 5000}`}
+                sub="Max concession / Max expense, reversal & void"
+                icon={Briefcase}
+                accent="bg-slate-100 text-slate-700"
+                href="/guide"
+              />
+            </div>
+          )}
+
+          {/* LIBRARIAN */}
+          {data.role === "LIBRARIAN" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                label="Book Titles"
+                value={data.stats.uniqueTitles}
+                sub={`${data.stats.totalCopies} total copies (${data.stats.utilizationPct ?? 0}% issued)`}
+                icon={Library}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/library"
+              />
+              <StatCard
+                label="Available Copies"
+                value={data.stats.availableCopies}
+                sub="On shelf for issue"
+                icon={BookOpen}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/library"
+              />
+              <StatCard
+                label="Currently Issued"
+                value={data.stats.issuedCount}
+                sub="Active student loans"
+                icon={Users}
+                accent="bg-sky-50 text-sky-600"
+                href="/library"
+              />
+              <StatCard
+                label="Overdue & Fines"
+                value={`${data.stats.overdueCount} (${formatCurrency(data.stats.overdueFineAccrued ?? 0)})`}
+                sub="₹10/day fine auto-billed"
+                icon={Calendar}
+                accent="bg-amber-50 text-amber-600"
+                href="/library"
+              />
+            </div>
+          )}
+
+          {/* TEACHER */}
+          {data.role === "TEACHER" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                label="Assigned Classes"
+                value={data.stats.assignedClassesCount}
+                sub={`${data.stats.subjectsCount} subjects · ${data.stats.studentsCount ?? 0} students`}
+                icon={BookOpen}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/attendance"
+              />
+              <StatCard
+                label="Classes Today"
+                value={data.stats.todayClassesCount}
+                sub="Weekly timetable periods"
+                icon={Calendar}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/academics"
+              />
+              <StatCard
+                label="Homework & Exams"
+                value={`${data.stats.homeworksCount} / ${data.stats.examsCount ?? 0}`}
+                sub="Assignments posted · upcoming exams"
+                icon={NotebookPen}
+                accent="bg-sky-50 text-sky-600"
+                href="/exams"
+              />
+              <StatCard
+                label="Pending Leaves"
+                value={data.stats.pendingLeavesCount}
+                sub="Awaiting Principal approval"
+                icon={Briefcase}
+                accent="bg-amber-50 text-amber-600"
+                href="/hr"
+              />
+            </div>
+          )}
+
+          {/* STUDENT */}
+          {data.role === "STUDENT" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                label="Attendance Rate"
+                value={`${data.stats.attendanceRate}%`}
+                sub={data.stats.attendanceRate < 75 ? "Below 75% board norm!" : "Above 75% board norm"}
+                icon={UserCheck}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/attendance"
+              />
+              <StatCard
+                label="Average Score"
+                value={`${data.stats.averageScore}%`}
+                sub={`${data.stats.publishedGradesCount} published exams`}
+                icon={Award}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/exams"
+              />
+              <StatCard
+                label="Homework Due"
+                value={data.homeworks?.length ?? 0}
+                sub="Classwork & assignments"
+                icon={NotebookPen}
+                accent="bg-sky-50 text-sky-600"
+                href="/homework"
+              />
+              <StatCard
+                label="Fees Due"
+                value={formatCurrency(data.stats.dueAmount)}
+                sub="Pay via UPI / Portal"
+                icon={IndianRupee}
+                accent="bg-amber-50 text-amber-600"
+                href="/fees"
+              />
+            </div>
+          )}
+
+          {/* PARENT */}
+          {data.role === "PARENT" && (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <StatCard
+                label="Enrolled Children"
+                value={data.stats.childrenCount}
+                sub="Linked student profiles"
+                icon={Users}
+                accent="bg-indigo-50 text-indigo-600"
+                href="/students"
+              />
+              <StatCard
+                label="Avg Attendance"
+                value={`${data.stats.avgAttendance}%`}
+                sub="Combined across children"
+                icon={UserCheck}
+                accent="bg-emerald-50 text-emerald-600"
+                href="/attendance"
+              />
+              <StatCard
+                label="Outstanding Balance"
+                value={formatCurrency(data.stats.totalOutstanding)}
+                sub="Across all fee invoices"
+                icon={IndianRupee}
+                accent="bg-amber-50 text-amber-600"
+                href="/fees"
+              />
+            </div>
+          )}
+
+          {/* FEE REMINDER ALERTS */}
+          {data.feeReminders && data.feeReminders.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-amber-900">
+                  Fee Reminder Messages ({data.feeReminders.length})
+                </h2>
+                <Link
+                  href="/fees"
+                  className="text-xs font-semibold text-amber-900 underline"
+                >
+                  Open Fees &amp; Pay via UPI
+                </Link>
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {data.feeReminders.slice(0, 2).map((rem) => (
+                  <div
+                    key={rem.id}
+                    className="rounded-lg bg-white/90 px-3 py-2 text-xs text-slate-700"
+                  >
+                    {rem.message}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* MAIN GRID */}
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="space-y-6 lg:col-span-2">
+              {(data.role === "PRINCIPAL" || data.role === "ADMIN") && data.classrooms && (() => {
+                const { rows: pagedRooms } = paginateSlice(data.classrooms, classPage, 8);
+                return (
+                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Classroom Capacity &amp; Strength ({data.classrooms.length})
+                    </h2>
+                    <Link
+                      href="/academics"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                    >
+                      Manage Academics <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {pagedRooms.map((c) => {
+                      const pct = Math.min(
+                        100,
+                        Math.round((c._count.students / c.capacity) * 100)
+                      );
+                      return (
+                        <div
+                          key={c.id}
+                          className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-slate-900">
+                              {c.name}
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              {c._count.students}/{c.capacity} · {c.roomNumber || "TBA"}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className="h-full rounded-full bg-indigo-600"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <Pagination
+                    page={classPage}
+                    total={data.classrooms.length}
+                    pageSize={8}
+                    onChange={setClassPage}
+                    label="classes"
+                  />
+                </div>
+                );
+              })()}
+
+              {data.role === "STUDENT" && data.recentGrades && (
+                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Recent JAC / CBSE Results
+                    </h2>
+                    <Link
+                      href="/exams"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                    >
+                      Full Marksheet <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {data.recentGrades.map((g) => (
+                      <div
+                        key={g.id}
+                        className="flex items-center justify-between py-3"
+                      >
+                        <div>
+                          <div className="text-sm font-medium text-slate-900">
+                            {g.exam.subject.name}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {g.exam.title}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-800">
+                            {g.isAbsent ? "AB" : `${g.marksObtained} / ${g.exam.maxMarks}`}
+                          </span>
+                          <Badge variant={statusVariant(g.letterGrade)}>
+                            {g.letterGrade}
+                          </Badge>
+                          {g.division && <Badge variant="indigo">{g.division}</Badge>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {data.role === "PARENT" && data.children && (
+                <div className="space-y-4">
+                  {data.children.map((child) => (
+                    <div
+                      key={child.id}
+                      className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                        <div>
+                          <h3 className="text-base font-semibold text-slate-900">
+                            {child.name}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            {child.classroom} · {child.admissionNo}
+                            {child.transportRoute ? ` · Bus: ${child.transportRoute}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          <Badge variant="emerald">
+                            Attendance: {child.attendanceRate}%
+                          </Badge>
+                          <Badge variant="indigo">
+                            Avg Score: {child.avgScore}%
+                          </Badge>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div className="text-slate-600">
+                          Outstanding Fees:{" "}
+                          <span className="font-semibold text-slate-900">
+                            {formatCurrency(child.outstanding)}
+                          </span>
+                        </div>
+                        <div className="flex gap-3">
+                          <Link
+                            href="/exams"
+                            className="font-medium text-indigo-600 hover:underline"
+                          >
+                            Report Card
+                          </Link>
+                          <Link
+                            href="/certificates"
+                            className="font-medium text-indigo-600 hover:underline"
+                          >
+                            Certificates
+                          </Link>
+                          <Link
+                            href="/fees"
+                            className="font-medium text-indigo-600 hover:underline"
+                          >
+                            Pay Fees
+                          </Link>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Upcoming Holidays */}
+              {data.upcomingHolidays && data.upcomingHolidays.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="text-base font-semibold text-slate-900">
+                      Jharkhand &amp; National Holiday Calendar
+                    </h2>
+                    <Link
+                      href="/front-office"
+                      className="text-xs font-medium text-indigo-600 hover:underline"
+                    >
+                      View calendar
+                    </Link>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {data.upcomingHolidays.map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            {h.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {h.type.replace("_", " ")}
+                          </div>
+                        </div>
+                        <Badge variant="sky">{formatDate(h.date)}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Announcements */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div className="mb-4 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Megaphone className="h-4 w-4 text-indigo-600" />
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Campus Circulars
+                  </h2>
+                </div>
+                <Link
+                  href="/announcements"
+                  className="text-xs font-medium text-indigo-600 hover:underline"
+                >
+                  View all
+                </Link>
+              </div>
+              <div className="space-y-4">
+                {data.announcements.map((a) => (
+                  <div
+                    key={a.id}
+                    className="rounded-lg border border-slate-100 bg-slate-50/70 p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant={statusVariant(a.priority)}>
+                        {a.priority}
+                      </Badge>
+                      <span className="text-[11px] text-slate-400">
+                        {formatDate(a.publishedAt)}
+                      </span>
+                    </div>
+                    <h3 className="mt-2 text-sm font-semibold text-slate-900">
+                      {a.title}
+                    </h3>
+                    <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-slate-600">
+                      {a.body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}

@@ -1,0 +1,563 @@
+import { prisma } from "@/lib/prisma";
+import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
+import { invoiceNetPayable, todayISO } from "@/lib/format";
+import { compareClassNames } from "@/lib/validation";
+
+export async function GET() {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const today = todayISO();
+    const dayNames = [
+      "SUNDAY",
+      "MONDAY",
+      "TUESDAY",
+      "WEDNESDAY",
+      "THURSDAY",
+      "FRIDAY",
+      "SATURDAY",
+    ];
+    const todayDay = dayNames[new Date().getDay()];
+
+    const audienceFilter =
+      session.role === "ADMIN" || session.role === "PRINCIPAL"
+        ? undefined
+        : { in: ["ALL", `${session.role}S`] };
+
+    const [schoolConfig, announcements, upcomingHolidays] = await Promise.all([
+      prisma.schoolConfig.findUnique({ where: { id: "default" } }),
+      prisma.announcement.findMany({
+        where: audienceFilter ? { audience: audienceFilter } : undefined,
+        include: { author: { select: { name: true, role: true } } },
+        orderBy: { publishedAt: "desc" },
+        take: 5,
+      }),
+      prisma.holiday.findMany({
+        where: { date: { gte: today } },
+        orderBy: { date: "asc" },
+        take: 4,
+      }),
+    ]);
+
+    if (session.role === "ADMIN") {
+      const todayStart = new Date(`${today}T00:00:00.000+05:30`);
+      const [
+        totalStudents,
+        totalTeachers,
+        pendingAdmissions,
+        pendingLeaves,
+        pendingFeeApprovals,
+        openGatePasses,
+        todayAttendance,
+        invoices,
+        todayPayments,
+        expenses,
+        payrolls,
+        upcomingExams,
+        classrooms,
+        issuedBooks,
+        overdueBooks,
+        transportRiders,
+        advanceAgg,
+        staffUsers,
+      ] = await Promise.all([
+        prisma.studentProfile.count({ where: { enrollmentStatus: "ACTIVE" } }),
+        prisma.teacherProfile.count({ where: { status: "ACTIVE" } }),
+        prisma.admissionApplication.count({ where: { status: { in: ["PENDING", "TEST_SCHEDULED"] } } }),
+        prisma.staffLeave.count({ where: { status: "PENDING" } }),
+        prisma.feeApproval.count({ where: { status: "PENDING" } }),
+        prisma.gatePass.count({ where: { outTime: null } }),
+        prisma.attendance.findMany({ where: { date: today } }),
+        prisma.invoice.findMany({ where: { status: { not: "VOID" } } }),
+        prisma.payment.findMany({
+          where: { status: "ACTIVE", method: { not: "ADVANCE_CREDIT" }, paidAt: { gte: todayStart } },
+          select: { amount: true, advanceCredited: true },
+        }),
+        prisma.expenseRecord.findMany(),
+        prisma.payrollRecord.findMany({ select: { status: true, netPay: true } }),
+        prisma.exam.findMany({
+          where: { status: "SCHEDULED" },
+          include: { classroom: true, subject: true },
+          orderBy: { examDate: "asc" },
+          take: 5,
+        }),
+        prisma.classroom.findMany({
+          include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
+        }),
+        prisma.libraryIssue.count({ where: { status: { in: ["ISSUED", "OVERDUE"] } } }),
+        prisma.libraryIssue.count({ where: { status: "OVERDUE" } }),
+        prisma.studentProfile.count({ where: { enrollmentStatus: "ACTIVE", transportRouteId: { not: null } } }),
+        prisma.studentProfile.aggregate({ where: { advanceCredit: { gt: 0 } }, _sum: { advanceCredit: true } }),
+        prisma.user.count({ where: { role: { notIn: ["STUDENT", "PARENT"] }, isActive: true } }),
+      ]);
+
+      const totalBilled = invoices.reduce((s, inv) => s + invoiceNetPayable(inv), 0);
+      const totalCollected = invoices.reduce((s, inv) => s + inv.paidAmount, 0);
+      const outstandingFees = Math.max(0, totalBilled - totalCollected);
+      const overdueInvoices = invoices.filter(
+        (inv) => inv.status !== "PAID" && inv.status !== "WAIVED" && inv.dueDate < today && invoiceNetPayable(inv) > inv.paidAmount
+      );
+      const overdueAmount = overdueInvoices.reduce((s, inv) => s + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount), 0);
+      const todayCollected = todayPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
+      const payrollPaid = payrolls.filter((p) => p.status === "PAID").reduce((s, p) => s + p.netPay, 0);
+      const payrollPending = payrolls.filter((p) => p.status === "PENDING").reduce((s, p) => s + p.netPay, 0);
+      const netSurplus = Math.round(totalCollected - totalExpenses - payrollPaid);
+      const collectionRatePct = totalBilled > 0 ? Math.round((totalCollected / totalBilled) * 100) : 0;
+      const presentCount = todayAttendance.filter(
+        (a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY"
+      ).length;
+      const attendanceRate =
+        todayAttendance.length > 0
+          ? Math.round((presentCount / todayAttendance.length) * 100)
+          : null;
+      const classesMarkedToday = new Set(todayAttendance.map((a) => a.classroomId)).size;
+      const seatCapacity = classrooms.reduce((s, c) => s + c.capacity, 0);
+      const seatUtilizationPct = seatCapacity > 0 ? Math.round((totalStudents / seatCapacity) * 100) : 0;
+      classrooms.sort((a, b) => compareClassNames(a.name, b.name));
+
+      return jsonOk({
+        role: "ADMIN",
+        schoolConfig,
+        stats: {
+          totalStudents,
+          totalTeachers,
+          staffUsers,
+          pendingAdmissions,
+          pendingLeaves,
+          pendingFeeApprovals,
+          openGatePasses,
+          attendanceRate,
+          attendanceMarkedToday: todayAttendance.length,
+          classesMarkedToday,
+          totalBilled,
+          totalCollected,
+          collectionRatePct,
+          todayCollected,
+          todayTxCount: todayPayments.length,
+          outstandingFees,
+          overdueInvoicesCount: overdueInvoices.length,
+          overdueAmount,
+          totalExpenses,
+          payrollPaid,
+          payrollPending,
+          netSurplus,
+          advanceWallets: advanceAgg._sum.advanceCredit || 0,
+          classroomCount: classrooms.length,
+          seatCapacity,
+          seatUtilizationPct,
+          issuedBooks,
+          overdueBooks,
+          transportRiders,
+        },
+        upcomingExams,
+        upcomingHolidays,
+        announcements,
+        classrooms,
+      });
+    }
+
+    // PRINCIPAL: Academic, Student, Exam, Leave, Certificate & Ops overview ONLY — zero financial/salary data
+    if (session.role === "PRINCIPAL") {
+      const [
+        totalStudents,
+        totalTeachers,
+        pendingAdmissions,
+        pendingLeaves,
+        openGatePasses,
+        todayAttendance,
+        upcomingExams,
+        publishedExamsCount,
+        classrooms,
+        issuedBooks,
+        overdueBooks,
+        certificatesCount,
+      ] = await Promise.all([
+        prisma.studentProfile.count({ where: { enrollmentStatus: "ACTIVE" } }),
+        prisma.teacherProfile.count({ where: { status: "ACTIVE" } }),
+        prisma.admissionApplication.count({ where: { status: { in: ["PENDING", "TEST_SCHEDULED"] } } }),
+        prisma.staffLeave.count({ where: { status: "PENDING" } }),
+        prisma.gatePass.count({ where: { outTime: null } }),
+        prisma.attendance.findMany({ where: { date: today } }),
+        prisma.exam.findMany({
+          where: { status: "SCHEDULED" },
+          include: { classroom: true, subject: true },
+          orderBy: { examDate: "asc" },
+          take: 5,
+        }),
+        prisma.exam.count({ where: { status: "PUBLISHED" } }),
+        prisma.classroom.findMany({
+          include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
+        }),
+        prisma.libraryIssue.count({ where: { status: { in: ["ISSUED", "OVERDUE"] } } }),
+        prisma.libraryIssue.count({ where: { status: "OVERDUE" } }),
+        prisma.certificate.count({ where: { status: "ACTIVE" } }),
+      ]);
+
+      const presentCount = todayAttendance.filter(
+        (a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY"
+      ).length;
+      const attendanceRate =
+        todayAttendance.length > 0
+          ? Math.round((presentCount / todayAttendance.length) * 100)
+          : null;
+      const classesMarkedToday = new Set(todayAttendance.map((a) => a.classroomId)).size;
+      const seatCapacity = classrooms.reduce((s, c) => s + c.capacity, 0);
+      const seatUtilizationPct = seatCapacity > 0 ? Math.round((totalStudents / seatCapacity) * 100) : 0;
+      classrooms.sort((a, b) => compareClassNames(a.name, b.name));
+
+      const academicConfig = schoolConfig
+        ? {
+            schoolName: schoolConfig.schoolName,
+            tagline: schoolConfig.tagline,
+            board: schoolConfig.board,
+            udiseCode: schoolConfig.udiseCode,
+            academicSession: schoolConfig.academicSession,
+          }
+        : null;
+
+      return jsonOk({
+        role: "PRINCIPAL",
+        schoolConfig: academicConfig,
+        stats: {
+          totalStudents,
+          totalTeachers,
+          pendingAdmissions,
+          pendingLeaves,
+          openGatePasses,
+          attendanceRate,
+          attendanceMarkedToday: todayAttendance.length,
+          classesMarkedToday,
+          classroomCount: classrooms.length,
+          seatCapacity,
+          seatUtilizationPct,
+          upcomingExamsCount: upcomingExams.length,
+          publishedExamsCount,
+          issuedBooks,
+          overdueBooks,
+          certificatesCount,
+        },
+        upcomingExams,
+        upcomingHolidays,
+        announcements,
+        classrooms,
+      });
+    }
+
+    if (session.role === "ACCOUNTANT") {
+      const todayStart = new Date(`${today}T00:00:00.000+05:30`);
+      const [invoices, expenses, payrolls, todayPayments, pendingFeeApprovals, advanceAgg] = await Promise.all([
+        prisma.invoice.findMany({ where: { status: { not: "VOID" } } }),
+        prisma.expenseRecord.findMany(),
+        prisma.payrollRecord.findMany({ select: { status: true, netPay: true } }),
+        prisma.payment.findMany({
+          where: { status: "ACTIVE", method: { not: "ADVANCE_CREDIT" }, paidAt: { gte: todayStart } },
+          select: { amount: true, advanceCredited: true },
+        }),
+        prisma.feeApproval.count({ where: { status: "PENDING" } }),
+        prisma.studentProfile.aggregate({ where: { advanceCredit: { gt: 0 } }, _sum: { advanceCredit: true } }),
+      ]);
+      const totalBilled = invoices.reduce((s, inv) => s + invoiceNetPayable(inv), 0);
+      const totalCollected = invoices.reduce((s, inv) => s + inv.paidAmount, 0);
+      const outstandingFees = Math.max(0, totalBilled - totalCollected);
+      const overdueInvoices = invoices.filter(
+        (inv) => inv.status !== "PAID" && inv.status !== "WAIVED" && inv.dueDate < today && invoiceNetPayable(inv) > inv.paidAmount
+      );
+      const overdueAmount = overdueInvoices.reduce((s, inv) => s + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount), 0);
+      const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
+      const pendingPayrollsList = payrolls.filter((p) => p.status === "PENDING");
+      const payrollPaid = payrolls.filter((p) => p.status === "PAID").reduce((s, p) => s + p.netPay, 0);
+      const payrollPendingAmount = pendingPayrollsList.reduce((s, p) => s + p.netPay, 0);
+      const todayCollected = todayPayments.reduce((s, p) => s + p.amount + p.advanceCredited, 0);
+      const collectionRatePct = totalBilled > 0 ? Math.round((totalCollected / totalBilled) * 100) : 0;
+      return jsonOk({
+        role: "ACCOUNTANT",
+        schoolConfig,
+        stats: {
+          totalBilled,
+          totalCollected,
+          collectionRatePct,
+          todayCollected,
+          todayTxCount: todayPayments.length,
+          outstandingFees,
+          overdueInvoicesCount: overdueInvoices.length,
+          overdueAmount,
+          totalExpenses,
+          pendingPayrolls: pendingPayrollsList.length,
+          payrollPendingAmount,
+          payrollPaid,
+          netSurplus: Math.round(totalCollected - totalExpenses - payrollPaid),
+          pendingFeeApprovals,
+          advanceWallets: advanceAgg._sum.advanceCredit || 0,
+          concessionLimit: schoolConfig?.concessionApprovalLimit ?? 500,
+          expenseLimit: schoolConfig?.accountantExpenseLimit ?? 5000,
+        },
+        upcomingHolidays,
+        announcements,
+      });
+    }
+
+    if (session.role === "LIBRARIAN") {
+      const [books, issuedCount, overdueIssues] = await Promise.all([
+        prisma.libraryBook.findMany(),
+        prisma.libraryIssue.count({ where: { status: "ISSUED" } }),
+        prisma.libraryIssue.findMany({ where: { status: "OVERDUE" }, select: { dueDate: true } }),
+      ]);
+      const totalCopies = books.reduce((s, b) => s + b.totalCopies, 0);
+      const availableCopies = books.reduce((s, b) => s + b.availableCopies, 0);
+      const todayMs = new Date(today).getTime();
+      const overdueFineAccrued = overdueIssues.reduce(
+        (s, i) => s + Math.max(0, Math.floor((todayMs - new Date(i.dueDate).getTime()) / 86400000)) * 10,
+        0
+      );
+      const utilizationPct = totalCopies > 0 ? Math.round(((totalCopies - availableCopies) / totalCopies) * 100) : 0;
+      return jsonOk({
+        role: "LIBRARIAN",
+        schoolConfig,
+        stats: {
+          uniqueTitles: books.length,
+          totalCopies,
+          availableCopies,
+          issuedCount,
+          overdueCount: overdueIssues.length,
+          overdueFineAccrued,
+          utilizationPct,
+        },
+        upcomingHolidays,
+        announcements,
+      });
+    }
+
+    if (session.role === "TEACHER") {
+      const teacherId = session.teacherProfileId;
+      const [slots, assignedClasses, exams, myLeaves, homeworks] = await Promise.all([
+        prisma.timetableSlot.findMany({
+          where: { teacherId: teacherId ?? "", dayOfWeek: todayDay },
+          include: { classroom: true, subject: true },
+          orderBy: { startTime: "asc" },
+        }),
+        prisma.classSubject.findMany({
+          where: { teacherId: teacherId ?? "" },
+          include: {
+            classroom: { include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } } },
+            subject: true,
+          },
+        }),
+        prisma.exam.findMany({
+          where: {
+            classroom: {
+              classSubjects: { some: { teacherId: teacherId ?? "" } },
+            },
+          },
+          include: { classroom: true, subject: true },
+          orderBy: { examDate: "asc" },
+          take: 5,
+        }),
+        prisma.staffLeave.findMany({
+          where: { teacherId: teacherId ?? "" },
+          orderBy: { createdAt: "desc" },
+          take: 4,
+        }),
+        prisma.homework.count({ where: { teacherId: teacherId ?? "" } }),
+      ]);
+
+      const uniqueClassMap = new Map(assignedClasses.map((c) => [c.classroomId, c.classroom._count.students]));
+      const studentsCount = [...uniqueClassMap.values()].reduce((s, n) => s + n, 0);
+
+      return jsonOk({
+        role: "TEACHER",
+        schoolConfig,
+        stats: {
+          assignedClassesCount: uniqueClassMap.size,
+          subjectsCount: assignedClasses.length,
+          todayClassesCount: slots.length,
+          pendingLeavesCount: myLeaves.filter((l) => l.status === "PENDING").length,
+          homeworksCount: homeworks,
+          studentsCount,
+          examsCount: exams.length,
+        },
+        todaySlots: slots,
+        assignedClasses,
+        upcomingExams: exams,
+        upcomingHolidays,
+        announcements,
+      });
+    }
+
+    if (session.role === "STUDENT") {
+      const studentId = session.studentProfileId;
+      const [student, attendances, grades, invoices, slots, feeReminders, homeworks] =
+        await Promise.all([
+          prisma.studentProfile.findUnique({
+            where: { id: studentId ?? "" },
+            include: {
+              classroom: true,
+              transportRoute: true,
+              user: { select: { name: true, email: true } },
+            },
+          }),
+          prisma.attendance.findMany({
+            where: { studentId: studentId ?? "" },
+            orderBy: { date: "desc" },
+            take: 30,
+          }),
+          prisma.grade.findMany({
+            where: {
+              studentId: studentId ?? "",
+              exam: { status: "PUBLISHED" },
+            },
+            include: { exam: { include: { subject: true } } },
+            orderBy: { updatedAt: "desc" },
+          }),
+          prisma.invoice.findMany({
+            where: { studentId: studentId ?? "" },
+            orderBy: { dueDate: "asc" },
+          }),
+          prisma.timetableSlot.findMany({
+            where: { classroomId: session.classroomId ?? "", dayOfWeek: todayDay },
+            include: {
+              subject: true,
+              teacher: { include: { user: { select: { name: true } } } },
+            },
+            orderBy: { startTime: "asc" },
+          }),
+          prisma.feeReminder.findMany({
+            where: { studentId: studentId ?? "" },
+            orderBy: { sentAt: "desc" },
+            take: 5,
+          }),
+          prisma.homework.findMany({
+            where: { classroomId: session.classroomId ?? "__none__" },
+            include: { subject: true },
+            orderBy: { dueDate: "asc" },
+            take: 4,
+          }),
+        ]);
+
+      const presentCount = attendances.filter(
+        (a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY"
+      ).length;
+      const attendanceRate =
+        attendances.length > 0
+          ? Math.round((presentCount / attendances.length) * 100)
+          : 100;
+
+      const avgPct =
+        grades.length > 0
+          ? Math.round(
+              grades.reduce(
+                (acc, g) =>
+                  acc + (g.isAbsent ? 0 : (g.marksObtained / g.exam.maxMarks) * 100),
+                0
+              ) / grades.length
+            )
+          : 0;
+
+      const dueAmount = invoices.reduce(
+        (acc, inv) => acc + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount),
+        0
+      );
+
+      return jsonOk({
+        role: "STUDENT",
+        schoolConfig,
+        student,
+        stats: {
+          attendanceRate,
+          averageScore: avgPct,
+          publishedGradesCount: grades.length,
+          dueAmount,
+        },
+        todaySlots: slots,
+        recentGrades: grades.slice(0, 5),
+        homeworks,
+        invoices,
+        feeReminders,
+        upcomingHolidays,
+        announcements,
+      });
+    }
+
+    // PARENT
+    const [children, feeReminders] = await Promise.all([
+      prisma.studentProfile.findMany({
+        where: { id: { in: session.childIds } },
+        include: {
+          user: { select: { name: true, email: true } },
+          classroom: true,
+          transportRoute: true,
+          attendances: { orderBy: { date: "desc" }, take: 20 },
+          grades: {
+            where: { exam: { status: "PUBLISHED" } },
+            include: { exam: { include: { subject: true } } },
+          },
+          invoices: true,
+        },
+      }),
+      prisma.feeReminder.findMany({
+        where: { studentId: { in: session.childIds } },
+        orderBy: { sentAt: "desc" },
+        take: 5,
+      }),
+    ]);
+
+    const childSummaries = children.map((child) => {
+      const present = child.attendances.filter(
+        (a) => a.status === "PRESENT" || a.status === "LATE" || a.status === "HALF_DAY"
+      ).length;
+      const attendanceRate =
+        child.attendances.length > 0
+          ? Math.round((present / child.attendances.length) * 100)
+          : 100;
+      const avgScore =
+        child.grades.length > 0
+          ? Math.round(
+              child.grades.reduce(
+                (sum, g) =>
+                  sum + (g.isAbsent ? 0 : (g.marksObtained / g.exam.maxMarks) * 100),
+                0
+              ) / child.grades.length
+            )
+          : 0;
+      const outstanding = child.invoices.reduce(
+        (sum, inv) => sum + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount),
+        0
+      );
+      return {
+        id: child.id,
+        name: child.user.name,
+        admissionNo: child.admissionNo,
+        classroom: child.classroom?.name ?? "Unassigned",
+        transportRoute: child.transportRoute?.routeName ?? null,
+        attendanceRate,
+        avgScore,
+        outstanding,
+        recentGrades: child.grades.slice(0, 3),
+      };
+    });
+
+    return jsonOk({
+      role: "PARENT",
+      schoolConfig,
+      stats: {
+        childrenCount: children.length,
+        totalOutstanding: childSummaries.reduce((s, c) => s + c.outstanding, 0),
+        avgAttendance:
+          childSummaries.length > 0
+            ? Math.round(
+                childSummaries.reduce((s, c) => s + c.attendanceRate, 0) /
+                  childSummaries.length
+              )
+            : 100,
+      },
+      children: childSummaries,
+      feeReminders,
+      upcomingHolidays,
+      announcements,
+    });
+  } catch (err) {
+    console.error("Dashboard API error:", err);
+    return jsonError("Failed to load dashboard.", 500);
+  }
+}

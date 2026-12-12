@@ -1,0 +1,230 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { recordAudit } from "@/lib/audit";
+import { sortByClassName } from "@/lib/validation";
+import { jsonError, jsonOk, requireSession, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
+
+export async function GET(request: NextRequest) {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const classroomIdParam = request.nextUrl.searchParams.get("classroomId") || "";
+
+    let slotFilter: Record<string, unknown> = {};
+    if (classroomIdParam) {
+      slotFilter = { classroomId: classroomIdParam };
+    } else if (session.role === "STUDENT" && session.classroomId) {
+      slotFilter = { classroomId: session.classroomId };
+    } else if (session.role === "TEACHER" && session.teacherProfileId) {
+      slotFilter = { teacherId: session.teacherProfileId };
+    } else if (session.role === "PARENT" && session.childIds.length > 0) {
+      const children = await prisma.studentProfile.findMany({
+        where: { id: { in: session.childIds } },
+        select: { classroomId: true },
+      });
+      const classIds = children
+        .map((c) => c.classroomId)
+        .filter((id): id is string => Boolean(id));
+      if (classIds.length > 0) {
+        slotFilter = { classroomId: { in: classIds } };
+      }
+    }
+
+    const [classrooms, subjects, timetableSlots, teachers] = await Promise.all([
+      prisma.classroom.findMany({
+        include: {
+          classTeacher: { include: { user: { select: { name: true } } } },
+          classSubjects: {
+            include: {
+              subject: true,
+              teacher: { include: { user: { select: { name: true } } } },
+            },
+          },
+          _count: { select: { students: true } },
+        },
+        orderBy: { name: "asc" },
+      }).then(sortByClassName),
+      prisma.subject.findMany({ orderBy: { code: "asc" } }),
+      prisma.timetableSlot.findMany({
+        where: slotFilter,
+        include: {
+          classroom: true,
+          subject: true,
+          teacher: { include: { user: { select: { name: true } } } },
+        },
+        orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
+      }),
+      prisma.teacherProfile.findMany({
+        include: { user: { select: { name: true, email: true } } },
+        orderBy: { employeeId: "asc" },
+      }),
+    ]);
+
+    return jsonOk({ classrooms, subjects, timetableSlots, teachers });
+  } catch (err) {
+    console.error("GET /api/academics error:", err);
+    return jsonError("Failed to fetch academic data.", 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  if (errorResponse) return errorResponse;
+  void recordAudit(session, `API_${request.method}`, "academics", null, `${request.method} /api/academics${request.nextUrl?.search || ""} by ${session.name}`);
+
+  try {
+    const { body, errorResponse: bodyErr } = await parseJsonBody(request);
+    if (bodyErr) return bodyErr;
+    const type = String(body.type || "");
+
+    if (type === "classroom") {
+      const name = String(body.name || "").trim();
+      const gradeLevel = String(body.gradeLevel || "").trim();
+      const section = String(body.section || "A").trim();
+      if (!name || !gradeLevel) {
+        return jsonError("Classroom name and grade level are required.", 400);
+      }
+      const classroom = await prisma.classroom.create({
+        data: {
+          name,
+          gradeLevel,
+          section,
+          capacity: Number(body.capacity) || 35,
+          roomNumber: body.roomNumber ? String(body.roomNumber) : null,
+          classTeacherId: body.classTeacherId ? String(body.classTeacherId) : null,
+        },
+      });
+      return jsonOk({ classroom }, 201);
+    }
+
+    if (type === "subject") {
+      const code = String(body.code || "").trim().toUpperCase();
+      const name = String(body.name || "").trim();
+      const department = String(body.department || "General").trim();
+      if (!code || !name) {
+        return jsonError("Subject code and name are required.", 400);
+      }
+      const subject = await prisma.subject.create({
+        data: {
+          code,
+          name,
+          department,
+          credits: Number(body.credits) || 3,
+          description: body.description ? String(body.description) : null,
+        },
+      });
+      return jsonOk({ subject }, 201);
+    }
+
+    if (type === "assign_subject") {
+      const classroomId = String(body.classroomId || "");
+      const subjectId = String(body.subjectId || "");
+      const teacherId = String(body.teacherId || "");
+      if (!classroomId || !subjectId || !teacherId) {
+        return jsonError(
+          "Classroom, subject, and teacher are required.",
+          400
+        );
+      }
+      const assignment = await prisma.classSubject.upsert({
+        where: { classroomId_subjectId: { classroomId, subjectId } },
+        update: { teacherId },
+        create: { classroomId, subjectId, teacherId },
+      });
+      return jsonOk({ assignment }, 201);
+    }
+
+    if (type === "timetable") {
+      const classroomId = String(body.classroomId || "");
+      const subjectId = String(body.subjectId || "");
+      const teacherId = String(body.teacherId || "");
+      const dayOfWeek = String(body.dayOfWeek || "");
+      const startTime = String(body.startTime || "");
+      const endTime = String(body.endTime || "");
+      if (!classroomId || !subjectId || !teacherId || !dayOfWeek || !startTime || !endTime) {
+        return jsonError("All timetable slot fields are required.", 400);
+      }
+      if (startTime >= endTime) {
+        return jsonError("End time must be after start time.", 400);
+      }
+
+      const conflict = await prisma.timetableSlot.findFirst({
+        where: {
+          dayOfWeek,
+          startTime: { lt: endTime },
+          endTime: { gt: startTime },
+          OR: [{ teacherId }, { classroomId }],
+        },
+        include: {
+          classroom: { select: { name: true } },
+          teacher: { include: { user: { select: { name: true } } } },
+        },
+      });
+      if (conflict) {
+        const who =
+          conflict.teacherId === teacherId
+            ? `Teacher ${conflict.teacher.user.name} is already teaching ${conflict.classroom.name}`
+            : `${conflict.classroom.name} is already occupied`;
+        return jsonError(
+          `Timetable conflict on ${dayOfWeek} (${conflict.startTime}-${conflict.endTime}): ${who}.`,
+          409
+        );
+      }
+
+      const slot = await prisma.timetableSlot.create({
+        data: {
+          classroomId,
+          subjectId,
+          teacherId,
+          dayOfWeek,
+          startTime,
+          endTime,
+          room: body.room ? String(body.room) : null,
+        },
+        include: {
+          classroom: true,
+          subject: true,
+          teacher: { include: { user: { select: { name: true } } } },
+        },
+      });
+      return jsonOk({ slot }, 201);
+    }
+
+    return jsonError("Unknown academics action type.", 400);
+  } catch (err) {
+    console.error("POST /api/academics error:", err);
+    return jsonError("Failed to save academic record.", 500);
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  const csrfErr = assertSameOrigin(request);
+  if (csrfErr) return csrfErr;
+  const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN"]);
+  if (errorResponse) return errorResponse;
+  void recordAudit(session, `API_${request.method}`, "academics", null, `${request.method} /api/academics${request.nextUrl?.search || ""} by ${session.name}`);
+
+  try {
+    const type = request.nextUrl.searchParams.get("type") || "";
+    const id = request.nextUrl.searchParams.get("id") || "";
+    if (!id) return jsonError("ID is required.", 400);
+
+    if (type === "timetable") {
+      const ex = await prisma.timetableSlot.findUnique({ where: { id } });
+      if (!ex) return jsonError("Timetable slot not found.", 404);
+      await prisma.timetableSlot.delete({ where: { id } });
+      return jsonOk({ ok: true });
+    }
+    if (type === "assign_subject") {
+      const ex = await prisma.classSubject.findUnique({ where: { id } });
+      if (!ex) return jsonError("Subject assignment not found.", 404);
+      await prisma.classSubject.delete({ where: { id } });
+      return jsonOk({ ok: true });
+    }
+    return jsonError("Unsupported delete type.", 400);
+  } catch (err) {
+    console.error("DELETE /api/academics error:", err);
+    return jsonError("Failed to delete academic record.", 500);
+  }
+}

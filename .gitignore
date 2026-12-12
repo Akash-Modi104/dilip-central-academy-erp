@@ -1,0 +1,14 @@
+node_modules/
+.next/
+/prisma/dev.db
+/prisma/dev.db-journal
+/prisma/*.sqlite*
+/.env
+/.env.local
+/.env.*.local
+/backups/
+/_backup*/
+/desktop/dist/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store

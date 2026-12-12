@@ -1,0 +1,406 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { setSessionCookie } from "@/lib/auth";
+import { parseMoney } from "@/lib/money";
+import { generateTempPassword, isProtectedDemoAccount, passwordPolicyError } from "@/lib/security";
+import { gradeRank, isValidEmail, sortByClassName } from "@/lib/validation";
+import { hashPassword, verifyPassword } from "@/lib/password";
+import { recordAudit } from "@/lib/audit";
+import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+
+export async function GET() {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const schoolConfig = await prisma.schoolConfig.findUnique({
+      where: { id: "default" },
+    });
+
+    if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
+      const scopedConfig = schoolConfig
+        ? session.role === "ACCOUNTANT"
+          ? {
+              id: schoolConfig.id,
+              schoolName: schoolConfig.schoolName,
+              tagline: schoolConfig.tagline,
+              board: schoolConfig.board,
+              udiseCode: schoolConfig.udiseCode,
+              affiliationNo: schoolConfig.affiliationNo,
+              academicSession: schoolConfig.academicSession,
+              address: schoolConfig.address,
+              phone: schoolConfig.phone,
+              email: schoolConfig.email,
+              principalName: schoolConfig.principalName,
+              upiId: schoolConfig.upiId,
+              upiPayeeName: schoolConfig.upiPayeeName,
+              lateFinePerDay: schoolConfig.lateFinePerDay,
+              lateFineCap: schoolConfig.lateFineCap,
+              graceDays: schoolConfig.graceDays,
+              concessionApprovalLimit: schoolConfig.concessionApprovalLimit,
+              accountantExpenseLimit: schoolConfig.accountantExpenseLimit,
+              accountantSignature: schoolConfig.accountantSignature,
+            }
+          : {
+              id: schoolConfig.id,
+              schoolName: schoolConfig.schoolName,
+              tagline: schoolConfig.tagline,
+              board: schoolConfig.board,
+              udiseCode: schoolConfig.udiseCode,
+              affiliationNo: schoolConfig.affiliationNo,
+              academicSession: schoolConfig.academicSession,
+              address: schoolConfig.address,
+              phone: schoolConfig.phone,
+              email: schoolConfig.email,
+              principalName: schoolConfig.principalName,
+              principalSignature: schoolConfig.principalSignature,
+            }
+        : null;
+      return jsonOk({ schoolConfig: scopedConfig, users: [], auditLogs: [], classrooms: [] });
+    }
+
+    if (session.role === "PRINCIPAL") {
+      const classrooms = await prisma.classroom
+        .findMany({
+          include: { _count: { select: { students: true } } },
+          orderBy: { name: "asc" },
+        })
+        .then(sortByClassName);
+      const academicConfig = schoolConfig
+        ? {
+            id: schoolConfig.id,
+            schoolName: schoolConfig.schoolName,
+            tagline: schoolConfig.tagline,
+            board: schoolConfig.board,
+            udiseCode: schoolConfig.udiseCode,
+            affiliationNo: schoolConfig.affiliationNo,
+            academicSession: schoolConfig.academicSession,
+            address: schoolConfig.address,
+            phone: schoolConfig.phone,
+            email: schoolConfig.email,
+            principalName: schoolConfig.principalName,
+            principalSignature: schoolConfig.principalSignature,
+          }
+        : null;
+      return jsonOk({ schoolConfig: academicConfig, users: [], auditLogs: [], classrooms });
+    }
+
+    const [users, classrooms] = await Promise.all([
+      prisma.user.findMany({
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          phone: true,
+          isActive: true,
+          createdAt: true,
+          mustChangePassword: true,
+          lockedUntil: true,
+          lastLoginAt: true,
+        },
+        orderBy: [{ role: "asc" }, { name: "asc" }],
+      }),
+      prisma.classroom.findMany({
+        include: { _count: { select: { students: true } } },
+        orderBy: { name: "asc" },
+      }).then(sortByClassName),
+    ]);
+
+    return jsonOk({ schoolConfig, users, auditLogs: [], classrooms });
+  } catch (err) {
+    console.error("GET /api/settings error:", err);
+    return jsonError("Failed to fetch settings.", 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { body, errorResponse: bodyErr } = await parseJsonBody(request);
+    if (bodyErr) return bodyErr;
+    const action = String(body.action || "");
+
+    // Self-service password change (any role)
+    if (action === "change_password") {
+      const currentPassword = String(body.currentPassword || "");
+      const newPassword = String(body.newPassword || "");
+      if (isProtectedDemoAccount(session.email)) {
+        return jsonError("Demo accounts can't change their password. Create your own staff account to try this.", 403);
+      }
+      const policy = passwordPolicyError(newPassword, session.email);
+      if (policy) return jsonError(policy, 400);
+      const user = await prisma.user.findUnique({ where: { id: session.id } });
+      if (!user || !verifyPassword(currentPassword, user.passwordHash)) {
+        return jsonError("Current password is incorrect.", 400);
+      }
+      await prisma.user.update({
+        where: { id: session.id },
+        data: {
+          passwordHash: hashPassword(newPassword),
+          mustChangePassword: false,
+          passwordChangedAt: new Date(), // the new cookie below is issued after this; older sessions are rejected
+        },
+      });
+      await setSessionCookie(session.id, session.role, { headers: request.headers });
+      await recordAudit(
+        session,
+        "PASSWORD_CHANGED",
+        "User",
+        session.id,
+        `User ${session.email} updated their password.`
+      );
+      return jsonOk({ ok: true });
+    }
+
+    if (action === "update_signatures") {
+      if (!["ADMIN", "PRINCIPAL", "ACCOUNTANT"].includes(session.role)) {
+        return jsonError("Only Principal, Accountant, or Owner / Admin can manage digital signatures.", 403);
+      }
+      if (session.role === "PRINCIPAL" && body.accountantSignature !== undefined) {
+        return jsonError("Principal cannot modify the Accountant / Cashier signature.", 403);
+      }
+      if (session.role === "ACCOUNTANT" && body.principalSignature !== undefined) {
+        return jsonError("Accountant cannot modify the Principal signature.", 403);
+      }
+      const validateSig = (v: unknown) => {
+        if (v === undefined) return undefined;
+        const s = String(v || "").trim();
+        if (!s) return "";
+        if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]{10,350000}$/.test(s)) {
+          return null;
+        }
+        return s;
+      };
+      const pSig = validateSig(body.principalSignature);
+      const aSig = validateSig(body.accountantSignature);
+      if (pSig === null || aSig === null) {
+        return jsonError("Invalid signature image. Draw on the pad or upload a PNG/JPEG under 250 KB.", 400);
+      }
+      // Owner / Admin may revoke/clear outdated staff signatures, never draw/forge someone else's signature.
+      if (session.role === "ADMIN" && ((pSig && pSig.length > 0) || (aSig && aSig.length > 0))) {
+        return jsonError(
+          "Owner / Admin cannot draw or upload a signature on behalf of Principal or Accountant. Each signatory must sign in with their own account to sign.",
+          403
+        );
+      }
+      const dataToSave: { principalSignature?: string; accountantSignature?: string } = {};
+      if (pSig !== undefined && (session.role === "PRINCIPAL" || (session.role === "ADMIN" && pSig === ""))) {
+        dataToSave.principalSignature = pSig;
+      }
+      if (aSig !== undefined && (session.role === "ACCOUNTANT" || (session.role === "ADMIN" && aSig === ""))) {
+        dataToSave.accountantSignature = aSig;
+      }
+
+      const config = await prisma.schoolConfig.upsert({
+        where: { id: "default" },
+        update: dataToSave,
+        create: { id: "default", ...dataToSave },
+      });
+      await recordAudit(
+        session,
+        "DIGITAL_SIGNATURE_UPDATED",
+        "SchoolConfig",
+        "default",
+        `Updated digital signature (${Object.keys(dataToSave).join(", ") || "none"}).`
+      );
+      return jsonOk({
+        principalSignature: session.role === "ADMIN" || session.role === "PRINCIPAL" ? config.principalSignature : undefined,
+        accountantSignature: session.role === "ADMIN" || session.role === "ACCOUNTANT" ? config.accountantSignature : undefined,
+      });
+    }
+
+    if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
+      return jsonError("Only System Admin or Principal can modify these settings.", 403);
+    }
+
+    if (action === "promote_class") {
+      if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
+        return jsonError("Only Owner / Admin or Principal can promote or graduate classrooms.", 403);
+      }
+      const fromClassroomId = String(body.fromClassroomId || "");
+      const toClassroomId = String(body.toClassroomId || "");
+      const markGraduated = Boolean(body.markGraduated);
+      if (!fromClassroomId || (!toClassroomId && !markGraduated)) {
+        return jsonError("Source classroom and target destination are required.", 400);
+      }
+
+      if (!markGraduated) {
+        if (fromClassroomId === toClassroomId) {
+          return jsonError("Source and target class cannot be the same.", 400);
+        }
+        const [fromRoom, toRoom, movingCount, alreadyInTarget] = await Promise.all([
+          prisma.classroom.findUnique({ where: { id: fromClassroomId } }),
+          prisma.classroom.findUnique({ where: { id: toClassroomId } }),
+          prisma.studentProfile.count({ where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" } }),
+          prisma.studentProfile.count({ where: { classroomId: toClassroomId, enrollmentStatus: "ACTIVE" } }),
+        ]);
+        if (!fromRoom || !toRoom) return jsonError("Classroom not found.", 404);
+        if (gradeRank(toRoom.name) <= gradeRank(fromRoom.name) && !body.allowSameOrLowerGrade) {
+          return jsonError(
+            `${toRoom.name} is not a higher class than ${fromRoom.name}. Promotion must go to the next grade.`,
+            400
+          );
+        }
+        if (alreadyInTarget > 0 && !body.allowMerge) {
+          return jsonError(
+            `${toRoom.name} still has ${alreadyInTarget} active students. Promote or graduate that class first (start from the highest class), then promote ${fromRoom.name}.`,
+            409
+          );
+        }
+        if (alreadyInTarget + movingCount > toRoom.capacity) {
+          return jsonError(
+            `${toRoom.name} capacity is ${toRoom.capacity}, but ${alreadyInTarget + movingCount} students would be in it. Increase capacity first.`,
+            409
+          );
+        }
+      }
+
+      const result = await prisma.studentProfile.updateMany({
+        where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" },
+        data: markGraduated
+          ? { enrollmentStatus: "GRADUATED", classroomId: null }
+          : { classroomId: toClassroomId },
+      });
+
+      await recordAudit(
+        session,
+        "CLASS_PROMOTION",
+        "Classroom",
+        fromClassroomId,
+        `Promoted ${result.count} active students (${markGraduated ? "GRADUATED" : `to ${toClassroomId}`}).`
+      );
+      return jsonOk({ count: result.count });
+    }
+
+    if (session.role !== "ADMIN") {
+      return jsonError("Only System Admin can modify school configuration, rules, or staff accounts.", 403);
+    }
+
+    if (action === "update_school_config") {
+      const schoolName = String(body.schoolName || "").trim().slice(0, 120);
+      if (!schoolName) return jsonError("School name cannot be blank.", 400);
+      const parsedFine =
+        body.lateFinePerDay !== undefined && body.lateFinePerDay !== null && body.lateFinePerDay !== ""
+          ? parseMoney(body.lateFinePerDay, { allowZero: true, max: 10000 })
+          : undefined;
+      if (parsedFine === null) return jsonError("Late fine per day must be between ₹0 and ₹10,000.", 400);
+
+      const config = await prisma.schoolConfig.upsert({
+        where: { id: "default" },
+        update: {
+          schoolName,
+          tagline: String(body.tagline || "").trim(),
+          board: String(body.board || "JAC / CBSE").trim(),
+          udiseCode: String(body.udiseCode || "").trim(),
+          affiliationNo: String(body.affiliationNo || "").trim(),
+          academicSession: String(body.academicSession || "2026-27").trim(),
+          address: String(body.address || "").trim(),
+          phone: String(body.phone || "").trim(),
+          email: String(body.email || "").trim(),
+          principalName: String(body.principalName || "").trim(),
+          ...(parsedFine !== undefined ? { lateFinePerDay: parsedFine } : {}),
+          upiId: String(body.upiId || "dilipcentral@sbi").trim(),
+          upiPayeeName: String(body.upiPayeeName || schoolName || "School Fees").trim(),
+        },
+        create: {
+          id: "default",
+          schoolName,
+        },
+      });
+      await recordAudit(
+        session,
+        "SCHOOL_CONFIG_UPDATED",
+        "SchoolConfig",
+        "default",
+        `Updated school details (${config.schoolName}, Session ${config.academicSession}).`
+      );
+      return jsonOk({ schoolConfig: config });
+    }
+
+    // Fee rules + on/off switches for every automatic job
+    if (action === "update_fee_rules") {
+      const num = (v: unknown, min: number, max: number, dflt: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
+      };
+      const config = await prisma.schoolConfig.update({
+        where: { id: "default" },
+        data: {
+          lateFinePerDay: num(body.lateFinePerDay, 0, 10000, 20),
+          lateFineCap: num(body.lateFineCap, 0, 100000, 500),
+          graceDays: Math.round(num(body.graceDays, 0, 60, 0)),
+          concessionApprovalLimit: num(body.concessionApprovalLimit, 0, 1000000, 500),
+          accountantExpenseLimit: num(body.accountantExpenseLimit, 0, 1000000, 5000),
+          autoInvoiceEnabled: Boolean(body.autoInvoiceEnabled),
+          autoInvoiceDay: Math.round(num(body.autoInvoiceDay, 1, 28, 1)),
+          autoLateFineEnabled: Boolean(body.autoLateFineEnabled),
+          autoReminderEnabled: Boolean(body.autoReminderEnabled),
+          autoReminderDaysBefore: Math.round(num(body.autoReminderDaysBefore, 0, 30, 3)),
+        },
+      });
+      await recordAudit(session, "FEE_RULES_UPDATED", "SchoolConfig", "default",
+        `Fee rules: fine Rs.${config.lateFinePerDay}/day (cap Rs.${config.lateFineCap}, grace ${config.graceDays}d), approval above Rs.${config.concessionApprovalLimit}; ` +
+        `auto invoices ${config.autoInvoiceEnabled ? `ON (day ${config.autoInvoiceDay})` : "OFF"}, auto late fines ${config.autoLateFineEnabled ? "ON" : "OFF"}, auto reminders ${config.autoReminderEnabled ? `ON (${config.autoReminderDaysBefore}d before)` : "OFF"}.`);
+      return jsonOk({ schoolConfig: config });
+    }
+
+    if (action === "create_staff_user") {
+      const name = String(body.name || "").trim();
+      const email = String(body.email || "").trim().toLowerCase();
+      const role = String(body.role || "ACCOUNTANT");
+      if (!name || !isValidEmail(email) || !["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN"].includes(role)) {
+        return jsonError("Valid name, email, and role are required.", 400);
+      }
+      const existing = await prisma.user.findUnique({ where: { email } });
+      if (existing) return jsonError("Email already exists.", 409);
+      const tempPassword = generateTempPassword();
+      const user = await prisma.user.create({
+        data: {
+          name,
+          email,
+          phone: body.phone ? String(body.phone) : null,
+          role,
+          passwordHash: hashPassword(tempPassword),
+          mustChangePassword: true,
+        },
+        select: { id: true, name: true, email: true, role: true, isActive: true },
+      });
+      await recordAudit(
+        session,
+        "STAFF_USER_CREATED",
+        "User",
+        user.id,
+        `Created ${role} account for ${name} (${email}).`
+      );
+      // Temporary password is shown once to the admin; the user must change it at first sign-in
+      return jsonOk({ user, tempPassword }, 201);
+    }
+
+    if (action === "toggle_user_active") {
+      const userId = String(body.userId || "");
+      const isActive = Boolean(body.isActive);
+      if (userId === session.id) {
+        return jsonError("Cannot disable your own active admin account.", 400);
+      }
+      const targetUser = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+      if (!targetUser) return jsonError("User account not found.", 404);
+      await prisma.user.update({ where: { id: userId }, data: { isActive } });
+      await recordAudit(
+        session,
+        "USER_STATUS_CHANGED",
+        "User",
+        userId,
+        `Set user active status to ${isActive}.`
+      );
+      return jsonOk({ ok: true });
+    }
+
+    return jsonError("Unknown settings action.", 400);
+  } catch (err) {
+    console.error("POST /api/settings error:", err);
+    return jsonError("Failed to update settings.", 500);
+  }
+}

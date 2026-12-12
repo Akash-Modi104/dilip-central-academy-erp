@@ -1,0 +1,231 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { nextAdmissionNos, nextInvoiceNos } from "@/lib/sequence";
+import { todayISO } from "@/lib/format";
+import { recordAudit } from "@/lib/audit";
+import { jsonError, jsonOk, requireSession, parseJsonBody } from "@/lib/api-utils";
+
+export async function GET() {
+  const { session, errorResponse } = await requireSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    let issueWhere: Record<string, unknown> = {};
+    if (session.role === "STUDENT") {
+      issueWhere = { studentId: session.studentProfileId ?? "__none__" };
+    } else if (session.role === "PARENT") {
+      issueWhere = { studentId: { in: session.childIds } };
+    }
+
+    const isStaff =
+      session.role === "PRINCIPAL" || session.role === "ADMIN" || session.role === "LIBRARIAN";
+
+    const [books, issues, students] = await Promise.all([
+      prisma.libraryBook.findMany({ orderBy: { accessionNo: "asc" } }),
+      prisma.libraryIssue.findMany({
+        where: issueWhere,
+        include: {
+          book: true,
+          student: {
+            include: { user: { select: { name: true } }, classroom: true },
+          },
+        },
+        orderBy: { issuedDate: "desc" },
+      }),
+      isStaff
+        ? Promise.resolve([]) // students are searched as you type (/api/students/search)
+        : Promise.resolve([]),
+    ]);
+
+    // Flag overdue books and show the fine accrued so far (₹10/day), so staff see it before the return
+    const today = todayISO();
+    const todayMs = new Date(today).getTime();
+    const overdueIds: string[] = [];
+    const issuesWithFine = issues.map((iss) => {
+      if (iss.status === "RETURNED" || iss.dueDate >= today) return iss;
+      const lateDays = Math.max(0, Math.floor((todayMs - new Date(iss.dueDate).getTime()) / 86400000));
+      if (iss.status !== "OVERDUE") overdueIds.push(iss.id);
+      return { ...iss, status: "OVERDUE", fineAmount: lateDays * 10, lateDays };
+    });
+    if (overdueIds.length) {
+      await prisma.libraryIssue.updateMany({ where: { id: { in: overdueIds } }, data: { status: "OVERDUE" } });
+    }
+
+    return jsonOk({ books, issues: issuesWithFine, students });
+  } catch (err) {
+    console.error("GET /api/library error:", err);
+    return jsonError("Failed to fetch library records.", 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const { session, errorResponse } = await requireSession([
+    "PRINCIPAL",
+    "ADMIN",
+    "LIBRARIAN",
+  ]);
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { body, errorResponse: bodyErr } = await parseJsonBody(request);
+    if (bodyErr) return bodyErr;
+    const action = String(body.action || "");
+
+    if (action === "add_book") {
+      const title = String(body.title || "").trim().slice(0, 160);
+      const author = String(body.author || "").trim().slice(0, 120);
+      if (!title || !author) {
+        return jsonError("Book title and author are required.", 400);
+      }
+      const rawCopies = body.totalCopies === undefined || body.totalCopies === "" ? 3 : Number(body.totalCopies);
+      if (!Number.isInteger(rawCopies) || rawCopies < 1 || rawCopies > 5000) {
+        return jsonError("Total copies must be a whole number between 1 and 5000.", 400);
+      }
+      const existingAcc = await prisma.libraryBook.findMany({
+        where: { accessionNo: { startsWith: "LIB-JH-" } },
+        select: { accessionNo: true },
+      });
+      const maxNum = existingAcc.reduce((m, r) => {
+        const n = parseInt(r.accessionNo.slice("LIB-JH-".length), 10);
+        return Number.isFinite(n) && n > m ? n : m;
+      }, 1000);
+      const book = await prisma.libraryBook.create({
+        data: {
+          accessionNo: `LIB-JH-${maxNum + 1}`,
+          title,
+          author,
+          category: String(body.category || "General").slice(0, 60),
+          isbn: body.isbn ? String(body.isbn).slice(0, 40) : null,
+          shelf: body.shelf ? String(body.shelf).slice(0, 40) : null,
+          totalCopies: rawCopies,
+          availableCopies: rawCopies,
+        },
+      });
+      return jsonOk({ book }, 201);
+    }
+
+    if (action === "issue_book") {
+      const bookId = String(body.bookId || "");
+      const studentId = String(body.studentId || "");
+      const today = todayISO();
+      const dueDate = String(
+        body.dueDate || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+      );
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || dueDate < todayISO()) {
+        return jsonError("Due date must be today or later.", 400);
+      }
+      if (!bookId || !studentId) {
+        return jsonError("Book and student are required.", 400);
+      }
+      if (dueDate < today) {
+        return jsonError("Due date cannot be in the past.", 400);
+      }
+
+      const [book, student, activeIssue] = await Promise.all([
+        prisma.libraryBook.findUnique({ where: { id: bookId } }),
+        prisma.studentProfile.findUnique({ where: { id: studentId } }),
+        prisma.libraryIssue.findFirst({
+          where: { bookId, studentId, status: { not: "RETURNED" } },
+        }),
+      ]);
+      if (!book || book.availableCopies <= 0) {
+        return jsonError("No copies available for this book.", 400);
+      }
+      if (!student) {
+        return jsonError("Student not found.", 404);
+      }
+      if (activeIssue) {
+        return jsonError("This student already holds an active issue of this book.", 409);
+      }
+
+      const issue = await prisma.$transaction(async (tx) => {
+        // Atomic decrement guarded by availability (prevents two staff issuing the last copy)
+        const dec = await tx.libraryBook.updateMany({
+          where: { id: bookId, availableCopies: { gt: 0 } },
+          data: { availableCopies: { decrement: 1 } },
+        });
+        if (dec.count === 0) throw new Error("NO_COPIES");
+        return tx.libraryIssue.create({
+          data: {
+            bookId,
+            studentId,
+            issuedDate: today,
+            dueDate,
+            status: "ISSUED",
+          },
+        });
+      });
+
+      await recordAudit(
+        session,
+        "BOOK_ISSUED",
+        "LibraryIssue",
+        issue.id,
+        `Issued "${book.title}" (${book.accessionNo}).`
+      );
+      return jsonOk({ issue }, 201);
+    }
+
+    if (action === "return_book") {
+      const issueId = String(body.issueId || "");
+      const issue = await prisma.libraryIssue.findUnique({
+        where: { id: issueId },
+        include: { book: true },
+      });
+      if (!issue || issue.status === "RETURNED") {
+        return jsonError("Issue record not found or already returned.", 400);
+      }
+
+      const today = todayISO();
+      const dueMs = new Date(issue.dueDate).getTime();
+      const retMs = new Date(today).getTime();
+      const lateDays = Math.max(0, Math.floor((retMs - dueMs) / 86400000));
+      const fine = lateDays * 10; // ₹10/day library late fine
+
+      await prisma.$transaction(async (tx) => {
+        await tx.libraryIssue.update({
+          where: { id: issueId },
+          data: { returnDate: today, fineAmount: fine, status: "RETURNED" },
+        });
+        await tx.libraryBook.update({
+          where: { id: issue.bookId },
+          data: { availableCopies: issue.book.availableCopies + 1 },
+        });
+        if (fine > 0) {
+          const [fineInvNo] = await nextInvoiceNos(1, undefined, tx);
+          await tx.invoice.create({
+            data: {
+              invoiceNo: fineInvNo,
+              studentId: issue.studentId,
+              title: `Library Late Fine (${issue.book.accessionNo} — ${lateDays}d)`,
+              category: "LIBRARY",
+              billingMonth: today.slice(0, 7),
+              amount: fine,
+              dueDate: today,
+              status: "UNPAID",
+              items: {
+                create: [
+                  {
+                    head: `Library Late Fine (${lateDays}d @ ₹10/day)`,
+                    category: "LIBRARY",
+                    amount: fine,
+                  },
+                ],
+              },
+            },
+          });
+        }
+      });
+
+      return jsonOk({ ok: true, fine });
+    }
+
+    return jsonError("Unknown library action.", 400);
+  } catch (err) {
+    if (err instanceof Error && err.message === "NO_COPIES") {
+      return jsonError("No copies available for this book.", 400);
+    }
+    console.error("POST /api/library error:", err);
+    return jsonError("Failed to process library operation.", 500);
+  }
+}

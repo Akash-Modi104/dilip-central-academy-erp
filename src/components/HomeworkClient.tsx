@@ -1,0 +1,226 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Plus, Trash2, NotebookPen, X } from "lucide-react";
+import { AppShell } from "./AppShell";
+import { Badge } from "./Badge";
+import { Pagination, paginateSlice } from "./Pagination";
+import { formatDate } from "@/lib/format";
+import type { SessionUser } from "@/lib/auth";
+
+interface Homework {
+  id: string;
+  title: string;
+  description: string;
+  dueDate: string;
+  classroom: { name: string };
+  subject: { name: string; code: string };
+  teacher: { user: { name: string } };
+}
+
+export function HomeworkClient({ user }: { user: SessionUser }) {
+  const [items, setItems] = useState<Homework[]>([]);
+  const [hwPage, setHwPage] = useState(1);
+  const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string }>>([]);
+  const [subjects, setSubjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState({
+    classroomId: "",
+    subjectId: "",
+    title: "",
+    description: "",
+    dueDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+  });
+
+  const canPost = user.role === "PRINCIPAL" || user.role === "ADMIN" || user.role === "TEACHER";
+
+  async function load() {
+    const res = await fetch("/api/homework");
+    const data = await res.json();
+    setItems(data.homeworks || []);
+    setClassrooms(data.classrooms || []);
+    setSubjects(data.subjects || []);
+    if (!form.classroomId && data.classrooms?.[0]) {
+      setForm((p) => ({
+        ...p,
+        classroomId: data.classrooms[0].id,
+        subjectId: data.subjects?.[0]?.id || "",
+      }));
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/homework", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(form),
+    });
+    if (res.ok) {
+      setShowCreate(false);
+      setForm({ ...form, title: "", description: "" });
+      void load();
+    }
+  }
+
+  async function remove(id: string) {
+    await fetch(`/api/homework?id=${id}`, { method: "DELETE" });
+    void load();
+  }
+
+  return (
+    <AppShell
+      user={user}
+      title="Homework & Class Diary"
+      subtitle="Daily assignments, NCERT exercises, and submission deadlines"
+      actions={
+        canPost ? (
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            Post Homework
+          </button>
+        ) : undefined
+      }
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        {paginateSlice(items, hwPage, 8).rows.map((hw) => (
+          <div
+            key={hw.id}
+            className="card-hover rounded-xl border border-slate-200 bg-white p-5 shadow-xs"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                  <NotebookPen className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {hw.title}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {hw.classroom.name} · {hw.subject.name}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant="amber">Due {formatDate(hw.dueDate)}</Badge>
+                {canPost && (
+                  <button
+                    onClick={() => void remove(hw.id)}
+                    className="text-slate-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-slate-600">
+              {hw.description}
+            </p>
+            <div className="mt-3 text-[11px] font-medium text-slate-400">
+              Assigned by {hw.teacher.user.name}
+            </div>
+          </div>
+        ))}
+      </div>
+      <Pagination page={hwPage} total={items.length} pageSize={8} onChange={setHwPage} label="homework items" />
+
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between pb-3">
+              <h3 className="text-base font-semibold">Post Daily Homework</h3>
+              <button onClick={() => setShowCreate(false)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <form onSubmit={submit} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Classroom *</label>
+                  <select
+                    value={form.classroomId}
+                    onChange={(e) =>
+                      setForm({ ...form, classroomId: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {classrooms.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Subject *</label>
+                  <select
+                    value={form.subjectId}
+                    onChange={(e) =>
+                      setForm({ ...form, subjectId: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Homework Title *</label>
+                <input
+                  required
+                  placeholder="Homework Title"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Assignment Instructions *</label>
+                <textarea
+                  required
+                  rows={3}
+                  placeholder="Instructions / textbook exercises..."
+                  value={form.description}
+                  onChange={(e) =>
+                    setForm({ ...form, description: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Submission Due Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={form.dueDate}
+                  onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-semibold text-white"
+              >
+                Publish Homework
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}
