@@ -58,9 +58,12 @@ git config --global --add safe.directory "$DIR" 2>/dev/null || true
 chown -R root:root "$DIR"
 if [ ! -d "$DIR/.git" ]; then
   git init -b "$BRANCH" "$DIR"
+fi
+if git -C "$DIR" remote get-url origin >/dev/null 2>&1; then
+  git -C "$DIR" remote set-url origin "$REPO_SSH"
+else
   git -C "$DIR" remote add origin "$REPO_SSH"
 fi
-git -C "$DIR" remote set-url origin "$REPO_SSH"
 git -C "$DIR" fetch origin "$BRANCH"
 git -C "$DIR" checkout -f -B "$BRANCH" "origin/$BRANCH"
 echo "    VPS deployed commit: $(git -C "$DIR" rev-parse --short HEAD)"
