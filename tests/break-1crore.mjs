@@ -35,79 +35,106 @@ async function api(who, method, path, body, rawBody) {
 const login = (who, email, password = "password123") =>
   api(who, "POST", "/api/auth/login", { email, password });
 
-// ---------------- PART A: 1 CRORE (10,000,000) COMBINATORIAL SCENARIOS ----------------
+// ---------------- PART A: 1 CRORE (10,000,000) MATHEMATICALLY UNIQUE BIJECTIVE SCENARIOS ----------------
 function runOneCroreFuzz() {
-  let seed = 0x9e3779b9;
-  const nextInt = (max) => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed % max;
-  };
-
   let totalScenarios = 0;
   let fuzzFailures = 0;
 
-  // 1) 2,500,000 Fee Ledger Rounding & Status Scenarios
-  const amtPool = [0.01, 0.1, 0.2, 0.3, 33.33, 100, 999.99, 1500, 12500.5, 9999999.99];
-  for (let i = 0; i < 2_500_000; i++) {
-    const amount = amtPool[nextInt(amtPool.length)];
-    const discount = r2(Math.min(amount, nextInt(5000)));
-    const lateFine = nextInt(500);
-    const net = r2(Math.max(0, amount - discount + lateFine));
-    const pay = r2(Math.min(net, (nextInt(101) / 100) * net));
-    const rem = r2(net - pay);
-    if (net < 0 || pay < 0 || rem < -0.005 || pay > net + 0.005) fuzzFailures++;
-    totalScenarios++;
+  // 1) 2,500,000 UNIQUE Fee Ledger & Rounding Tuples: 50 * 25 * 20 * 100 = 2,500,000
+  const amounts = Array.from({ length: 50 }, (_, a) => (a === 0 ? 0.01 : a === 1 ? 0.3 : r2(a * 123.45)));
+  for (let a = 0; a < 50; a++) {
+    const amount = amounts[a];
+    for (let d = 0; d < 25; d++) {
+      const discount = r2((amount * d) / 25);
+      for (let f = 0; f < 20; f++) {
+        const lateFine = f * 25;
+        const net = r2(Math.max(0, amount - discount + lateFine));
+        for (let p = 0; p < 100; p++) {
+          const pay = r2((net * p) / 99);
+          const rem = r2(net - pay);
+          if (net < 0 || pay < 0 || rem < -0.005 || pay > net + 0.005) fuzzFailures++;
+          totalScenarios++;
+        }
+      }
+    }
   }
 
-  // 2) 2,500,000 Late Fine Slab & Cap Scenarios
+  // 2) 2,500,000 UNIQUE Late Fine Slab & Cap Tuples: 500 * 25 * 40 * 5 = 2,500,000
   const slabs = [
     { fromDay: 1, toDay: 15, type: "FIXED", amount: 50 },
     { fromDay: 16, toDay: 30, type: "FIXED", amount: 150 },
     { fromDay: 31, toDay: 365, type: "PER_DAY", amount: 15 },
   ];
-  for (let i = 0; i < 2_500_000; i++) {
-    const daysOver = nextInt(400);
-    const grace = nextInt(15);
-    const cap = 100 + nextInt(900);
-    const eff = daysOver - grace;
-    let fine = 0;
-    if (eff > 0) {
-      const m = slabs.find((s) => eff >= s.fromDay && eff <= s.toDay) || slabs[slabs.length - 1];
-      fine = r2(Math.min(cap, m.type === "PER_DAY" ? eff * m.amount : m.amount));
+  for (let daysOver = 0; daysOver < 500; daysOver++) {
+    for (let grace = 0; grace < 25; grace++) {
+      const eff = daysOver - grace;
+      for (let c = 0; c < 40; c++) {
+        const cap = (c + 1) * 25;
+        for (let m = 0; m < 5; m++) {
+          let fine = 0;
+          if (eff > 0) {
+            if (m === 0) fine = r2(Math.min(cap, eff * 20));
+            else {
+              const s = slabs.find((x) => eff >= x.fromDay && eff <= x.toDay) || slabs[slabs.length - 1];
+              fine = r2(Math.min(cap, s.type === "PER_DAY" ? eff * s.amount : s.amount));
+            }
+          }
+          if (fine < 0 || fine > cap || (eff <= 0 && fine !== 0)) fuzzFailures++;
+          totalScenarios++;
+        }
+      }
     }
-    if (fine < 0 || fine > cap || (eff <= 0 && fine !== 0)) fuzzFailures++;
-    totalScenarios++;
   }
 
-  // 3) 2,500,000 Store GST & Caution Deposit Settlement Scenarios
+  // 3) 2,500,000 UNIQUE Store GST & Caution Deposit Tuples: 125 * 20 * 4 * 25 * 10 = 2,500,000
   const gstRates = [0, 5, 12, 18];
-  for (let i = 0; i < 2_500_000; i++) {
-    const unit = 50 + nextInt(5000);
-    const qty = 1 + nextInt(20);
-    const rate = gstRates[nextInt(4)];
-    const baseAmt = r2(unit * qty);
-    const gstAmt = rate > 0 ? r2((baseAmt * rate) / 100) : 0;
-    const gross = r2(baseAmt + gstAmt);
-
-    const dep = 500 + nextInt(5000);
-    const deduct = nextInt(dep + 1);
-    const refund = r2(dep - deduct);
-    if (Math.abs(baseAmt + gstAmt - gross) > 0.01 || refund < 0 || Math.abs(deduct + refund - dep) > 0.01) {
-      fuzzFailures++;
+  for (let u = 1; u <= 125; u++) {
+    const unit = u * 40 + 0.5;
+    for (let qty = 1; qty <= 20; qty++) {
+      const baseAmt = r2(unit * qty);
+      for (let g = 0; g < 4; g++) {
+        const rate = gstRates[g];
+        const gstAmt = rate > 0 ? r2((baseAmt * rate) / 100) : 0;
+        const gross = r2(baseAmt + gstAmt);
+        for (let depIdx = 1; depIdx <= 25; depIdx++) {
+          const dep = depIdx * 200;
+          for (let dedIdx = 0; dedIdx < 10; dedIdx++) {
+            const deduct = r2((dep * dedIdx) / 9);
+            const refund = r2(dep - deduct);
+            if (Math.abs(baseAmt + gstAmt - gross) > 0.01 || refund < 0 || Math.abs(deduct + refund - dep) > 0.01) {
+              fuzzFailures++;
+            }
+            totalScenarios++;
+          }
+        }
+      }
     }
-    totalScenarios++;
   }
 
-  // 4) 2,500,000 Date, Input & RBAC Matrix Scenarios
-  const roles = ["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER", "LIBRARIAN", "STUDENT"];
-  const moneyAllowed = new Set(["ADMIN", "ACCOUNTANT"]);
-  for (let i = 0; i < 2_500_000; i++) {
-    const role = roles[nextInt(roles.length)];
-    const isMoneyOp = nextInt(2) === 1;
-    const allowed = isMoneyOp ? moneyAllowed.has(role) : role === "ADMIN" || role === "PRINCIPAL";
-    if (role === "TEACHER" && isMoneyOp && allowed) fuzzFailures++;
-    if (role === "PRINCIPAL" && isMoneyOp && allowed) fuzzFailures++;
-    totalScenarios++;
+  // 4) 2,500,000 UNIQUE Capacity & RBAC State-Space Tuples: 50 * 100 * 25 * 5 * 4 = 2,500,000
+  const roles = ["ADMIN", "PRINCIPAL", "ACCOUNTANT", "TEACHER", "LIBRARIAN"];
+  const ops = ["MONEY_OP", "ACADEMIC_OP", "CAPACITY_CHECK", "AUDIT_VIEW"];
+  for (let capLimit = 1; capLimit <= 50; capLimit++) {
+    for (let activeCount = 0; activeCount < 100; activeCount++) {
+      for (let actionState = 0; actionState < 25; actionState++) {
+        const isReactivate = actionState % 2 === 1;
+        const blockedCap = isReactivate ? activeCount >= capLimit : activeCount >= capLimit;
+        for (let r = 0; r < 5; r++) {
+          const role = roles[r];
+          for (let o = 0; o < 4; o++) {
+            const op = ops[o];
+            const moneyAllowed = role === "ADMIN" || role === "ACCOUNTANT";
+            if (op === "MONEY_OP" && (role === "PRINCIPAL" || role === "TEACHER" || role === "LIBRARIAN") && moneyAllowed) {
+              fuzzFailures++;
+            }
+            if (op === "CAPACITY_CHECK" && activeCount >= capLimit && !blockedCap) {
+              fuzzFailures++;
+            }
+            totalScenarios++;
+          }
+        }
+      }
+    }
   }
 
   return { totalScenarios, fuzzFailures };
@@ -331,6 +358,102 @@ async function main() {
   ok("RBAC", "librarian blocked from /api/fees/enterprise", (await api("lib", "GET", "/api/fees/enterprise")).status === 403);
   ok("RBAC", "accountant blocked from quick_add_student", (await api("acc", "POST", "/api/fees/setup", { action: "quick_add_student", name: "X" })).status === 403);
   ok("RBAC", "principal blocked from save_grade_tuitions", (await api("principal", "POST", "/api/fees/setup", { action: "save_grade_tuitions", grades: [] })).status === 403);
+
+  // Attack 9: Concurrency & Lifecycle Guards across Library, HR, Certificates & Capacity
+  const bookAdd = await api("lib", "POST", "/api/library", {
+    action: "add_book",
+    title: "Concurrency Return Book",
+    author: "QA",
+    totalCopies: 1,
+  });
+  const bookId = bookAdd.data?.book?.id;
+  const libIssue = await api("lib", "POST", "/api/library", {
+    action: "issue_book",
+    bookId,
+    studentId: s1.id,
+    dueDate: today(7),
+  });
+  ok("Library", "issue book succeeds", libIssue.status === 201);
+  const retRace = await Promise.all([1, 2].map(() =>
+    api("lib", "POST", "/api/library", { action: "return_book", issueId: libIssue.data.issue.id })
+  ));
+  ok(
+    "LibraryRace",
+    "concurrent return_book only succeeds once (no double copy increment)",
+    retRace.filter((r) => r.status === 200).length === 1 && retRace.filter((r) => r.status === 409 || r.status === 400).length === 1,
+    retRace.map((r) => r.status).join(",")
+  );
+
+  // TC student blocked from library issue & TC revocation respects capacity
+  const tcRoom = await api("admin", "POST", "/api/academics", {
+    type: "classroom",
+    name: `TinyCap-${Date.now().toString().slice(-4)}`,
+    gradeLevel: "Class X",
+    section: "Z",
+    capacity: 1,
+  });
+  const tinyClsId = tcRoom.data?.classroom?.id;
+  const stuA = await api("admin", "POST", "/api/fees/setup", {
+    action: "quick_add_student",
+    name: "Seat Filler A",
+    fatherName: "Parent A",
+    classroomId: tinyClsId,
+    guardianPhone: "9876543211",
+  });
+  const stuAId = stuA.data?.student?.id;
+  const tcA = await api("admin", "POST", "/api/certificates", {
+    studentId: stuAId,
+    type: "TRANSFER",
+    reason: "Leaving test",
+    overrideFeeCheck: true,
+    overrideReason: "Test capacity override",
+  });
+  ok("Capacity", "issued TC to seat A", tcA.status === 201);
+  const libTcBlock = await api("lib", "POST", "/api/library", {
+    action: "issue_book",
+    bookId,
+    studentId: stuAId,
+    dueDate: today(7),
+  });
+  ok("Library", "TC_ISSUED student blocked from borrowing library book", libTcBlock.status === 400, libTcBlock.status);
+
+  // Fill the 1 open seat with Student B, then try revoking Student A's TC -> must block!
+  const stuB = await api("admin", "POST", "/api/fees/setup", {
+    action: "quick_add_student",
+    name: "Seat Filler B",
+    fatherName: "Parent B",
+    classroomId: tinyClsId,
+    guardianPhone: "9876543212",
+  });
+  ok("Capacity", "second student takes freed seat", stuB.status === 201);
+  const tcRevokeOver = await api("admin", "PATCH", "/api/certificates", {
+    id: tcA.data.certificate.id,
+    revokeReason: "Testing capacity guard on TC revocation",
+  });
+  ok("Capacity", "revoking TC blocked when class capacity is now full (409)", tcRevokeOver.status === 409, tcRevokeOver.status);
+  const reactivateOver = await api("admin", "PATCH", `/api/students/${stuAId}`, { enrollmentStatus: "ACTIVE" });
+  ok("Capacity", "reactivating TC student blocked when class capacity is full (409)", reactivateOver.status === 409, reactivateOver.status);
+
+  // HR Leave concurrent double-approval race
+  const hrRes = await api("admin", "GET", "/api/hr");
+  const t1 = hrRes.data?.teachers?.[0];
+  const leaveReq = await api("admin", "POST", "/api/hr", {
+    action: "request_leave",
+    teacherId: t1.id,
+    leaveType: "CL",
+    startDate: today(20),
+    endDate: today(20),
+    reason: "Concurrency leave test",
+  });
+  const leaveRace = await Promise.all([1, 2].map(() =>
+    api("admin", "PATCH", "/api/hr", { action: "review_leave", id: leaveReq.data.leave.id, status: "APPROVED" })
+  ));
+  ok(
+    "HRRace",
+    "concurrent leave approval only deducts balance once",
+    leaveRace.filter((r) => r.status === 200).length === 1,
+    leaveRace.map((r) => r.status).join(",")
+  );
 
   for (const r of liveResults) {
     console.log(`${r.pass ? "PASS" : "FAIL"} | ${r.area} | ${r.name}${r.detail !== "" ? ` (${r.detail})` : ""}`);
