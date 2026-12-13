@@ -31,6 +31,7 @@ import {
   Activity,
   UserCheck,
   FolderCheck,
+  ChevronDown,
 } from "lucide-react";
 import { ProductTour } from "./ProductTour";
 import { trackClientActivity } from "@/lib/client-audit";
@@ -45,6 +46,14 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 
 }
+
+const NAV_GROUPS = [
+  { title: "Student records", paths: ["/profiles", "/admissions", "/certificates", "/documents"] },
+  { title: "Teaching & exams", paths: ["/academics", "/homework", "/exams"] },
+  { title: "School operations", paths: ["/transport", "/library", "/front-office", "/hr", "/announcements"] },
+  { title: "Tools & help", paths: ["/tools", "/guide"] },
+  { title: "Administration", paths: ["/audit", "/migration", "/settings", "/health"] },
+];
 
 const NAV_ITEMS: NavItem[] = [
   {
@@ -205,6 +214,46 @@ export function AppShell({
   }, []);
   const visibleNav = NAV_ITEMS.filter((item) => canOpen(user, item.href.slice(1) as ModuleKey));
 
+  // Group only authorised destinations. Small menus stay flat.
+  const groups = visibleNav.length <= 8 ? [] : NAV_GROUPS.map(group => ({
+    title: group.title,
+    links: visibleNav.filter(item => group.paths.includes(item.href)),
+  }));
+  const daily = visibleNav.filter(item => !groups.some(group => group.links.includes(item)));
+  const mobileLinks = visibleNav.slice(0, 4);
+  const fees = visibleNav.find(item => item.href === "/fees");
+  if (fees && !mobileLinks.includes(fees)) mobileLinks[3] = fees;
+
+  function renderNavLink(item: NavItem) {
+    const Icon = item.icon;
+    const active =
+      item.href === "/"
+        ? pathname === "/"
+        : pathname.startsWith(item.href);
+    return (
+      <Link
+        key={item.href}
+        prefetch={false}
+        href={item.href}
+        aria-current={active ? "page" : undefined}
+        data-tour={`nav-${item.href}`}
+        onClick={() => setMobileOpen(false)}
+        className={`flex items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+          active
+            ? "bg-indigo-50 text-indigo-800 shadow-[inset_3px_0_0_#4f46e5]"
+            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        }`}
+      >
+        <Icon
+          className={`h-4 w-4 ${
+            active ? "text-indigo-600" : "text-slate-400"
+          }`}
+        />
+        <span>{item.label}</span>
+      </Link>
+    );
+  }
+
   // Record page navigation automatically for Admin complete-trail auditability
   useEffect(() => {
     trackClientActivity({
@@ -287,32 +336,18 @@ export function AppShell({
         </div>
 
         <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 py-3">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
+          {daily.map(renderNavLink)}
+          {groups.map(({ title, links }) => {
+            if (!links.length) return null;
+            if (links.length === 1) return renderNavLink(links[0]);
             return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                data-tour={`nav-${item.href}`}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 ${
-                  active
-                    ? "bg-indigo-50 text-indigo-800 shadow-[inset_3px_0_0_#4f46e5]"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 ${
-                    active ? "text-indigo-600" : "text-slate-400"
-                  }`}
-                />
-                <span>{item.label}</span>
-              </Link>
+              <details key={title + pathname} open={links.some(item => pathname === item.href || pathname.startsWith(item.href + "/"))} className="group">
+                <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between rounded-xl px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-indigo-600 [&::-webkit-details-marker]:hidden">
+                  {title}
+                  <ChevronDown aria-hidden className="h-4 w-4 text-slate-500 group-open:rotate-180" />
+                </summary>
+                <div className="ml-3 space-y-0.5 border-l border-slate-200 pl-1">{links.map(renderNavLink)}</div>
+              </details>
             );
           })}
         </nav>
@@ -403,12 +438,13 @@ export function AppShell({
           aria-label="Mobile quick navigation"
           className="no-print fixed inset-x-0 bottom-0 z-20 flex items-center justify-around border-t border-slate-200 bg-white/95 px-1 py-1.5 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] backdrop-blur lg:hidden"
         >
-          {visibleNav.slice(0, 4).map((item) => {
+          {mobileLinks.map((item) => {
             const Icon = item.icon;
             const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
+                prefetch={false}
                 href={item.href}
                 className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
                   active ? "text-indigo-700" : "text-slate-500"

@@ -768,6 +768,8 @@ export function ProductTour({
     if (!currentStep) return null;
     const primary = document.querySelector(`[data-tour="${currentStep.target}"]`) as HTMLElement | null;
     if (primary) {
+      const section = primary.closest("details");
+      if (section && !section.open && currentStep.target.startsWith("nav-")) section.open = true;
       const r = primary.getBoundingClientRect();
       if (r.width > 0 || r.height > 0) return primary;
     }
