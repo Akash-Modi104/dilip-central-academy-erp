@@ -300,8 +300,8 @@ export function MigrationClient({ user }: { user: SessionUser }) {
   return (
     <AppShell
       user={user}
-      title="Paper Register & Book OCR Migration"
-      subtitle="Scan handwritten/printed registers, cash fee memos & library books locally with OCR, verify side-by-side, archive scan proof & cut over to live ERP"
+      title="Import paper registers"
+      subtitle="Prepare a small batch, check every entry against your paper register, then import."
       actions={
         <div className="flex flex-wrap gap-2">
           <button
@@ -338,6 +338,14 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       }
     >
       {/* Live Cutover Readiness Strip */}
+      <section className="mb-6 rounded-2xl border border-indigo-100 bg-white p-5 sm:p-6">
+        <h2 className="text-lg font-semibold text-slate-900">Bring your register into the school system</h2>
+        <ol className="mt-4 grid gap-4 text-sm sm:grid-cols-3">
+          <li><strong className="block text-indigo-700">1. Prepare</strong>Choose a register and download its template. Start with a small batch.</li>
+          <li><strong className="block text-indigo-700">2. Verify</strong>Check names, admission numbers, exact class and section, dates and amounts. Compare scanned text with the original page.</li>
+          <li><strong className="block text-indigo-700">3. Import and reconcile</strong>A server backup is saved first. Read the result and skipped rows before preparing the next batch.</li>
+        </ol>
+      </section>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Active Students in ERP</p>

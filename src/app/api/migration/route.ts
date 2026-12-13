@@ -1,3 +1,4 @@
+import { safetyBackup } from "@/lib/safety-backup";
 import { recordPlacement } from "@/lib/student-history";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -95,6 +96,8 @@ async function POST_(request: NextRequest) {
       return jsonError("Scanned register image preview must be a valid PNG/JPEG under ~350 KB.", 400);
     }
 
+    await safetyBackup("register-import");
+
     const prefix = `MIG-${docYear()}-`;
     const existingBatches = await prisma.registerScanBatch.findMany({
       where: { batchNo: { startsWith: prefix } },
@@ -112,7 +115,7 @@ async function POST_(request: NextRequest) {
     const findClassroom = (raw: string) => {
       const n = String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
       if (!n) return null;
-      return classByNorm.get(n) || classrooms.find((c) => c.name.toLowerCase().includes(raw.toLowerCase().trim())) || null;
+      return classByNorm.get(n) || null;
     };
 
     const today = todayISO();

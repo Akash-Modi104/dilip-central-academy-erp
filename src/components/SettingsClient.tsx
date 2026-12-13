@@ -201,6 +201,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     if ((typed || "").trim().toUpperCase() !== "RESTORE") {
       return;
     }
+    if (!window.confirm("Restore " + file + "? Current records will be replaced by this backup. A safety copy is saved first.")) return;
     setRunningBackup(true);
     setToast("");
     const res = await fetch("/api/backups", {
@@ -959,7 +960,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   Production Go-Live: Fresh Start (Clear Demo Data)
                 </h2>
                 <p className="mt-0.5 text-xs text-rose-700">
-                  Wipes dummy students, invoices, receipts, attendance, exams, homework, leaves, payrolls, and higher classes above your school&apos;s highest grade while keeping school config, signatures, and staff accounts.
+                  Deletes all student records, including real entries, invoices, receipts, attendance, exams, homework, leaves, payrolls, and higher classes above your school&apos;s highest grade while keeping school config, signatures, and staff accounts.
                 </p>
               </div>
               <a
@@ -973,6 +974,8 @@ export function SettingsClient({ user }: { user: SessionUser }) {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (!window.confirm("Review carefully: this deletes ALL student records, bills and receipts, including real entries. A server backup must succeed first. Continue?")) return;
+                if (window.prompt("Final confirmation. Type DELETE ALL STUDENT DATA to continue:") !== "DELETE ALL STUDENT DATA") return;
                 setResettingDemo(true);
                 await postAction(
                   { action: "reset_demo_data", ...resetForm },

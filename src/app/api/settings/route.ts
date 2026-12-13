@@ -1,3 +1,4 @@
+import { safetyBackup } from "@/lib/safety-backup";
 import { decisions } from "@/lib/student-history";
 import { createHash } from "node:crypto";
 import { defaultGrades, readOrder, nextGrade, sortRooms } from "@/lib/grade-order";
@@ -495,6 +496,8 @@ export async function POST(request: NextRequest) {
         await recordAudit(session, "DEMO_RESET_DENIED", "Security", "default", `Rejected Reset Demo Data attempt by ${session.email}: invalid admin password.`, { operation: "AUTH", riskLevel: "HIGH" });
         return jsonError("Admin password verification failed.", 403);
       }
+
+      await safetyBackup("reset");
 
       const maxRank = maxGrade === "ALL" ? 999 : gradeRank(maxGrade);
       const [allRooms, allStructures, studentCount, invoiceCount, receiptCount] = await Promise.all([
