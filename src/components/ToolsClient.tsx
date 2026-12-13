@@ -1,5 +1,6 @@
 "use client";
 
+import { whole, decimal } from "@/lib/form-values";
 import React, { useState } from "react";
 import { Calculator } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -10,9 +11,9 @@ import type { SessionUser } from "@/lib/auth";
 export function ToolsClient({ user }: { user: SessionUser }) {
   const [calcMarks, setCalcMarks] = useState("385");
   const [calcMax, setCalcMax] = useState("500");
-  const [calcFeeTotal, setCalcFeeTotal] = useState(18000);
-  const [calcDiscPct, setCalcDiscPct] = useState(10);
-  const [calcMonths, setCalcMonths] = useState(4);
+  const [rawFeeTotal, setCalcFeeTotal] = useState("18000");
+  const [rawDiscPct, setCalcDiscPct] = useState("10");
+  const [rawMonths, setCalcMonths] = useState("4");
 
   const marks = Number(calcMarks);
   const maximumMarks = Number(calcMax);
@@ -23,6 +24,8 @@ export function ToolsClient({ user }: { user: SessionUser }) {
     : marksInvalid
       ? `Enter marks obtained between 0 and ${maximumMarks}.`
       : null;
+  const calcFeeTotal = decimal(rawFeeTotal), calcDiscPct = decimal(rawDiscPct), calcMonths = whole(rawMonths);
+  const feesValid = calcFeeTotal >= 0 && calcFeeTotal <= 10000000 && calcDiscPct >= 0 && calcDiscPct <= 100 && calcMonths > 0;
   const netFee = Math.max(0, calcFeeTotal - (calcFeeTotal * calcDiscPct) / 100);
   const perInstallment = calcMonths > 0 ? netFee / calcMonths : netFee;
 
@@ -98,8 +101,8 @@ export function ToolsClient({ user }: { user: SessionUser }) {
                 <input
                   type="number"
                   min={0}
-                  value={calcFeeTotal}
-                  onChange={(e) => setCalcFeeTotal(Number(e.target.value))}
+                  value={rawFeeTotal}
+                  onChange={(e) => setCalcFeeTotal(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2"
                 />
               </label>
@@ -109,8 +112,8 @@ export function ToolsClient({ user }: { user: SessionUser }) {
                   type="number"
                   min={0}
                   max={100}
-                  value={calcDiscPct}
-                  onChange={(e) => setCalcDiscPct(Number(e.target.value))}
+                  value={rawDiscPct}
+                  onChange={(e) => setCalcDiscPct(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2"
                 />
               </label>
@@ -119,16 +122,17 @@ export function ToolsClient({ user }: { user: SessionUser }) {
                 <input
                   type="number"
                   min={1}
-                  value={calcMonths}
-                  onChange={(e) => setCalcMonths(Number(e.target.value))}
+                  value={rawMonths}
+                  onChange={(e) => setCalcMonths(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2"
                 />
               </label>
             </div>
+            {!feesValid ? <p role="alert" className="mt-3 text-xs text-red-700">Enter a fee from ₹0 to ₹1 crore, discount from 0 to 100%, and a positive whole number of installments.</p> :
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
               <span>Net Payable: <strong className="text-slate-900">{formatCurrency(netFee)}</strong></span>
               <span>Per Installment: <strong className="text-indigo-700">{formatCurrency(perInstallment)}</strong></span>
-            </div>
+            </div>}
           </div>
         )}
       </div>

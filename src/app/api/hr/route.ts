@@ -1,3 +1,4 @@
+import { whole } from "@/lib/form-values";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateTempPassword } from "@/lib/security";
@@ -276,18 +277,18 @@ export async function POST(request: NextRequest) {
       const name = String(body.name || "").trim().slice(0, 100);
       const email = String(body.email || "").trim().toLowerCase();
       const baseSalary =
-        body.baseSalary === undefined || body.baseSalary === null || body.baseSalary === ""
+        body.baseSalary === undefined
           ? 35000
           : parseMoney(body.baseSalary);
       if (baseSalary === null) {
         return jsonError("Base salary must be a positive amount (up to ₹1,00,00,000).", 400);
       }
       const daAllowance =
-        body.daAllowance === undefined || body.daAllowance === null || body.daAllowance === ""
+        body.daAllowance === undefined
           ? Math.round(baseSalary * 0.17)
           : parseMoney(body.daAllowance, { allowZero: true });
       const hraAllowance =
-        body.hraAllowance === undefined || body.hraAllowance === null || body.hraAllowance === ""
+        body.hraAllowance === undefined
           ? Math.round(baseSalary * 0.15)
           : parseMoney(body.hraAllowance, { allowZero: true });
       if (daAllowance === null || hraAllowance === null) {
@@ -528,8 +529,7 @@ export async function PATCH(request: NextRequest) {
       }
 
       const parseBal = (v: unknown, fallback: number) => {
-        if (v === undefined || v === null || v === "") return fallback;
-        const n = Number(v);
+        const n = whole(v, fallback);
         return Number.isFinite(n) && n >= 0 && n <= 90 ? Math.round(n) : NaN;
       };
       const nextCl = parseBal(body.clBalance, existing.clBalance);

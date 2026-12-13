@@ -74,7 +74,12 @@ export SMTP_HOST="" SMTP_USER="" SMTP_PASS="" SMTP_FROM="" BACKUP_RCLONE_REMOTE=
 export NO_PROXY="127.0.0.1,localhost,::1" no_proxy="127.0.0.1,localhost,::1"
 
 touch "$test_dir/erp.sqlite"
-node node_modules/prisma/build/index.js db push
+# Parallel suites reusing the build must not rewrite the shared Prisma client.
+if [[ $build == true ]]; then
+  node node_modules/prisma/build/index.js db push
+else
+  node node_modules/prisma/build/index.js db push --skip-generate
+fi
 NODE_ENV=development node --import tsx prisma/seed.ts
 if [[ $build == true ]]; then
   NODE_ENV=production npm run build

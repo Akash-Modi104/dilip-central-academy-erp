@@ -15,6 +15,7 @@ export function parseMoney(v: unknown, { allowZero = false, max = MAX_AMOUNT } =
     v = Number(v);
   }
   if (typeof v !== "number" || !Number.isFinite(v)) return null;
+  if (v < 0 || v > max) return null;
   const n = Math.round(v * 100) / 100;
   if (n < 0 || n > max) return null;
   if (!allowZero && n <= 0) return null;

@@ -148,7 +148,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     ekalyanId: "",
     rteQuota: false,
     bplStatus: false,
-    siblingDiscount: 0,
+    siblingDiscount: 0 as number | string,
     studentType: "EXISTING",
     familyGroupId: "",
     enrollmentStatus: "ACTIVE",
@@ -205,7 +205,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     rteQuota: false,
     bplStatus: false,
     ekalyanId: "",
-    siblingDiscount: 0,
+    siblingDiscount: 0 as number | string,
     studentType: "NEW_ADMISSION",
     familyGroupId: "",
     address: "",
@@ -746,8 +746,8 @@ export function StudentsClient({ user }: { user: SessionUser }) {
                 type="number"
                 min={0}
                 max={100}
-                value={val.siblingDiscount}
-                onChange={(e) => patch({ siblingDiscount: Number(e.target.value) } as Partial<T>)}
+                required step="0.01" value={val.siblingDiscount}
+                onChange={(e) => patch({ siblingDiscount: e.target.value } as Partial<T>)}
                 className="w-20 rounded-lg border border-slate-300 px-2.5 py-1 text-sm"
               />
             </div>

@@ -67,7 +67,7 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
     name: "",
     gradeLevel: "Class XI",
     section: "A",
-    capacity: 40,
+    capacity: 40 as number | string,
     roomNumber: "",
     classTeacherId: "",
   });
@@ -507,13 +507,13 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Seat Capacity *</label>
                   <input
-                    type="number"
+                    type="number" required min={1} max={5000} step={1}
                     placeholder="Capacity"
                     value={classForm.capacity}
                     onChange={(e) =>
                       setClassForm({
                         ...classForm,
-                        capacity: Number(e.target.value),
+                        capacity: e.target.value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"

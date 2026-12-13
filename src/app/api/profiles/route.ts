@@ -897,7 +897,6 @@ export async function GET(request: NextRequest) {
           classroom: { select: { id: true, name: true } },
         },
         orderBy: { admissionNo: "asc" },
-        take: 300,
       }),
       prisma.teacherProfile.findMany({
         where: andTeacher.length ? { AND: andTeacher } : undefined,

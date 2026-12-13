@@ -80,7 +80,11 @@ export function invoiceNetPayable(inv: {
 
 /** Today's date (YYYY-MM-DD) in India Standard Time, regardless of the server's timezone. */
 export function todayISO(): string {
-  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  return schoolDateAfter(0);
+}
+
+export function schoolDateAfter(days: number, now = Date.now()): string {
+  return new Date(now + days * 86400000 + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 export function numberToIndianWords(num: number): string {

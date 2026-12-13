@@ -1,5 +1,6 @@
 "use client";
 
+import { whole, decimal } from "@/lib/form-values";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Check,
@@ -332,13 +333,13 @@ export function EnterpriseFeeSuite({
                 )}
                 <button
                   type="button"
-                  disabled={!saleStudentId || !saleItemId}
+                  disabled={!saleStudentId || !saleItemId || !(whole(saleQty) >= 1 && whole(saleQty) <= 100)}
                   onClick={() =>
                     void postEnterprise(
                       {
                         action: "sell_catalog_items",
                         studentId: saleStudentId,
-                        items: [{ catalogItemId: saleItemId, qty: Number(saleQty) || 1 }],
+                        items: [{ catalogItemId: saleItemId, qty: whole(saleQty) }],
                         collectNow: saleCollectNow,
                         method: saleMethod,
                         reference: saleRef,
@@ -372,9 +373,10 @@ export function EnterpriseFeeSuite({
                   <option value="12">12% GST</option>
                   <option value="18">18% GST</option>
                 </select>
-                <input type="number" min={0} value={catForm.stockQty} onChange={(e) => setCatForm({ ...catForm, stockQty: e.target.value })} placeholder="Opening Stock Qty" className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                <input type="number" min={0} max={100000} required value={catForm.stockQty} onChange={(e) => setCatForm({ ...catForm, stockQty: e.target.value })} placeholder="Opening Stock Qty" className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
                 <button
                   type="button"
+                  disabled={!(whole(catForm.stockQty) >= 0 && whole(catForm.stockQty) <= 100000 && decimal(catForm.unitPrice) >= 1 && decimal(catForm.unitPrice) <= 10000000)}
                   onClick={() =>
                     void postEnterprise(
                       { action: "add_catalog_item", ...catForm, unitPrice: Number(catForm.unitPrice), gstRate: Number(catForm.gstRate), stockQty: Number(catForm.stockQty) },

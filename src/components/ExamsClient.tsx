@@ -123,9 +123,9 @@ export function ExamsClient({ user }: { user: SessionUser }) {
     Array<{
       studentId: string;
       name: string;
-      marksObtained: number | "";
+      marksObtained: number | string;
       isAbsent: boolean;
-      graceMarks: number;
+      graceMarks: number | string;
       remarks: string;
     }>
   >([]);
@@ -137,8 +137,8 @@ export function ExamsClient({ user }: { user: SessionUser }) {
     classroomId: "",
     subjectId: "",
     examDate: new Date().toISOString().slice(0, 10),
-    maxMarks: 100,
-    passingMarks: 33,
+    maxMarks: 100 as number | string,
+    passingMarks: 33 as number | string,
   });
 
   const isStaff = user.role === "PRINCIPAL" || user.role === "ADMIN" || user.role === "TEACHER";
@@ -1052,7 +1052,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
               {gradeEntries.map((entry, idx) => {
                 const finalMarks = Math.min(
                   gradeTarget.maxMarks,
-                  Number(entry.marksObtained) + entry.graceMarks
+                  Number(entry.marksObtained) + Number(entry.graceMarks)
                 );
                 const letter = computeLetterGrade(
                   finalMarks,
@@ -1085,7 +1085,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                         value={entry.marksObtained}
                         onChange={(e) => {
                           const next = [...gradeEntries];
-                          next[idx].marksObtained = e.target.value === "" ? "" : Number(e.target.value);
+                          next[idx].marksObtained = e.target.value;
                           setGradeEntries(next);
                         }}
                         className="w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs disabled:bg-slate-100"
@@ -1108,13 +1108,14 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                         aria-label={`Grace marks for ${entry.name}`}
                         type="number"
                         min={0}
-                        max={10}
+                        max={Math.min(10, Math.max(0, gradeTarget.maxMarks - Number(entry.marksObtained)))}
+                        required disabled={entry.isAbsent}
                         title="Grace marks"
                         placeholder="+Grace"
                         value={entry.graceMarks}
                         onChange={(e) => {
                           const next = [...gradeEntries];
-                          next[idx].graceMarks = Number(e.target.value);
+                          next[idx].graceMarks = e.target.value;
                           setGradeEntries(next);
                         }}
                         className="w-14 rounded-md border border-slate-300 px-1.5 py-1 text-[11px]"
@@ -1259,7 +1260,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                 <input
                   required
                   placeholder="e.g. Annual Examination 2026-27"
-                  value={examForm.title}
+                  maxLength={120} pattern=".*\S.*" value={examForm.title}
                   onChange={(e) =>
                     setExamForm({ ...examForm, title: e.target.value })
                   }
@@ -1343,12 +1344,12 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                   <label className="mb-1 block text-xs font-medium text-slate-700">Max Marks *</label>
                   <input
                     type="number"
-                    placeholder="Max"
+                    required min={1} max={1000} placeholder="Max"
                     value={examForm.maxMarks}
                     onChange={(e) =>
                       setExamForm({
                         ...examForm,
-                        maxMarks: Number(e.target.value),
+                        maxMarks: e.target.value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1358,12 +1359,12 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                   <label className="mb-1 block text-xs font-medium text-slate-700">Pass Marks *</label>
                   <input
                     type="number"
-                    placeholder="Pass"
+                    required min={0} max={examForm.maxMarks} placeholder="Pass"
                     value={examForm.passingMarks}
                     onChange={(e) =>
                       setExamForm({
                         ...examForm,
-                        passingMarks: Number(e.target.value),
+                        passingMarks: e.target.value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"

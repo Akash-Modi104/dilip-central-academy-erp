@@ -1,3 +1,4 @@
+import { decimal, whole } from "@/lib/form-values";
 import { withLock } from "@/lib/lock";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -395,9 +396,10 @@ async function POST_(request: NextRequest) {
       const amount = parseMoney(body.amount);
       const frequency = String(body.frequency || "MONTHLY").toUpperCase();
       const includeTransport = body.includeTransport !== false;
-      const dueDay = Math.min(28, Math.max(1, Math.round(Number(body.dueDay) || 10)));
+      const dueDay = whole(body.dueDay, 10);
+      if (!(dueDay >= 1 && dueDay <= 28)) return jsonError("Due day must be a whole day from 1 to 28.", 400);
       const applicableTo = String(body.applicableTo || "ALL").toUpperCase();
-      const gstRate = Number(body.gstRate || 0);
+      const gstRate = whole(body.gstRate, 0);
       if (!title || amount === null) {
         return jsonError("Valid fee title and positive amount (up to ₹1,00,00,000) are required.", 400);
       }
@@ -446,9 +448,10 @@ async function POST_(request: NextRequest) {
       const category = String(body.category || "TUITION").toUpperCase();
       const frequency = String(body.frequency || "MONTHLY").toUpperCase();
       const amount = parseMoney(body.amount);
-      const dueDay = Math.min(28, Math.max(1, Math.round(Number(body.dueDay) || 10)));
+      const dueDay = whole(body.dueDay, 10);
+      if (!(dueDay >= 1 && dueDay <= 28)) return jsonError("Due day must be a whole day from 1 to 28.", 400);
       const applicableTo = String(body.applicableTo || "ALL").toUpperCase();
-      const gstRate = Number(body.gstRate || 0);
+      const gstRate = whole(body.gstRate, 0);
       if (!id || !title || amount === null) {
         return jsonError("Valid structure ID, title, and positive amount are required.", 400);
       }
@@ -516,10 +519,8 @@ async function POST_(request: NextRequest) {
         return jsonError("Only the Owner / Admin can change student RTE or sibling discount profiles.", 403);
       }
       const studentId = String(body.studentId || "");
-      const siblingDiscount = Math.max(
-        0,
-        Math.min(100, Number(body.siblingDiscount) || 0)
-      );
+      const siblingDiscount = decimal(body.siblingDiscount, 0);
+      if (!(siblingDiscount >= 0 && siblingDiscount <= 100)) return jsonError("Discount must be between 0 and 100%.", 400);
       const rteQuota = Boolean(body.rteQuota);
       const studentType = body.studentType ? String(body.studentType).toUpperCase() : undefined;
       if (studentType && !["NEW_ADMISSION", "EXISTING", "STAFF_WARD", "HOSTELLER", "DAY_SCHOLAR"].includes(studentType)) {
@@ -707,7 +708,8 @@ async function POST_(request: NextRequest) {
       const billingMonth = body.billingMonth ? String(body.billingMonth).trim() : null;
       const dueDate = String(body.dueDate || "");
       const includeTaggedTransport = body.includeTaggedTransport !== false;
-      const transportMonths = Math.min(12, Math.max(1, Math.round(Number(body.transportMonths) || 1)));
+      const transportMonths = whole(body.transportMonths, 1);
+      if (!(transportMonths >= 1 && transportMonths <= 12)) return jsonError("Transport months must be a whole number from 1 to 12.", 400);
 
       const rawItemsInput =
         Array.isArray(body.items) && body.items.length > 0
@@ -884,7 +886,7 @@ async function POST_(request: NextRequest) {
     const rawItems: LineItemInput[] =
       Array.isArray(body.items) && body.items.length > 0
         ? body.items
-        : [{ head: title, category, amount: Number(body.amount) || 0 }];
+        : [{ head: title, category, amount: decimal(body.amount) }];
 
     if (!studentId || !title || !dueDate) {
       return jsonError("Student, title, and due date are required.", 400);
@@ -962,7 +964,7 @@ async function POST_(request: NextRequest) {
       return jsonError("Total invoice amount must be greater than zero.", 400);
     }
 
-    let discount = body.discount ? parseMoney(body.discount, { allowZero: true }) ?? -1 : 0;
+    let discount = body.discount !== undefined ? parseMoney(body.discount, { allowZero: true }) ?? -1 : 0;
     if (discount < 0) return jsonError("Discount must be a positive amount.", 400);
     if (discount > gross) {
       return jsonError("Discount cannot exceed gross invoice amount.", 400);
@@ -1069,7 +1071,8 @@ async function PATCH_(request: NextRequest) {
     if (action === "decide_approval") {
       if (session.role !== "ADMIN") return jsonError("Only the Owner / Admin can approve or reject fee concessions.", 403);
       const approvalId = String(body.approvalId || "");
-      const approve = Boolean(body.approve);
+      if (typeof body.approve !== "boolean") return jsonError("Select approve or reject.", 400);
+      const approve = body.approve;
       const req = await prisma.feeApproval.findUnique({ where: { id: approvalId }, include: { invoice: true } });
       if (!req || req.status !== "PENDING") return jsonError("Request not found or already decided.", 404);
       if (approve) {
@@ -1164,7 +1167,7 @@ async function PATCH_(request: NextRequest) {
 
     if (action === "waive_fine" || action === "apply_discount") {
       const type = action === "waive_fine" ? "WAIVE_FINE" : "DISCOUNT";
-      const amount = type === "WAIVE_FINE" ? inv.lateFine : r2(Number(body.discount));
+      const amount = type === "WAIVE_FINE" ? inv.lateFine : (parseMoney(body.discount, { allowZero: true }) ?? NaN);
       if (type === "DISCOUNT" && (typeof body.discount === "boolean" || body.discount === "" || body.discount === null)) return jsonError("Enter a discount amount.", 400);
       if (type === "WAIVE_FINE" && inv.lateFine <= 0) return jsonError("This invoice has no late fine to waive.", 400);
       if (type === "DISCOUNT" && (!Number.isFinite(amount) || amount < 0)) return jsonError("Discount cannot be negative.", 400);
@@ -1210,7 +1213,7 @@ async function PATCH_(request: NextRequest) {
     }
 
     if (action === "add_fine") {
-      const fine = r2(Number(body.lateFine));
+      const fine = parseMoney(body.lateFine) ?? NaN;
       if (!Number.isFinite(fine) || fine <= 0) {
         return jsonError("Late fine must be a positive amount.", 400);
       }
@@ -1351,7 +1354,7 @@ async function PATCH_(request: NextRequest) {
 
     // Credit note: reduce what a (partly) paid invoice should have cost; anything already overpaid goes to the advance wallet
     if (action === "credit_note") {
-      const amount = r2(Number(body.amount));
+      const amount = parseMoney(body.amount) ?? NaN;
       if (!(amount > 0)) return jsonError("Credit note amount must be positive.", 400);
       if (reason.length < 3) return jsonError("A reason is required for a credit note.", 400);
       if (inv.paidAmount <= 0) return jsonError("Use a discount for an unpaid invoice; credit notes are for paid invoices.", 400);

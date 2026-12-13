@@ -1,3 +1,5 @@
+import { normalizeIndianMobile } from "@/lib/validation";
+import { whole } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { busCapacityError } from "@/lib/capacity";
@@ -165,15 +167,16 @@ export async function POST(request: NextRequest) {
     const routeName = String(body.routeName || "").trim().slice(0, 120);
     const vehicleNumber = String(body.vehicleNumber || "").trim().toUpperCase().slice(0, 30);
     const driverName = String(body.driverName || "").trim().slice(0, 80);
-    const driverPhone = String(body.driverPhone || "").trim().slice(0, 30);
+    const driverPhone = typeof body.driverPhone === "string" ? normalizeIndianMobile(body.driverPhone) : null;
+    if (!driverPhone) return jsonError("Enter a valid 10-digit driver mobile number.", 400);
     const stops = String(body.stops || "").trim().slice(0, 400);
     const monthlyFee = parseMoney(body.monthlyFee, { max: 50000 });
-    const capacity = Math.round(Number(body.capacity ?? 40));
+    const capacity = whole(body.capacity, 40);
 
     if (!routeCode || !routeName || !vehicleNumber || !driverName) {
       return jsonError("Route code, name, vehicle no, and driver are required.", 400);
     }
-    if (monthlyFee === null) {
+    if (monthlyFee === null || monthlyFee < 1) {
       return jsonError("Monthly bus fee must be a positive amount (₹1 to ₹50,000).", 400);
     }
     if (!Number.isFinite(capacity) || capacity < 1 || capacity > 120) {

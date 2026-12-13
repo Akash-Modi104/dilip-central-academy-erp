@@ -355,9 +355,9 @@ async function main() {
   ok("Gate pass", "visitor pass needs name and phone", (await api("admin", "POST", "/api/front-office", { action: "create_gate_pass", passType: "VISITOR", visitorName: "", visitorPhone: "", purpose: "x" })).status === 400);
   ok("Gate pass", "invalid visitor phone rejected", (await api("admin", "POST", "/api/front-office", { action: "create_gate_pass", passType: "VISITOR", visitorName: "Ram", visitorPhone: "12", purpose: "Meeting" })).status === 400);
 
-  // Settings fee rules: values are clamped / validated
+  // Settings fee rules: reject invalid values atomically
   const fr = await api("admin", "POST", "/api/settings", { action: "update_fee_rules", lateFinePerDay: -50, lateFineCap: 500, graceDays: 0, concessionApprovalLimit: 500, autoInvoiceDay: 40 });
-  ok("Settings", "negative fine / day 40 not saved as is", fr.status === 200 && fr.data.schoolConfig.lateFinePerDay >= 0 && fr.data.schoolConfig.autoInvoiceDay <= 28);
+  ok("Settings", "negative fine and day 40 rejected", fr.status === 400);
 
   // Security
   ok("Security", "student list API needs admin", (await api("acc", "GET", "/api/students")).status === 403);

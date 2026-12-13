@@ -1,3 +1,4 @@
+import { decimal } from "@/lib/form-values";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -312,7 +313,7 @@ export async function POST(request: NextRequest) {
       const dobErr = validateStudentDob(String(body.dateOfBirth));
       if (dobErr) return jsonError(dobErr, 400);
     }
-    const sib = Number(body.siblingDiscount || 0);
+    const sib = decimal(body.siblingDiscount, 0);
     if (!Number.isFinite(sib) || sib < 0 || sib > 100) return jsonError("Sibling discount must be between 0 and 100%.", 400);
     if (body.classroomId) {
       const capErr = await classCapacityError(String(body.classroomId));
@@ -409,7 +410,7 @@ export async function POST(request: NextRequest) {
           bplStatus: Boolean(body.bplStatus),
           ekalyanId: optStr(body.ekalyanId, 60),
           boardRegNo: optStr(body.boardRegNo, 60),
-          siblingDiscount: Number(body.siblingDiscount) || 0,
+          siblingDiscount: sib,
           studentType: ["NEW_ADMISSION", "EXISTING", "STAFF_WARD", "HOSTELLER", "DAY_SCHOLAR"].includes(String(body.studentType || "").toUpperCase())
             ? String(body.studentType).toUpperCase()
             : "NEW_ADMISSION",

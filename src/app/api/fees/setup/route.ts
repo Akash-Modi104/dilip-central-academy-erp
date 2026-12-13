@@ -1,3 +1,4 @@
+import { tuitionError, whole } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withLock } from "@/lib/lock";
@@ -118,7 +119,8 @@ async function POST_(request: NextRequest) {
         return jsonError("Only Owner / Admin can set or change class fee rates.", 403);
       }
       const rawGrades = Array.isArray(body.grades) ? body.grades : [];
-      if (rawGrades.length === 0) return jsonError("Provide at least one class fee.", 400);
+      const error = tuitionError(rawGrades);
+      if (error) return jsonError(error, 400);
 
       let updatedCount = 0;
       const beforeChanges: Array<{ gradeLevel: string; amount: number; includeTransport: boolean; dueDay: number }> = [];
@@ -130,7 +132,7 @@ async function POST_(request: NextRequest) {
           const amt = parseMoney(row.amount ?? 0, { allowZero: true });
           if (amt === null) throw new Error(`INVALID_AMT:${gradeLevel}`);
           const includeTransport = row.includeTransport !== false;
-          const dueDay = Math.min(28, Math.max(1, Math.round(Number(row.dueDay) || 10)));
+          const dueDay = whole(row.dueDay, 10);
 
           const existing = await tx.feeStructure.findFirst({
             where: { gradeLevel, frequency: "MONTHLY", category: "TUITION", applicableTo: "ALL" },
@@ -188,7 +190,7 @@ async function POST_(request: NextRequest) {
       const classroomId = String(body.classroomId || "");
       const transportRouteId = body.transportRouteId ? String(body.transportRouteId) : null;
       const phoneNorm = normalizeIndianMobile(String(body.guardianPhone || ""));
-      const openingDue = parseMoney(body.openingDue ?? 0, { allowZero: true }) ?? -1;
+      const openingDue = parseMoney(body.openingDue === undefined ? 0 : body.openingDue, { allowZero: true }) ?? -1;
 
       if (!name || !isPlausibleName(name)) return jsonError("Enter a valid student full name.", 400);
       if (!fatherName || !isPlausibleName(fatherName)) return jsonError("Enter a valid father / guardian name.", 400);

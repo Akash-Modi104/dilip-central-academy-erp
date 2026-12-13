@@ -5,9 +5,14 @@ import { Search, X } from "lucide-react";
 
 /** True when every word typed appears somewhere in the item (any field, any case). */
 export function matchesSearch(item: unknown, q: string): boolean {
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = q.normalize().trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = JSON.stringify(item ?? "").toLowerCase();
+  function searchable(value: unknown): string {
+    if (value == null) return "";
+    if (typeof value === "object") return Object.values(value).map(searchable).join(" ");
+    return String(value);
+  }
+  const hay = searchable(item).normalize().toLowerCase();
   return words.every((w) => hay.includes(w));
 }
 
@@ -28,8 +33,8 @@ export function ListSearch({
   className?: string;
 }) {
   return (
-    <div className={`flex items-center gap-2 ${className}`}>
-      <div className="relative min-w-[220px] flex-1">
+    <div className={`flex flex-wrap items-center gap-2 ${className}`}>
+      <div className="relative min-w-0 flex-[1_1_220px]">
         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
         <input
           value={value}

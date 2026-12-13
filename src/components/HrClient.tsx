@@ -121,9 +121,9 @@ export function HrClient({ user }: { user: SessionUser }) {
     department: "Mathematics & CS",
     designation: "TGT",
     qualification: "M.Sc., B.Ed.",
-    baseSalary: 35000,
-    daAllowance: 5950,
-    hraAllowance: 5250,
+    baseSalary: 35000 as number | string,
+    daAllowance: 5950 as number | string,
+    hraAllowance: 5250 as number | string,
     bankAccount: "",
     ifscCode: "",
     panNumber: "",
@@ -136,12 +136,12 @@ export function HrClient({ user }: { user: SessionUser }) {
     designation: "",
     qualification: "",
     status: "ACTIVE",
-    clBalance: 12,
-    slBalance: 10,
-    elBalance: 15,
-    baseSalary: 35000,
-    daAllowance: 0,
-    hraAllowance: 0,
+    clBalance: 12 as number | string,
+    slBalance: 10 as number | string,
+    elBalance: 15 as number | string,
+    baseSalary: 35000 as number | string,
+    daAllowance: 0 as number | string,
+    hraAllowance: 0 as number | string,
     bankAccount: "",
     ifscCode: "",
     panNumber: "",
@@ -898,10 +898,8 @@ export function HrClient({ user }: { user: SessionUser }) {
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Basic Salary (₹) *</label>
                 <input
-                  type="number"
-                  required
-                  value={staffForm.baseSalary}
-                  onChange={(e) => setStaffForm({ ...staffForm, baseSalary: Number(e.target.value) })}
+                  type="number" required min={1} max={10000000} step="0.01" value={staffForm.baseSalary}
+                  onChange={(e) => setStaffForm({ ...staffForm, baseSalary: e.target.value })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -909,18 +907,16 @@ export function HrClient({ user }: { user: SessionUser }) {
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">DA (₹)</label>
                   <input
-                    type="number"
-                    value={staffForm.daAllowance}
-                    onChange={(e) => setStaffForm({ ...staffForm, daAllowance: Number(e.target.value) })}
+                    type="number" required min={0} max={10000000} step="0.01" value={staffForm.daAllowance}
+                    onChange={(e) => setStaffForm({ ...staffForm, daAllowance: e.target.value })}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">HRA (₹)</label>
                   <input
-                    type="number"
-                    value={staffForm.hraAllowance}
-                    onChange={(e) => setStaffForm({ ...staffForm, hraAllowance: Number(e.target.value) })}
+                    type="number" required min={0} max={10000000} step="0.01" value={staffForm.hraAllowance}
+                    onChange={(e) => setStaffForm({ ...staffForm, hraAllowance: e.target.value })}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -1087,31 +1083,31 @@ export function HrClient({ user }: { user: SessionUser }) {
               <div className="sm:col-span-2 grid grid-cols-3 gap-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">CL Balance</label>
-                  <input type="number" min={0} max={90} value={editTeacherForm.clBalance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, clBalance: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <input type="number" required min={0} max={90} value={editTeacherForm.clBalance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, clBalance: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">SL Balance</label>
-                  <input type="number" min={0} max={90} value={editTeacherForm.slBalance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, slBalance: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <input type="number" required min={0} max={90} value={editTeacherForm.slBalance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, slBalance: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">EL Balance</label>
-                  <input type="number" min={0} max={90} value={editTeacherForm.elBalance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, elBalance: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                  <input type="number" required min={0} max={90} value={editTeacherForm.elBalance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, elBalance: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 </div>
               </div>
               {user.role === "ADMIN" && (
                 <>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">Basic Salary (₹)</label>
-                    <input type="number" min={1} value={editTeacherForm.baseSalary} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, baseSalary: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <input type="number" required min={1} max={10000000} step="0.01" value={editTeacherForm.baseSalary} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, baseSalary: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">DA (₹)</label>
-                      <input type="number" min={0} value={editTeacherForm.daAllowance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, daAllowance: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <input type="number" required min={0} max={10000000} step="0.01" value={editTeacherForm.daAllowance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, daAllowance: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     </div>
                     <div>
                       <label className="mb-1 block text-xs font-medium text-slate-700">HRA (₹)</label>
-                      <input type="number" min={0} value={editTeacherForm.hraAllowance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, hraAllowance: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <input type="number" required min={0} max={10000000} step="0.01" value={editTeacherForm.hraAllowance} onChange={(e) => setEditTeacherForm({ ...editTeacherForm, hraAllowance: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     </div>
                   </div>
                   <div>

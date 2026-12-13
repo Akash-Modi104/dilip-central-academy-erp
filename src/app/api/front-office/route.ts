@@ -29,7 +29,6 @@ export async function GET() {
               },
             },
             orderBy: { createdAt: "desc" },
-            take: 40,
           })
         : Promise.resolve([]),
       canManagePasses

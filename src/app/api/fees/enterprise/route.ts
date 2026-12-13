@@ -1,3 +1,4 @@
+import { whole } from "@/lib/form-values";
 import { withLock } from "@/lib/lock";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -512,8 +513,8 @@ async function POST_(request: NextRequest) {
         ? String(body.category).toUpperCase()
         : "UNIFORM";
       const unitPrice = parseMoney(body.unitPrice);
-      const gstRate = Number(body.gstRate || 0);
-      const rawStock = body.stockQty === undefined || body.stockQty === "" ? 0 : Number(body.stockQty);
+      const gstRate = whole(body.gstRate, 0);
+      const rawStock = whole(body.stockQty, 0);
       if (!Number.isInteger(rawStock) || rawStock < 0 || rawStock > 100000) {
         return jsonError("Stock quantity must be a whole number between 0 and 100000.", 400);
       }
@@ -624,9 +625,9 @@ async function POST_(request: NextRequest) {
 
       const qtyById = new Map<string, number>();
       for (const l of rawLines as Array<{ catalogItemId?: unknown; qty?: unknown }>) {
-        const cid = String(l.catalogItemId || "");
-        const qty = Math.round(Number(l.qty || 1));
-        if (!cid || !Number.isFinite(qty) || qty < 1 || qty > 100) {
+        const cid = String(l?.catalogItemId || "");
+        const qty = whole(l?.qty, 1);
+        if (!cid || !Number.isFinite(qty) || qty < 1 || qty + (qtyById.get(cid) || 0) > 100) {
           return jsonError("Each catalog item must have valid ID and quantity (1–100).", 400);
         }
         qtyById.set(cid, (qtyById.get(cid) || 0) + qty);

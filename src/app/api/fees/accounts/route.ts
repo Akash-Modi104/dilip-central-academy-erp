@@ -803,6 +803,7 @@ async function POST_(request: NextRequest) {
     }
 
     if (action === "reconcile_deposit") {
+      if (typeof body.reconciled !== "boolean") return jsonError("Select the reconciliation status.", 400);
       const id = String(body.id || "");
       const existingDep = await prisma.bankDeposit.findUnique({ where: { id } });
       if (!existingDep) return jsonError("Deposit slip not found.", 404);

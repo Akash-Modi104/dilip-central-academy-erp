@@ -276,7 +276,7 @@ export function FrontOfficeClient({ user }: { user: SessionUser }) {
                 </div>
               ))}
             </div>
-            <Pagination page={passPage} total={gatePasses.length} pageSize={8} onChange={setPassPage} label="gate passes" />
+            <Pagination page={passPage} total={gatePasses.filter((item) => matchesSearch(item, q)).length} pageSize={8} onChange={setPassPage} label="gate passes" />
           </div>
         )}
       </div>

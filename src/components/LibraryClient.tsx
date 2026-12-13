@@ -1,5 +1,6 @@
 "use client";
 
+import { todayISO, schoolDateAfter } from "@/lib/format";
 import React, { useEffect, useState } from "react";
 import { Library, Plus, BookCheck, RotateCcw, Download, X } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -56,12 +57,12 @@ export function LibraryClient({ user }: { user: SessionUser }) {
     author: "",
     category: "Science",
     shelf: "Rack A-1",
-    totalCopies: 5,
+    totalCopies: 5 as number | string,
   });
   const [issueForm, setIssueForm] = useState({
     bookId: "",
     studentId: "",
-    dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+    dueDate: schoolDateAfter(14),
   });
 
   const isStaff = user.role === "PRINCIPAL" || user.role === "ADMIN" || user.role === "LIBRARIAN";
@@ -277,7 +278,7 @@ export function LibraryClient({ user }: { user: SessionUser }) {
               </div>
             ))}
           </div>
-          <Pagination page={issuePage} total={issues.length} pageSize={8} onChange={setIssuePage} label="loans" />
+          <Pagination page={issuePage} total={issues.filter((item) => matchesSearch(item, q)).length} pageSize={8} onChange={setIssuePage} label="loans" />
         </div>
       </div>
 
@@ -338,12 +339,12 @@ export function LibraryClient({ user }: { user: SessionUser }) {
                   <label className="mb-1 block text-xs font-medium text-slate-700">Copies *</label>
                   <input
                     type="number"
-                    min={1}
+                    min={1} max={5000} required
                     value={bookForm.totalCopies}
                     onChange={(e) =>
                       setBookForm({
                         ...bookForm,
-                        totalCopies: Number(e.target.value),
+                        totalCopies: e.target.value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -395,7 +396,7 @@ export function LibraryClient({ user }: { user: SessionUser }) {
                 <input
                   type="date"
                   required
-                  value={issueForm.dueDate}
+                  min={todayISO()} value={issueForm.dueDate}
                   onChange={(e) =>
                     setIssueForm({ ...issueForm, dueDate: e.target.value })
                   }

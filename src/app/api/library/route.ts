@@ -1,3 +1,6 @@
+import { whole } from "@/lib/form-values";
+import { isISODate } from "@/lib/money";
+import { schoolDateAfter } from "@/lib/format";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -52,7 +55,7 @@ export async function GET() {
     });
     if (overdueIds.length) {
       const upd = await prisma.libraryIssue.updateMany({
-        where: { id: { in: overdueIds }, status: { not: "OVERDUE" } },
+        where: { id: { in: overdueIds }, status: "ISSUED" },
         data: { status: "OVERDUE" },
       });
       if (upd.count > 0) {
@@ -93,7 +96,7 @@ export async function POST(request: NextRequest) {
       if (!title || !author) {
         return jsonError("Book title and author are required.", 400);
       }
-      const rawCopies = body.totalCopies === undefined || body.totalCopies === "" ? 3 : Number(body.totalCopies);
+      const rawCopies = whole(body.totalCopies, 3);
       if (!Number.isInteger(rawCopies) || rawCopies < 1 || rawCopies > 5000) {
         return jsonError("Total copies must be a whole number between 1 and 5000.", 400);
       }
@@ -132,17 +135,12 @@ export async function POST(request: NextRequest) {
       const bookId = String(body.bookId || "");
       const studentId = String(body.studentId || "");
       const today = todayISO();
-      const dueDate = String(
-        body.dueDate || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
-      );
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || dueDate < todayISO()) {
+      const dueDate = body.dueDate === undefined ? schoolDateAfter(14) : body.dueDate;
+      if (!isISODate(dueDate) || dueDate < today) {
         return jsonError("Due date must be today or later.", 400);
       }
       if (!bookId || !studentId) {
         return jsonError("Book and student are required.", 400);
-      }
-      if (dueDate < today) {
-        return jsonError("Due date cannot be in the past.", 400);
       }
 
       const [book, student, activeIssue] = await Promise.all([
@@ -172,6 +170,9 @@ export async function POST(request: NextRequest) {
           data: { availableCopies: { decrement: 1 } },
         });
         if (dec.count === 0) throw new Error("NO_COPIES");
+        if (await tx.libraryIssue.findFirst({ where: { bookId, studentId, status: { not: "RETURNED" } } })) {
+          throw new Error("ALREADY_ISSUED");
+        }
         return tx.libraryIssue.create({
           data: {
             bookId,
@@ -259,6 +260,7 @@ export async function POST(request: NextRequest) {
 
     return jsonError("Unknown library action.", 400);
   } catch (err) {
+    if (err instanceof Error && err.message === "ALREADY_ISSUED") return jsonError("Student already has this book.", 409);
     if (err instanceof Error && err.message === "NO_COPIES") {
       return jsonError("No copies available for this book.", 400);
     }

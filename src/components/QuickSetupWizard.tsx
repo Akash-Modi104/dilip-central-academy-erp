@@ -1,5 +1,6 @@
 "use client";
 
+import { tuitionError } from "@/lib/form-values";
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Layers, Rocket, School, UserPlus, X } from "lucide-react";
@@ -32,7 +33,7 @@ export function QuickSetupWizard({
     upiId: "",
     upiPayeeName: "",
   });
-  const [grades, setGrades] = useState<Array<{ gradeLevel: string; amount: number; includeTransport: boolean; dueDay: number }>>([]);
+  const [grades, setGrades] = useState<Array<{ gradeLevel: string; amount: number | string; includeTransport: boolean; dueDay: number | string }>>([]);
   const [initialGrades, setInitialGrades] = useState<Record<string, number>>({});
   const [classrooms, setClassrooms] = useState<Array<{ id: string; name: string }>>([]);
   const [routes, setRoutes] = useState<Array<{ id: string; routeCode: string; routeName: string; monthlyFee: number }>>([]);
@@ -101,10 +102,12 @@ export function QuickSetupWizard({
       setMsg({ text: "Only Owner / Admin can modify master class fee rates.", error: true });
       return;
     }
-    const changed = grades.filter((g) => (initialGrades[g.gradeLevel] ?? 0) !== g.amount && g.amount > 0);
+    const error = tuitionError(grades);
+    if (error) return setMsg({ text: error, error: true });
+    const changed = grades.filter((g) => (initialGrades[g.gradeLevel] ?? 0) !== Number(g.amount) && Number(g.amount) > 0);
     const diffPreview = changed.length
       ? changed.map((g) => `${g.gradeLevel}: ₹${initialGrades[g.gradeLevel] ?? 0} -> ₹${g.amount}`).join("\n")
-      : `Confirm saving class monthly tuition rates (${grades.filter((g) => g.amount > 0).length} classes)?`;
+      : `Confirm saving class monthly tuition rates (${grades.filter((g) => Number(g.amount) > 0).length} classes)?`;
     if (!window.confirm(`Confirm Class Tuition Changes (Audit Logged):\n${diffPreview}\n\nNote: Applies to future invoices only.`)) {
       return;
     }
@@ -133,7 +136,7 @@ export function QuickSetupWizard({
       body: JSON.stringify({
         action: "quick_add_student",
         ...stuForm,
-        openingDue: Number(stuForm.openingDue) || 0,
+        openingDue: stuForm.openingDue,
       }),
     });
     const d = await res.json().catch(() => ({}));
@@ -195,7 +198,7 @@ export function QuickSetupWizard({
       </div>
 
       {msg && (
-        <div className={`flex items-center justify-between rounded-xl px-4 py-2.5 text-xs font-medium ${msg.error ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-800"}`}>
+        <div role="status" className={`flex items-center justify-between rounded-xl px-4 py-2.5 text-xs font-medium ${msg.error ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-800"}`}>
           <span>{msg.text}</span>
           <button type="button" onClick={() => setMsg(null)}><X className="h-3.5 w-3.5" /></button>
         </div>
@@ -239,6 +242,7 @@ export function QuickSetupWizard({
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           <h3 className="text-sm font-bold text-slate-900">Step 2: Enter Monthly Tuition Fee per Class (All at Once)</h3>
           <p className="mb-3 text-xs text-slate-500">हर कक्षा की मासिक ट्यूशन फीस एक साथ भरें। बस किराया अलग से ऑटो जुड़ जाएगा।</p>
+          <p className="mb-2 text-xs text-slate-600">₹0 skips that class and keeps any existing fee. Due day must be 1–28.</p>
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
@@ -258,10 +262,10 @@ export function QuickSetupWizard({
                         type="number"
                         min={0}
                         disabled={userRole !== "ADMIN"}
-                        value={g.amount}
+                        required max={10000000} step="0.01" aria-label={g.gradeLevel + " monthly fee"} value={g.amount}
                         onChange={(e) => {
                           const next = [...grades];
-                          next[idx] = { ...next[idx], amount: Number(e.target.value) };
+                          next[idx] = { ...next[idx], amount: e.target.value };
                           setGrades(next);
                         }}
                         className="w-28 rounded border border-slate-300 px-2.5 py-1 text-xs font-bold disabled:bg-slate-100"
@@ -286,10 +290,10 @@ export function QuickSetupWizard({
                         type="number"
                         min={1}
                         max={28}
-                        value={g.dueDay}
+                        required disabled={userRole !== "ADMIN"} aria-label={g.gradeLevel + " due day"} value={g.dueDay}
                         onChange={(e) => {
                           const next = [...grades];
-                          next[idx] = { ...next[idx], dueDay: Number(e.target.value) };
+                          next[idx] = { ...next[idx], dueDay: e.target.value };
                           setGrades(next);
                         }}
                         className="w-16 rounded border border-slate-300 px-2 py-1 text-xs"
@@ -351,7 +355,7 @@ export function QuickSetupWizard({
             </label>
             <label className="font-medium text-slate-700">
               Old Unpaid Arrear ₹ (Optional)
-              <input type="number" min={0} value={stuForm.openingDue} onChange={(e) => setStuForm({ ...stuForm, openingDue: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              <input type="number" min={0} max={10000000} required step="0.01" value={stuForm.openingDue} onChange={(e) => setStuForm({ ...stuForm, openingDue: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             </label>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">

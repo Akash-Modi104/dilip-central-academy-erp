@@ -14,6 +14,7 @@ export const BLOOD_GROUP_OPTIONS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "
 
 /** Normalises an Indian mobile number to "+91 XXXXX-XXXXX", or returns null if invalid. */
 export function normalizeIndianMobile(raw: string): string | null {
+  if (!/^\+?[0-9 ()-]+$/.test(String(raw || "").trim())) return null;
   const digits = String(raw || "").replace(/\D/g, "");
   const ten = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits.length === 11 && digits.startsWith("0") ? digits.slice(1) : digits;
   if (!/^[6-9]\d{9}$/.test(ten)) return null;

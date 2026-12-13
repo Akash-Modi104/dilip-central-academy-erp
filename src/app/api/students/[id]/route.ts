@@ -1,3 +1,4 @@
+import { decimal } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { busCapacityError, classCapacityError } from "@/lib/capacity";
@@ -101,7 +102,7 @@ export async function PATCH(
     }
     let normalizedSiblingDisc: number | undefined = undefined;
     if (body.siblingDiscount !== undefined) {
-      const sib = Number(body.siblingDiscount);
+      const sib = decimal(body.siblingDiscount);
       if (!Number.isFinite(sib) || sib < 0 || sib > 100) {
         return jsonError("Sibling discount must be between 0 and 100%.", 400);
       }

@@ -1,3 +1,4 @@
+import { decimal, whole } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { computeJacDivision, computeLetterGrade } from "@/lib/format";
@@ -32,14 +33,17 @@ export async function POST(request: NextRequest) {
       seen.add(e.studentId);
       if (e.isAbsent !== undefined && typeof e.isAbsent !== "boolean") return jsonError("Invalid absence flag.", 400);
       if (!inClass.has(String(e.studentId))) return jsonError("One or more students are not in this exam's class.", 400);
+      if ("remarks" in e && e.remarks != null && typeof e.remarks !== "string") return jsonError("Remarks must be text.", 400);
       if (e.isAbsent) continue;
       if (typeof e.marksObtained !== "number" && (typeof e.marksObtained !== "string" || !e.marksObtained.trim()))
         return jsonError("Enter marks or mark the student absent.", 400);
-      const mk = Number(e.marksObtained);
-      const gr = Number(e.graceMarks || 0);
+      const mk = decimal(e.marksObtained);
+      const gr = whole(e.graceMarks, 0);
       if (!Number.isFinite(mk) || mk < 0) return jsonError("Marks cannot be negative or empty.", 400);
+      if (!Number.isInteger(mk * 2)) return jsonError("Use whole or half marks.", 400);
       if (mk > exam.maxMarks) return jsonError(`Marks cannot be more than the maximum (${exam.maxMarks}).`, 400);
       if (!Number.isFinite(gr) || gr < 0 || gr > 10) return jsonError("Grace marks must be between 0 and 10.", 400);
+      if (mk + gr > exam.maxMarks) return jsonError("Total marks including grace cannot exceed maximum marks.", 400);
     }
     if (session.role === "TEACHER") {
       if (body.publish || exam.status === "PUBLISHED") return jsonError("Only Principal or Admin can publish or correct published results.", 403);

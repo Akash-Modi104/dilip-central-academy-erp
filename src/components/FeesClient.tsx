@@ -1,4 +1,5 @@
 "use client";
+import { parseMoney } from "@/lib/money";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
@@ -312,7 +313,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
   const [counterChequeNo, setCounterChequeNo] = useState("");
   const [counterCreditExcess, setCounterCreditExcess] = useState(true);
   const [counterQrUrl, setCounterQrUrl] = useState("");
-  const [concessionPct, setConcessionPct] = useState(0);
+  const [concessionPct, setConcessionPct] = useState<number | string>(0);
   const [concessionRte, setConcessionRte] = useState(false);
 
   // Invoice list filters
@@ -337,8 +338,8 @@ export function FeesClient({ user }: { user: SessionUser }) {
     payment?: Payment;
   } | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<Invoice | null>(null);
-  const [adjustDiscount, setAdjustDiscount] = useState(0);
-  const [adjustFine, setAdjustFine] = useState(100);
+  const [adjustDiscount, setAdjustDiscount] = useState<number | string>(0);
+  const [adjustFine, setAdjustFine] = useState<number | string>(100);
   const [adjustReason, setAdjustReason] = useState("Late fee / office adjustment");
   const [voidReason, setVoidReason] = useState("");
 
@@ -1491,14 +1492,14 @@ export function FeesClient({ user }: { user: SessionUser }) {
                         type="number"
                         min={0}
                         max={100}
-                        value={concessionPct}
-                        onChange={(e) => setConcessionPct(Number(e.target.value))}
+                        required step="0.01" value={concessionPct}
+                        onChange={(e) => setConcessionPct(e.target.value)}
                         className="w-14 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs"
                         title="Sibling / Merit / Staff Ward Discount %"
                       />
                     </label>
                     <button
-                      type="button"
+                      disabled={parseMoney(concessionPct, { allowZero: true, max: 100 }) === null} type="button"
                       onClick={() => void saveStudentConcession()}
                       className="rounded bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white"
                     >
@@ -2877,12 +2878,12 @@ export function FeesClient({ user }: { user: SessionUser }) {
                     aria-label="Concession discount amount"
                     type="number"
                     min={0}
-                    value={adjustDiscount}
-                    onChange={(e) => setAdjustDiscount(Number(e.target.value))}
+                    required step="0.01" value={adjustDiscount}
+                    onChange={(e) => setAdjustDiscount(e.target.value)}
                     className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                   />
                   <button
-                    type="button"
+                    disabled={parseMoney(adjustDiscount, { allowZero: true, max: adjustTarget.amount }) === null} type="button"
                     onClick={() =>
                       void handleInvoicePatch(adjustTarget.id, "apply_discount", {
                         discount: adjustDiscount,
@@ -2905,12 +2906,12 @@ export function FeesClient({ user }: { user: SessionUser }) {
                     aria-label="Late fine amount"
                     type="number"
                     min={1}
-                    value={adjustFine}
-                    onChange={(e) => setAdjustFine(Number(e.target.value))}
+                    required step="0.01" value={adjustFine}
+                    onChange={(e) => setAdjustFine(e.target.value)}
                     className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
                   />
                   <button
-                    type="button"
+                    disabled={parseMoney(adjustFine, { allowZero: false, max: 10000000 }) === null} type="button"
                     onClick={() =>
                       void handleInvoicePatch(adjustTarget.id, "add_fine", {
                         lateFine: adjustFine,

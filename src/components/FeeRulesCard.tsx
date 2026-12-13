@@ -1,23 +1,24 @@
 "use client";
 
+import { ruleError } from "@/lib/form-values";
 import React, { useEffect, useState } from "react";
 import { Timer } from "lucide-react";
 
-type FineSlab = { fromDay: number; toDay: number; type: "FIXED" | "PER_DAY"; amount: number };
+type FineSlab = { fromDay: number | string; toDay: number | string; type: "FIXED" | "PER_DAY"; amount: number | string };
 
 type Rules = {
   lateFineMode: "FLAT" | "SLAB";
   lateFineSlabs: FineSlab[];
-  lateFinePerDay: number;
-  lateFineCap: number;
-  graceDays: number;
-  concessionApprovalLimit: number;
-  accountantExpenseLimit: number;
+  lateFinePerDay: number | string;
+  lateFineCap: number | string;
+  graceDays: number | string;
+  concessionApprovalLimit: number | string;
+  accountantExpenseLimit: number | string;
   autoInvoiceEnabled: boolean;
-  autoInvoiceDay: number;
+  autoInvoiceDay: number | string;
   autoLateFineEnabled: boolean;
   autoReminderEnabled: boolean;
-  autoReminderDaysBefore: number;
+  autoReminderDaysBefore: number | string;
 };
 
 const DEFAULT_SLABS: FineSlab[] = [
@@ -77,7 +78,8 @@ export function FeeRulesCard() {
   }, []);
 
   async function save(next: Rules) {
-    setRules(next);
+    const error = ruleError(next, next.lateFineSlabs);
+    if (error) { setMsg(error); return; }
     const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -88,6 +90,7 @@ export function FeeRulesCard() {
       }),
     });
     const data = await res.json();
+    if (res.ok) setRules(next);
     setMsg(res.ok ? "Saved." : data.error || "Could not save.");
     setTimeout(() => setMsg(""), 2500);
   }
@@ -102,17 +105,17 @@ export function FeeRulesCard() {
           <Timer className="h-4 w-4 text-indigo-600" />
           <h2 className="text-sm font-semibold text-slate-900">Fee Rules &amp; Automatic Jobs</h2>
         </div>
-        {msg && <span className="text-xs font-medium text-emerald-700">{msg}</span>}
+        {msg && <span role="status" className={msg === "Saved." ? "text-xs text-emerald-700" : "text-xs text-red-700"}>{msg}</span>}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs text-slate-600">
           Accountant concessions &amp; refunds limit (₹)
-          <input type="number" min={0} value={rules.concessionApprovalLimit} onChange={(e) => set({ concessionApprovalLimit: Number(e.target.value) })} className={inputCls} />
+          <input type="number" min={0} value={rules.concessionApprovalLimit} onChange={(e) => set({ concessionApprovalLimit: e.target.value })} className={inputCls} />
         </label>
         <label className="text-xs text-slate-600">
           Accountant expense / reversal / void limit (₹)
-          <input type="number" min={0} value={rules.accountantExpenseLimit} onChange={(e) => set({ accountantExpenseLimit: Number(e.target.value) })} className={inputCls} />
+          <input type="number" min={0} value={rules.accountantExpenseLimit} onChange={(e) => set({ accountantExpenseLimit: e.target.value })} className={inputCls} />
         </label>
       </div>
 
@@ -144,13 +147,13 @@ export function FeeRulesCard() {
             <div className="space-y-1.5">
               {rules.lateFineSlabs.map((slab, idx) => (
                 <div key={idx} className="grid grid-cols-2 items-center gap-1.5 sm:grid-cols-5">
-                  <input type="number" min={1} value={slab.fromDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], fromDay: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="From Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
-                  <input type="number" min={1} value={slab.toDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], toDay: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="To Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                  <input type="number" min={1} value={slab.fromDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], fromDay: e.target.value }; set({ lateFineSlabs: next }); }} placeholder="From Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                  <input type="number" min={1} value={slab.toDay} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], toDay: e.target.value }; set({ lateFineSlabs: next }); }} placeholder="To Day" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
                   <select value={slab.type} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], type: e.target.value === "PER_DAY" ? "PER_DAY" : "FIXED" }; set({ lateFineSlabs: next }); }} className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs">
                     <option value="FIXED">Fixed ₹</option>
                     <option value="PER_DAY">₹ / Day</option>
                   </select>
-                  <input type="number" min={0} value={slab.amount} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], amount: Number(e.target.value) }; set({ lateFineSlabs: next }); }} placeholder="₹" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
+                  <input type="number" min={0} value={slab.amount} onChange={(e) => { const next = [...rules.lateFineSlabs]; next[idx] = { ...next[idx], amount: e.target.value }; set({ lateFineSlabs: next }); }} placeholder="₹" className="rounded border border-slate-300 bg-white px-2 py-1 text-xs" />
                   <button type="button" onClick={() => set({ lateFineSlabs: rules.lateFineSlabs.filter((_, i) => i !== idx) })} className="text-[11px] font-semibold text-rose-600 hover:underline">Remove</button>
                 </div>
               ))}
@@ -160,15 +163,15 @@ export function FeeRulesCard() {
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="text-xs text-slate-600">
               Late fine per day (₹)
-              <input type="number" min={0} value={rules.lateFinePerDay} onChange={(e) => set({ lateFinePerDay: Number(e.target.value) })} className={inputCls} />
+              <input type="number" min={0} value={rules.lateFinePerDay} onChange={(e) => set({ lateFinePerDay: e.target.value })} className={inputCls} />
             </label>
             <label className="text-xs text-slate-600">
               Max fine per invoice (₹)
-              <input type="number" min={0} value={rules.lateFineCap} onChange={(e) => set({ lateFineCap: Number(e.target.value) })} className={inputCls} />
+              <input type="number" min={0} value={rules.lateFineCap} onChange={(e) => set({ lateFineCap: e.target.value })} className={inputCls} />
             </label>
             <label className="text-xs text-slate-600">
               Grace days after due date
-              <input type="number" min={0} max={60} value={rules.graceDays} onChange={(e) => set({ graceDays: Number(e.target.value) })} className={inputCls} />
+              <input type="number" min={0} max={60} value={rules.graceDays} onChange={(e) => set({ graceDays: e.target.value })} className={inputCls} />
             </label>
           </div>
           <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-2.5">
@@ -187,7 +190,7 @@ export function FeeRulesCard() {
             <div className="font-semibold text-slate-900">Raise monthly invoices automatically</div>
             <div className="text-slate-500">
               Uses the monthly fee structures + tagged bus fee. Runs on day{" "}
-              <input type="number" min={1} max={28} value={rules.autoInvoiceDay} onChange={(e) => set({ autoInvoiceDay: Number(e.target.value) })} className="w-14 rounded border border-slate-300 px-1 py-0.5 text-xs" /> of each month.
+              <input type="number" min={1} max={28} value={rules.autoInvoiceDay} onChange={(e) => set({ autoInvoiceDay: e.target.value })} className="w-14 rounded border border-slate-300 px-1 py-0.5 text-xs" /> of each month.
             </div>
           </div>
           <Switch label="Automatic monthly invoices" on={rules.autoInvoiceEnabled} onChange={(v) => void save({ ...rules, autoInvoiceEnabled: v })} />
@@ -196,7 +199,7 @@ export function FeeRulesCard() {
           <div className="text-xs">
             <div className="font-semibold text-slate-900">Prepare fee reminders automatically</div>
             <div className="text-slate-500">
-              <input type="number" min={0} max={30} value={rules.autoReminderDaysBefore} onChange={(e) => set({ autoReminderDaysBefore: Number(e.target.value) })} className="w-14 rounded border border-slate-300 px-1 py-0.5 text-xs" /> days before the due date and the day after it. Free: emailed if email is set up, otherwise listed in Fees Reports for one-click WhatsApp.
+              <input type="number" min={0} max={30} value={rules.autoReminderDaysBefore} onChange={(e) => set({ autoReminderDaysBefore: e.target.value })} className="w-14 rounded border border-slate-300 px-1 py-0.5 text-xs" /> days before the due date and the day after it. Free: emailed if email is set up, otherwise listed in Fees Reports for one-click WhatsApp.
             </div>
           </div>
           <Switch label="Automatic reminders" on={rules.autoReminderEnabled} onChange={(v) => void save({ ...rules, autoReminderEnabled: v })} />

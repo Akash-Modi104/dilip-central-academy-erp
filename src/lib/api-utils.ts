@@ -47,6 +47,8 @@ export function jsonError(message: string, status = 400) {
 
 const MAX_JSON_BODY_BYTES = 512 * 1024; // 512 KB cap prevents memory-exhaustion JSON bombs
 
+const booleanFields = ["allowDuplicate", "applyAdvanceCredit", "applyDeductionToDues", "applySiblingDiscount", "approve", "autoInvoiceEnabled", "autoLateFineEnabled", "autoReminderEnabled", "bplStatus", "collectNow", "creditExcessToAdvance", "includeFeeStatus", "includeTaggedTransport", "includeTransport", "isActive", "overrideFeeCheck", "reconciled", "rteQuota", "sendAbsentAlerts", "sendEmail", "publish"];
+
 export async function parseJsonBody(
   request: Request
 ): Promise<
@@ -89,6 +91,12 @@ export async function parseJsonBody(
         body: null,
         errorResponse: jsonError("Request body must be a JSON object.", 400),
       };
+    }
+    // A JSON string such as "false" must never enable a financial or access flag.
+    for (const key of booleanFields) {
+      if (key in parsed && typeof parsed[key] !== "boolean") {
+        return { body: null, errorResponse: jsonError(key + " must be true or false.", 400) };
+      }
     }
     return { body: parsed as Record<string, unknown>, errorResponse: null };
   } catch {

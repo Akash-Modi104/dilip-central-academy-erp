@@ -1,3 +1,4 @@
+import { whole } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/audit";
@@ -233,14 +234,15 @@ export async function POST(request: NextRequest) {
       return jsonOk({ exam });
     }
 
-    const title = String(body.title || "").trim().slice(0, 120);
+    if (typeof body.title !== "string" || body.title.trim().length > 120) return jsonError("Enter an exam title of up to 120 characters.", 400);
+    const title = body.title.trim();
     const term = String(body.term || "Half-Yearly").trim();
     const boardPattern = String(body.boardPattern || "JAC").trim();
     const classroomId = String(body.classroomId || "");
     const subjectId = String(body.subjectId || "");
     const examDate = String(body.examDate || "");
-    const maxMarks = Number(body.maxMarks);
-    const passingMarks = Number(body.passingMarks ?? 33);
+    const maxMarks = whole(body.maxMarks);
+    const passingMarks = whole(body.passingMarks, 33);
 
     if (!title || !classroomId || !subjectId || !examDate) {
       return jsonError("All exam fields are required.", 400);

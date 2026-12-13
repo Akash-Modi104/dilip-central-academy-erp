@@ -1,3 +1,4 @@
+import { decimal, ruleError } from "@/lib/form-values";
 import { teacherCanPromote, routineDestination, monthlyTerms } from "@/lib/promotion";
 import { buildMonthlyCharge } from "@/lib/fee-jobs";
 import { todayISO } from "@/lib/format";
@@ -575,61 +576,35 @@ export async function POST(request: NextRequest) {
 
     // Fee rules + on/off switches for every automatic job
     if (action === "update_fee_rules") {
-      const num = (v: unknown, min: number, max: number, dflt: number) => {
-        const n = Number(v);
-        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
-      };
-      const beforeCfg = await prisma.schoolConfig.findUnique({ where: { id: "default" } });
-      const lateFineMode = body.lateFineMode === "SLAB" ? "SLAB" : "FLAT";
-      let lateFineSlabsJson = beforeCfg?.lateFineSlabsJson || "[]";
-      if (body.lateFineSlabsJson !== undefined) {
-        let rawArr: unknown;
-        try {
-          rawArr = typeof body.lateFineSlabsJson === "string"
-            ? JSON.parse(body.lateFineSlabsJson)
-            : body.lateFineSlabsJson;
-        } catch {
-          return jsonError("Late fine slabs JSON is malformed.", 400);
-        }
-        if (!Array.isArray(rawArr)) {
-          return jsonError("Late fine slabs must be a JSON array.", 400);
-        }
-        for (const s of rawArr) {
-          const fd = Number(s?.fromDay);
-          const td = Number(s?.toDay);
-          const am = Number(s?.amount);
-          const tp = String(s?.type || "");
-          if (!Number.isFinite(fd) || !Number.isFinite(td) || !Number.isFinite(am) || fd < 1 || td < fd || am < 0 || !["FIXED", "PER_DAY"].includes(tp)) {
-            return jsonError("Each late fine slab requires valid fromDay >= 1, toDay >= fromDay, type (FIXED|PER_DAY), and non-negative amount.", 400);
-          }
-        }
-        const cleaned = rawArr.map((s) => ({
-          fromDay: Math.round(Number(s.fromDay)),
-          toDay: Math.min(3650, Math.round(Number(s.toDay))),
-          type: s.type === "PER_DAY" ? "PER_DAY" : "FIXED",
-          amount: Math.min(100000, Math.round(Number(s.amount) * 100) / 100),
-        }));
-        if (lateFineMode === "SLAB" && cleaned.length === 0) {
-          return jsonError("Add at least one valid late fine slab.", 400);
-        }
-        lateFineSlabsJson = JSON.stringify(cleaned);
+      const beforeCfg = await prisma.schoolConfig.findUniqueOrThrow({ where: { id: "default" } });
+      const lateFineMode = body.lateFineMode === undefined ? beforeCfg.lateFineMode : body.lateFineMode;
+      if (!["SLAB", "FLAT"].includes(lateFineMode)) return jsonError("Invalid fine mode.", 400);
+      let slabs = body.lateFineSlabsJson === undefined ? beforeCfg.lateFineSlabsJson || "[]" : body.lateFineSlabsJson;
+      try {
+        if (typeof slabs === "string") slabs = JSON.parse(slabs);
+      } catch {
+        return jsonError("Late fine slabs JSON is malformed.", 400);
       }
-
+      const error = ruleError({ ...body, lateFineMode }, slabs);
+      if (error) return jsonError(error, 400);
+      const lateFineSlabsJson = JSON.stringify(slabs.map((s: {fromDay: number; toDay: number; type: string; amount: number}) => ({
+        fromDay: Number(s.fromDay), toDay: Number(s.toDay), type: s.type, amount: Number(s.amount),
+      })));
       const config = await prisma.schoolConfig.update({
         where: { id: "default" },
         data: {
           lateFineMode,
           lateFineSlabsJson,
-          lateFinePerDay: num(body.lateFinePerDay, 0, 10000, 20),
-          lateFineCap: num(body.lateFineCap, 0, 100000, 500),
-          graceDays: Math.round(num(body.graceDays, 0, 60, 0)),
-          concessionApprovalLimit: num(body.concessionApprovalLimit, 0, 1000000, 500),
-          accountantExpenseLimit: num(body.accountantExpenseLimit, 0, 1000000, 5000),
-          autoInvoiceEnabled: Boolean(body.autoInvoiceEnabled),
-          autoInvoiceDay: Math.round(num(body.autoInvoiceDay, 1, 28, 1)),
-          autoLateFineEnabled: Boolean(body.autoLateFineEnabled),
-          autoReminderEnabled: Boolean(body.autoReminderEnabled),
-          autoReminderDaysBefore: Math.round(num(body.autoReminderDaysBefore, 0, 30, 3)),
+          lateFinePerDay: decimal(body.lateFinePerDay, beforeCfg.lateFinePerDay),
+          lateFineCap: decimal(body.lateFineCap, beforeCfg.lateFineCap),
+          graceDays: decimal(body.graceDays, beforeCfg.graceDays),
+          concessionApprovalLimit: decimal(body.concessionApprovalLimit, beforeCfg.concessionApprovalLimit),
+          accountantExpenseLimit: decimal(body.accountantExpenseLimit, beforeCfg.accountantExpenseLimit),
+          autoInvoiceEnabled: body.autoInvoiceEnabled ?? beforeCfg.autoInvoiceEnabled,
+          autoInvoiceDay: decimal(body.autoInvoiceDay, beforeCfg.autoInvoiceDay),
+          autoLateFineEnabled: body.autoLateFineEnabled ?? beforeCfg.autoLateFineEnabled,
+          autoReminderEnabled: body.autoReminderEnabled ?? beforeCfg.autoReminderEnabled,
+          autoReminderDaysBefore: decimal(body.autoReminderDaysBefore, beforeCfg.autoReminderDaysBefore),
         },
       });
       await recordAudit(
@@ -703,7 +678,8 @@ export async function POST(request: NextRequest) {
 
     if (action === "toggle_user_active") {
       const userId = String(body.userId || "");
-      const isActive = Boolean(body.isActive);
+      if (typeof body.isActive !== "boolean") return jsonError("Select active status.", 400);
+      const isActive = body.isActive;
       if (userId === session.id) {
         return jsonError("Cannot disable your own active admin account.", 400);
       }

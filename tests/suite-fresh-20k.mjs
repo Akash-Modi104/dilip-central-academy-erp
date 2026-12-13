@@ -330,7 +330,8 @@ async function main() {
   for (const actor of ["acc", "teacher", "lib", "anon"]) {
     batch.push(async () => {
       const r = await req(actor, "POST", "/api/settings", { action: "promote_class", fromClassroomId: cls0?.id, toClassroomId: cls1?.id });
-      const exp = actor === "anon" ? 401 : 403;
+      // Class teachers can request promotion, but must explicitly select students.
+      const exp = actor === "anon" ? 401 : actor === "teacher" ? 400 : 403;
       record("PromotionRbac", `${actor}_promote`, r.status === exp, `got=${r.status} exp=${exp}`);
     });
   }
@@ -403,7 +404,7 @@ async function main() {
         for (const cat of ["Science", "Mathematics", "Literature", "History", "Reference"]) {
           batch.push(async () => {
             const r = await req(role, "GET", `/api/library?q=${q}&category=${cat}`);
-            record("LibrarySearch", `${role}_${cat}_${q}`, r.status === 200, `status=${r.status}`);
+            record("LibrarySearch", `${role}_${cat}_${q}`, r.status === (["admin", "principal", "lib", "teacher"].includes(role) ? 200 : 403), `status=${r.status}`);
           });
         }
       }
@@ -415,7 +416,7 @@ async function main() {
         for (const t of ["BONAFIDE", "CHARACTER", "FEE_PAID", "TC"]) {
           batch.push(async () => {
             const r = await req(role, "GET", `/api/certificates?studentId=${s.id}&type=${t}`);
-            record("CertStudentQuery", `${role}_${s.admissionNo}_${t}`, r.status === 200, `status=${r.status}`);
+            record("CertStudentQuery", `${role}_${s.admissionNo}_${t}`, r.status === (["admin", "principal"].includes(role) ? 200 : 403), `status=${r.status}`);
           });
         }
       }
@@ -504,11 +505,11 @@ async function main() {
         for (const cls of classrooms) {
           batch.push(async () => {
             const r = await req(role, "GET", `/api/homework?classroomId=${cls.id}&month=${ym}`);
-            record("HomeworkMonthMatrix", `${role}_${cls.name}_${ym}`, r.status === 200, `status=${r.status}`);
+            record("HomeworkMonthMatrix", `${role}_${cls.name}_${ym}`, r.status === (["admin", "principal", "teacher"].includes(role) ? 200 : 403), `status=${r.status}`);
           });
           batch.push(async () => {
             const r = await req(role, "GET", `/api/transport?classroomId=${cls.id}&month=${ym}`);
-            record("TransportMonthMatrix", `${role}_${cls.name}_${ym}`, r.status === 200, `status=${r.status}`);
+            record("TransportMonthMatrix", `${role}_${cls.name}_${ym}`, r.status === (["admin", "acc"].includes(role) ? 200 : 403), `status=${r.status}`);
           });
         }
       }
@@ -518,7 +519,7 @@ async function main() {
         const dt = today(-d);
         batch.push(async () => {
           const r = await req(role, "GET", `/api/front-office?date=${dt}`);
-          record("FrontOfficeDateMatrix", `${role}_${dt}`, r.status === 200, `status=${r.status}`);
+          record("FrontOfficeDateMatrix", `${role}_${dt}`, r.status === (["admin", "principal", "teacher"].includes(role) ? 200 : 403), `status=${r.status}`);
         });
         batch.push(async () => {
           const r = await req(role, "GET", `/api/announcements?from=${dt}&page=1`);

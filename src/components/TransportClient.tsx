@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeIndianMobile } from "@/lib/validation";
 import React, { useEffect, useState } from "react";
 import { Bus, Plus, IndianRupee, Download, Search, X } from "lucide-react";
 import { AppShell } from "./AppShell";
@@ -52,7 +53,7 @@ export function TransportClient({ user }: { user: SessionUser }) {
     driverName: "",
     driverPhone: "+91 ",
     stops: "",
-    monthlyFee: 1200,
+    monthlyFee: 1200 as number | string,
   });
 
   const [total, setTotal] = useState(0);
@@ -101,8 +102,11 @@ export function TransportClient({ user }: { user: SessionUser }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, routeFilter, debounced]);
 
+  const [routeError, setRouteError] = useState("");
   async function createRoute(e: React.FormEvent) {
     e.preventDefault();
+    if (!normalizeIndianMobile(form.driverPhone)) return setRouteError("Enter a valid 10-digit driver mobile number.");
+    setRouteError("");
     const res = await fetch("/api/transport", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -111,6 +115,9 @@ export function TransportClient({ user }: { user: SessionUser }) {
     if (res.ok) {
       setShowCreate(false);
       void load();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setRouteError(data.error || "Could not save route.");
     }
   }
 
@@ -367,6 +374,7 @@ export function TransportClient({ user }: { user: SessionUser }) {
               </button>
             </div>
             <form onSubmit={createRoute} className="space-y-3">
+              {routeError && <p role="alert" className="text-sm text-red-700">{routeError}</p>}
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Route Code *</label>
@@ -418,7 +426,7 @@ export function TransportClient({ user }: { user: SessionUser }) {
                   <label className="mb-1 block text-xs font-medium text-slate-700">Driver Mobile *</label>
                   <input
                     required
-                    placeholder="+91 91234-..."
+                    type="tel" aria-label="Driver mobile" placeholder="+91 91234-..."
                     value={form.driverPhone}
                     onChange={(e) =>
                       setForm({ ...form, driverPhone: e.target.value })
@@ -442,10 +450,10 @@ export function TransportClient({ user }: { user: SessionUser }) {
                 <input
                   type="number"
                   required
-                  placeholder="Monthly Fee (₹)"
+                  min={1} max={50000} step="0.01" placeholder="Monthly Fee (₹)"
                   value={form.monthlyFee}
                   onChange={(e) =>
-                    setForm({ ...form, monthlyFee: Number(e.target.value) })
+                    setForm({ ...form, monthlyFee: e.target.value })
                   }
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />

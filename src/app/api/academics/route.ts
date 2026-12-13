@@ -1,3 +1,4 @@
+import { whole } from "@/lib/form-values";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -71,12 +72,14 @@ export async function POST(request: NextRequest) {
       if (!name || !gradeLevel) {
         return jsonError("Classroom name and grade level are required.", 400);
       }
+      const capacity = whole(body.capacity, 35);
+      if (!(capacity >= 1 && capacity <= 5000)) return jsonError("Capacity must be a whole number from 1 to 5000.", 400);
       const classroom = await prisma.classroom.create({
         data: {
           name,
           gradeLevel,
           section,
-          capacity: Number(body.capacity) || 35,
+          capacity,
           roomNumber: body.roomNumber ? String(body.roomNumber) : null,
           classTeacherId: body.classTeacherId ? String(body.classTeacherId) : null,
         },
@@ -99,12 +102,14 @@ export async function POST(request: NextRequest) {
       if (!code || !name) {
         return jsonError("Subject code and name are required.", 400);
       }
+      const credits = whole(body.credits, 3);
+      if (!(credits >= 1 && credits <= 1000)) return jsonError("Credits must be a whole number from 1 to 1000.", 400);
       const subject = await prisma.subject.create({
         data: {
           code,
           name,
           department,
-          credits: Number(body.credits) || 3,
+          credits,
           description: body.description ? String(body.description) : null,
         },
       });
