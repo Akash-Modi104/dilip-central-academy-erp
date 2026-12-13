@@ -202,9 +202,9 @@ function normalizeDateToken(tok: string): string {
 }
 
 function splitTokens(line: string): string[] {
-  if (line.includes("\t")) return line.split("\t").map((s) => s.trim()).filter(Boolean);
-  if (line.includes("|")) return line.split("|").map((s) => s.trim()).filter(Boolean);
-  if (line.includes(",")) return line.split(",").map((s) => s.trim()).filter(Boolean);
+  if (line.includes("\t")) return line.split("\t").map((s) => s.trim());
+  if (line.includes("|")) return line.split("|").map((s) => s.trim());
+  if (line.includes(",")) return line.split(",").map((s) => s.trim());
   return line.split(/\s{2,}/).map((s) => s.trim()).filter(Boolean);
 }
 
@@ -238,12 +238,12 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
           admissionNo: parts[0]?.match(/\d/) ? parts[0] : "",
           name: parts[1] || parts[0] || "",
           fatherName: parts[2] || "",
-          className: parts[3] || (clsMatch ? clsMatch[0] : "Class I - A"),
+          className: parts[3] || (clsMatch ? clsMatch[0] : ""),
           gender: /^(f|girl)/i.test(parts[4] || "") ? "Female" : "Male",
           phone: (parts[5] || phone).replace(/\D/g, "").slice(-10),
           category: (parts[6] || "GENERAL").toUpperCase(),
           busRouteCode: parts[7] || "",
-          openingDue: parts[8]?.replace(/[^\d.]/g, "") || "0",
+          openingDue: parts[8]?.replace(/[^\d.+-]/g, "") || "0",
         });
       } else {
         const cleaned = line
@@ -259,7 +259,7 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
             admissionNo: admMatch && admMatch[0].includes("-") ? admMatch[0] : "",
             name: nameGuess,
             fatherName: fatherGuess,
-            className: clsMatch ? clsMatch[0] : "Class I - A",
+            className: clsMatch ? clsMatch[0] : "",
             gender: "Male",
             phone,
             category: "GENERAL",
@@ -277,8 +277,8 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
           admissionNo: parts[0] || "",
           studentName: parts[1] || "",
           title: parts[2] || "Opening Register Arrears",
-          amount: (parts[3] || "0").replace(/[^\d.]/g, "") || "0",
-          paidAmount: (parts[4] || "0").replace(/[^\d.]/g, "") || "0",
+          amount: (parts[3] || "0").replace(/[^\d.+-]/g, "") || "0",
+          paidAmount: (parts[4] || "0").replace(/[^\d.+-]/g, "") || "0",
           dueDate: parts[5] ? normalizeDateToken(parts[5]) : today,
         });
       } else {
@@ -301,11 +301,11 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
         out.push({
           admissionNo: parts[0] || "",
           studentName: parts[1] || "",
-          memoNo: parts[2] || `MEMO-${idx + 1}`,
+          memoNo: parts[2] || "",
           title: parts[3] || "Paper Memo Fee Entry",
           billingMonth: (parts[4] || today.slice(0, 7)).slice(0, 7),
-          amount: (parts[5] || "0").replace(/[^\d.]/g, "") || "0",
-          paidAmount: (parts[6] || parts[5] || "0").replace(/[^\d.]/g, "") || "0",
+          amount: (parts[5] || "0").replace(/[^\d.+-]/g, "") || "0",
+          paidAmount: (parts[6] || parts[5] || "0").replace(/[^\d.+-]/g, "") || "0",
           method: (parts[7] || "CASH").toUpperCase(),
           date: parts[8] ? normalizeDateToken(parts[8]) : today,
         });
@@ -315,7 +315,7 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
         out.push({
           admissionNo: admMatch && admMatch[0].includes("-") ? admMatch[0] : "",
           studentName: line.replace(/[\d₹.,/-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60),
-          memoNo: `MEMO-${100 + idx}`,
+          memoNo: "",
           title: "Migrated Paper Fee Memo",
           billingMonth: today.slice(0, 7),
           amount: amt,

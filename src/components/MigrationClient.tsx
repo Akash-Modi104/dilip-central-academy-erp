@@ -257,6 +257,8 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       setBanner({ text: "Add at least one verified row to import.", error: true });
       return;
     }
+    if (importing) return;
+    if (!window.confirm("Import " + rows.length + " checked rows from " + registerType + "? Review admission numbers, exact class and section, dates and amounts. A server backup is saved first.")) return;
     setImporting(true);
     setBanner(null);
     try {
@@ -279,8 +281,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
         const skipNote =
           data.skippedCount > 0 && Array.isArray(data.skipped)
             ? ` | Skipped ${data.skippedCount}: ${data.skipped
-                .slice(0, 3)
-                .map((s: any) => `Row ${s.row} (${s.reason})`)
+                    .map((s: any) => `Row ${s.row} (${s.reason})`)
                 .join("; ")}`
             : "";
         setBanner({
@@ -289,7 +290,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
         await loadWorkspace();
       }
     } catch {
-      setBanner({ text: "Network error while importing register batch.", error: true });
+      setBanner({ text: "Connection interrupted. Check Previous imports before retrying. The server may already have saved this batch.", error: true });
     } finally {
       setImporting(false);
     }

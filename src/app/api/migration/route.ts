@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { safetyBackup } from "@/lib/safety-backup";
 import { recordPlacement } from "@/lib/student-history";
 import { NextRequest } from "next/server";
@@ -96,6 +97,9 @@ async function POST_(request: NextRequest) {
       return jsonError("Scanned register image preview must be a valid PNG/JPEG under ~350 KB.", 400);
     }
 
+    const requestHash = createHash("sha256").update(JSON.stringify({ registerType, rows })).digest("hex");
+    const previous = await prisma.registerScanBatch.findUnique({ where: { requestHash } });
+    if (previous) return jsonError("This exact batch was already imported as " + previous.batchNo + ". Check Previous imports before retrying.", 409);
     await safetyBackup("register-import");
 
     const prefix = `MIG-${docYear()}-`;
@@ -156,6 +160,15 @@ async function POST_(request: NextRequest) {
               continue;
             }
             const cls = findClassroom(String(r.className || ""));
+            if (r.className && !cls) {
+              skipped.push({ row: i + 1, reason: "Class and section not found. Use the exact class name." }); continue;
+            }
+            if (r.phone && !normalizeIndianMobile(String(r.phone))) {
+              skipped.push({ row: i + 1, reason: "Invalid guardian mobile number" }); continue;
+            }
+            if (r.busRouteCode && !routeByCode.has(String(r.busRouteCode).trim().toUpperCase())) {
+              skipped.push({ row: i + 1, reason: "Bus route not found" }); continue;
+            }
             const phoneNorm = r.phone ? normalizeIndianMobile(String(r.phone)) || String(r.phone).slice(0, 20) : null;
             const route = r.busRouteCode ? routeByCode.get(String(r.busRouteCode).trim().toUpperCase()) : null;
             const hasDueField = r.openingDue !== undefined && r.openingDue !== null && String(r.openingDue).trim() !== "";
@@ -267,6 +280,9 @@ async function POST_(request: NextRequest) {
             }
 
             const memoNo = String(r.memoNo || "").trim().toUpperCase();
+            if (registerType === "FEE_MEMOS" && !memoNo) {
+              skipped.push({ row: i + 1, reason: "Original paper memo number is required" }); continue;
+            }
             if (registerType === "FEE_MEMOS" && memoNo) {
               const dupMemo = await tx.payment.findFirst({ where: { reference: `MEMO-${memoNo}` }, select: { id: true } });
               if (dupMemo) {
@@ -275,6 +291,9 @@ async function POST_(request: NextRequest) {
               }
             }
 
+            if ((r.date && !isISODate(r.date)) || (r.dueDate && !isISODate(r.dueDate)) || (r.billingMonth && !isYearMonth(r.billingMonth))) {
+              skipped.push({ row: i + 1, reason: "Invalid date or billing month" }); continue;
+            }
             const rowDate = isISODate(r.date) ? String(r.date) : isISODate(r.dueDate) ? String(r.dueDate) : today;
             const billingMonth = isYearMonth(r.billingMonth) ? String(r.billingMonth) : rowDate.slice(0, 7);
             const rowTitle = String(r.title || (registerType === "FEE_MEMOS" ? `Paper Fee Memo ${memoNo || i + 1}` : "Opening Paper Register Arrears")).slice(0, 120);
@@ -371,6 +390,7 @@ async function POST_(request: NextRequest) {
         return tx.registerScanBatch.create({
           data: {
             batchNo,
+            requestHash: importedCount > 0 ? requestHash : null,
             registerType,
             title,
             sourceImageDataUrl,

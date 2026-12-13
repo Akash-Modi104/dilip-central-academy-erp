@@ -735,6 +735,7 @@ model FeeCatalogItem {
 
 // Archived photo + OCR scan batch from paper registers, cash memos, and accession books
 model RegisterScanBatch {
+  requestHash        String?  @unique
   id                 String   @id @default(cuid())
   batchNo            String   @unique // MIG-2026-0001
   registerType       String   // STUDENTS | OPENING_DUES | FEE_MEMOS | LIBRARY_BOOKS

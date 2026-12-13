@@ -447,6 +447,7 @@ export async function POST(request: NextRequest) {
     if (!["INVESTIGATING", "DISMISSED_OK", "CONFIRMED_MISUSE"].includes(status)) {
       return jsonError("Review status must be INVESTIGATING, DISMISSED_OK, or CONFIRMED_MISUSE.", 400);
     }
+    if (status !== "INVESTIGATING" && (!notes || notes.length < 5)) return jsonError("Explain the decision in at least 5 characters.", 400);
     const alert = (await runFraudDetectionEngine(30)).alerts.find(a => a.alertKey === alertKey);
     if (!alert) return jsonError("Alert no longer active. Refresh the review list.", 409);
     const review = await prisma.$transaction(async tx => {

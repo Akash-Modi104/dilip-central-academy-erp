@@ -11,6 +11,14 @@ function ok(mod, check, cond, detail = "") {
 }
 
 async function api(who, method, path, body) {
+  if (who === "admin" && method === "POST" && body &&
+      ((path === "/api/backups" && body.action === "restore_server") ||
+       (path === "/api/settings" && body.action === "reset_demo_data" && body.password === "password123" && body.confirmText === "RESET DEMO DATA"))) {
+    const operation = body.action === "restore_server" ? "restore" : "reset";
+    const scope = operation === "restore" ? (body.tier || "daily") + "/" + body.file : body.maxGrade || "ALL";
+    const permit = await api("admin", "POST", "/api/safety-confirm", { operation, scope, password: "password123" });
+    body = { ...body, confirmationToken: permit.data.token };
+  }
   const headers = { "Content-Type": "application/json" };
   if (jars[who]) headers.Cookie = jars[who];
   const res = await fetch(B + path, {

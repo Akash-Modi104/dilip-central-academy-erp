@@ -270,13 +270,14 @@ export function AuditClient({ user }: { user: SessionUser }) {
     status: "INVESTIGATING" | "DISMISSED_OK" | "CONFIRMED_MISUSE"
   ) {
     let notes = "";
-    if (status === "CONFIRMED_MISUSE") {
+    if (status !== "INVESTIGATING") {
       const entered = window.prompt(
-        `Add review note for "${alert.title}" (optional):`,
+        `Add review note for "${alert.title}" (required, at least 5 characters):`,
         alert.reviewNotes || ""
       );
       if (entered === null) return;
-      notes = entered;
+      notes = entered.trim();
+      if (notes.length < 5) { window.alert("Explain the decision in at least 5 characters."); return; }
     }
     setSavingAlertKey(alert.alertKey);
     try {

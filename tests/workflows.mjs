@@ -336,5 +336,14 @@ try {
   assert.match(permit.token,/^[a-f0-9]{64}$/);
   await request("admin","/api/settings",{action:"reset_demo_data",confirmText:"RESET DEMO DATA",password:"password123",maxGrade:"ALL",confirmationToken:permit.token},409);
   await request("admin","/api/settings",{action:"reset_demo_data",confirmText:"RESET DEMO DATA",password:"password123",maxGrade:"ALL"},409);
+  const batchBody={registerType:"OPENING_DUES",title:"Retry check",rows:[{admissionNo:tcStudent.admissionNo,amount:123,dueDate:"2026-04-01"}]};
+  const beforeRetry=await db.invoice.count();
+  const imported=await request("admin","/api/migration",batchBody,201);
+  assert.equal(imported.importedCount,1);
+  await request("admin","/api/migration",batchBody,409);
+  assert.equal(await db.invoice.count(),beforeRetry+1);
+  const invalidBatch=await request("admin","/api/migration",{registerType:"STUDENTS",rows:[{name:"Invalid Class",admissionNo:"BAD-ROOM",className:"Missing Class - Z"},{name:"Invalid Phone",admissionNo:"BAD-PHONE",phone:"12345"}]},201);
+  assert.equal(invalidBatch.importedCount,0);
+  assert.equal(invalidBatch.skippedCount,2);
   console.log(checks, "workflow requests passed, including register, access, cash reconciliation, reviews and class history");
 } finally { await db.$disconnect(); }
