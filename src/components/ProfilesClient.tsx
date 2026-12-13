@@ -422,7 +422,7 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
             <span>
               {tab === "STUDENT" ? "Student Directory" : tab === "TEACHER" ? "Faculty Directory" : "School Principals"} ({filteredList.length})
             </span>
-            <span className="text-[10px] font-medium text-indigo-600 lg:hidden">Tap to open 360°</span>
+            <span className="text-xs font-medium text-indigo-600 lg:hidden">Tap to open 360°</span>
           </div>
 
           {dirLoading ? (
@@ -450,18 +450,18 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
                     <div className="min-w-0">
                       <div className="truncate font-bold text-slate-900">
                         {item.name}
-                        {item.isSelf && <span className="ml-1.5 text-[10px] font-semibold text-indigo-700">(You)</span>}
+                        {item.isSelf && <span className="ml-1.5 text-xs font-semibold text-indigo-700">(You)</span>}
                       </div>
                       {tab === "STUDENT" ? (
-                        <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        <div className="mt-0.5 truncate text-xs text-slate-500">
                           {item.admissionNo} · {item.className}
                         </div>
                       ) : tab === "TEACHER" ? (
-                        <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                        <div className="mt-0.5 truncate text-xs text-slate-500">
                           {item.employeeId} · {item.department}
                         </div>
                       ) : (
-                        <div className="mt-0.5 truncate text-[11px] text-slate-500">{item.email}</div>
+                        <div className="mt-0.5 truncate text-xs text-slate-500">{item.email}</div>
                       )}
                     </div>
                     <Badge
@@ -556,7 +556,7 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
 function KV({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="min-w-0 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2">
-      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div>
       <div className="mt-0.5 break-words text-xs font-semibold text-slate-900">{value || "—"}</div>
     </div>
   );
@@ -594,7 +594,7 @@ function ProfileDocumentsSection({
             <FolderCheck className="h-4 w-4 text-indigo-600" />
             Uploaded Documents ({documents.length})
           </h3>
-          <p className="mt-0.5 text-[11px] text-slate-500">
+          <p className="mt-0.5 text-xs text-slate-500">
             Predefined coverage: {summary.uploadedSlots}/{summary.totalPredefined} optional Indian/Jharkhand/CBSE templates · {summary.customCount} custom extra
           </p>
         </div>
@@ -629,7 +629,7 @@ function ProfileDocumentsSection({
                 <Badge variant={statusVariant(d.verificationStatus)}>{d.verificationStatus}</Badge>
                 {d.templateCode === CUSTOM_DOCUMENT_CODE && <Badge variant="sky">Extra</Badge>}
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-500">
+              <div className="mt-0.5 text-xs text-slate-500">
                 {d.fileName} ({Math.max(1, Math.round(d.fileSize / 1024))} KB)
                 {d.documentNo ? ` · Ref: ${d.documentNo}` : ""}
                 {` · Uploaded ${formatDateTime(d.createdAt)} by ${d.uploadedByName}`}
@@ -641,13 +641,13 @@ function ProfileDocumentsSection({
                 href={`/api/documents/${d.id}/file`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 Open
               </a>
               <a
                 href={`/api/documents/${d.id}/file?download=1`}
-                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 Download
               </a>
@@ -834,7 +834,7 @@ function Student360View({
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
                     <th className="px-3 py-2">Date</th>
                     <th className="px-3 py-2">Class</th>
@@ -847,7 +847,7 @@ function Student360View({
                     <tr key={a.id}>
                       <td className="px-3 py-2">
                         <div className="font-medium">{formatDate(a.date)}</div>
-                        {a.createdAt ? <div className="text-[10px] text-slate-400">Marked {formatDateTime(a.createdAt)}</div> : null}
+                        {a.createdAt ? <div className="text-xs text-slate-400">Marked {formatDateTime(a.createdAt)}</div> : null}
                       </td>
                       <td className="px-3 py-2">{a.classroomName}</td>
                       <td className="px-3 py-2"><Badge variant={statusVariant(a.status)}>{a.status}</Badge></td>
@@ -872,7 +872,7 @@ function Student360View({
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
                       <th className="px-3 py-2">Exam / Term</th>
                       <th className="px-3 py-2">Subject</th>
@@ -888,7 +888,7 @@ function Student360View({
                         <td className="px-3 py-2">{g.subjectName}</td>
                         <td className="px-3 py-2">
                           <div>{formatDate(g.examDate)}</div>
-                          {g.updatedAt ? <div className="text-[10px] text-slate-400">Saved {formatDateTime(g.updatedAt)}</div> : null}
+                          {g.updatedAt ? <div className="text-xs text-slate-400">Saved {formatDateTime(g.updatedAt)}</div> : null}
                         </td>
                         <td className="px-3 py-2 font-semibold">{g.isAbsent ? "ABSENT" : `${g.marksObtained}${g.graceMarks ? `+${g.graceMarks}` : ""} / ${g.maxMarks}`}</td>
                         <td className="px-3 py-2"><Badge variant="indigo">{g.letterGrade}</Badge> {g.division ? `· ${g.division}` : ""}</td>
@@ -914,11 +914,11 @@ function Student360View({
                 <div key={li.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                   <div>
                     <div className="font-semibold text-slate-900">{li.title}</div>
-                    <div className="text-[11px] text-slate-500">{li.accessionNo} · Due {formatDate(li.dueDate)}</div>
+                    <div className="text-xs text-slate-500">{li.accessionNo} · Due {formatDate(li.dueDate)}</div>
                   </div>
                   <div className="text-right">
                     <Badge variant={statusVariant(li.status)}>{li.status}</Badge>
-                    {li.fineAmount != null && li.fineAmount > 0 && <div className="mt-0.5 text-[10px] font-semibold text-rose-700">Fine {formatCurrency(li.fineAmount)}</div>}
+                    {li.fineAmount != null && li.fineAmount > 0 && <div className="mt-0.5 text-xs font-semibold text-rose-700">Fine {formatCurrency(li.fineAmount)}</div>}
                   </div>
                 </div>
               ))}
@@ -933,7 +933,7 @@ function Student360View({
                 <div key={c.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                   <div>
                     <div className="font-mono font-semibold text-indigo-700">{c.certificateNo} · {c.type}</div>
-                    <div className="text-[11px] text-slate-500">{formatDateTime(c.issuedAt)} · By {c.issuedByName}</div>
+                    <div className="text-xs text-slate-500">{formatDateTime(c.issuedAt)} · By {c.issuedByName}</div>
                   </div>
                   <Badge variant={c.status === "REVOKED" ? "rose" : "emerald"}>{c.status}</Badge>
                 </div>
@@ -942,7 +942,7 @@ function Student360View({
                 <div key={gp.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                   <div>
                     <div className="font-semibold text-slate-800">{gp.passNo} · {gp.visitorName}</div>
-                    <div className="text-[11px] text-slate-500">{gp.purpose} · {formatDateTime(gp.createdAt)}{gp.inTime ? ` · In ${gp.inTime}` : ""}{gp.outTime ? ` · Out ${gp.outTime}` : ""}</div>
+                    <div className="text-xs text-slate-500">{gp.purpose} · {formatDateTime(gp.createdAt)}{gp.inTime ? ` · In ${gp.inTime}` : ""}{gp.outTime ? ` · Out ${gp.outTime}` : ""}</div>
                   </div>
                   <Badge variant={gp.outTime ? "slate" : "amber"}>{gp.outTime ? "Checked Out" : "Inside"}</Badge>
                 </div>
@@ -968,7 +968,7 @@ function Student360View({
             <h3 className="mb-3 text-sm font-bold text-slate-900">Recent Payment Receipts ({(p.feeSummary.payments || []).length})</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
                     <th className="px-3 py-2">Date &amp; Time</th>
                     <th className="px-3 py-2">Receipt</th>
@@ -1018,7 +1018,7 @@ function Student360View({
               <div key={l.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                 <div className="flex flex-wrap justify-between gap-1 font-semibold text-slate-800">
                   <span>{l.action}</span>
-                  <span className="text-[11px] font-normal text-slate-500">{formatDateTime(l.createdAt)}</span>
+                  <span className="text-xs font-normal text-slate-500">{formatDateTime(l.createdAt)}</span>
                 </div>
                 <div className="mt-0.5 text-slate-600">{l.details}</div>
               </div>
@@ -1073,7 +1073,7 @@ function Teacher360View({
                 Emp ID: <strong className="font-mono text-slate-800">{t.employeeId}</strong> · {t.designation} · {t.qualification}
               </div>
               {permissions.canSeeContact && (
-                <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-slate-500">
+                <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-500">
                   {t.email && <span className="inline-flex items-center gap-1 break-all"><Mail className="h-3 w-3 shrink-0" /> {t.email}</span>}
                   {t.phone && <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3 shrink-0" /> {t.phone}</span>}
                 </div>
@@ -1156,7 +1156,7 @@ function Teacher360View({
                 <div key={s.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                   <div>
                     <div className="font-semibold text-slate-900">{s.dayOfWeek} · {s.startTime}–{s.endTime}</div>
-                    <div className="text-[11px] text-slate-500">{s.subjectName}</div>
+                    <div className="text-xs text-slate-500">{s.subjectName}</div>
                   </div>
                   <Badge variant="indigo">{s.classroomName}</Badge>
                 </div>
@@ -1174,7 +1174,7 @@ function Teacher360View({
                     <span>{h.title}</span>
                     <Badge variant="amber">Due {formatDate(h.dueDate)}</Badge>
                   </div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-xs text-slate-500">
                     {h.classroomName} · {h.subjectName}
                     {h.createdAt ? ` · Posted ${formatDateTime(h.createdAt)}` : ""}
                   </div>
@@ -1203,9 +1203,9 @@ function Teacher360View({
                   <div>
                     <div className="font-semibold text-slate-900">
                       {l.leaveType} · {formatDate(l.startDate)} – {formatDate(l.endDate)}
-                      {l.createdAt ? <span className="ml-1.5 text-[10px] font-normal text-slate-400">(Applied {formatDateTime(l.createdAt)})</span> : null}
+                      {l.createdAt ? <span className="ml-1.5 text-xs font-normal text-slate-400">(Applied {formatDateTime(l.createdAt)})</span> : null}
                     </div>
-                    <div className="text-[11px] text-slate-500">{l.reason}{l.substituteName ? ` · Sub: ${l.substituteName}` : ""}</div>
+                    <div className="text-xs text-slate-500">{l.reason}{l.substituteName ? ` · Sub: ${l.substituteName}` : ""}</div>
                   </div>
                   <Badge variant={statusVariant(l.status)}>{l.status}</Badge>
                 </div>
@@ -1228,7 +1228,7 @@ function Teacher360View({
             <h3 className="mb-3 text-sm font-bold text-slate-900">Payslip History</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
                   <tr>
                     <th className="px-3 py-2">Month</th>
                     <th className="px-3 py-2">Gross + Allow</th>
@@ -1246,7 +1246,7 @@ function Teacher360View({
                       <td className="px-3 py-2 text-right font-bold text-emerald-700">{formatCurrency(pr.netPay)}</td>
                       <td className="px-3 py-2">
                         <Badge variant={statusVariant(pr.status)}>{pr.status}</Badge>{" "}
-                        {pr.paidAt ? <span className="text-[11px] text-slate-500">{formatDateTime(pr.paidAt)}</span> : null}
+                        {pr.paidAt ? <span className="text-xs text-slate-500">{formatDateTime(pr.paidAt)}</span> : null}
                       </td>
                     </tr>
                   ))}
@@ -1279,7 +1279,7 @@ function Teacher360View({
               <div key={l.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                 <div className="flex flex-wrap justify-between gap-1 font-semibold text-slate-800">
                   <span>{l.action} ({l.entity})</span>
-                  <span className="text-[11px] font-normal text-slate-500">{formatDateTime(l.createdAt)}</span>
+                  <span className="text-xs font-normal text-slate-500">{formatDateTime(l.createdAt)}</span>
                 </div>
                 <div className="mt-0.5 text-slate-600">{l.details}</div>
               </div>
@@ -1335,7 +1335,7 @@ function Principal360View({
               <div className="mt-0.5 break-words text-xs text-slate-500">
                 {pr.school?.schoolName || "School Leadership"} · Session {pr.school?.academicSession || "2026-27"}
               </div>
-              <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-slate-500">
+              <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-500">
                 {pr.email && <span className="inline-flex items-center gap-1 break-all"><Mail className="h-3 w-3 shrink-0" /> {pr.email}</span>}
                 {pr.phone && <span className="inline-flex items-center gap-1"><Phone className="h-3 w-3 shrink-0" /> {pr.phone}</span>}
               </div>
@@ -1399,7 +1399,7 @@ function Principal360View({
                     <span>{a.title}</span>
                     <Badge variant={statusVariant(a.priority)}>{a.priority}</Badge>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">Audience: {a.audience} · {formatDateTime(a.publishedAt)}</div>
+                  <div className="mt-0.5 text-xs text-slate-500">Audience: {a.audience} · {formatDateTime(a.publishedAt)}</div>
                 </div>
               ))}
               {(pr.announcements || []).length === 0 && <p className="text-slate-400">No announcements published by this account.</p>}
@@ -1414,7 +1414,7 @@ function Principal360View({
                   <div key={c.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                     <div>
                       <div className="font-mono font-semibold text-indigo-700">{c.certificateNo} · {c.type}</div>
-                      <div className="text-[11px] text-slate-500">{c.studentName} ({c.admissionNo}) · {formatDateTime(c.issuedAt)}</div>
+                      <div className="text-xs text-slate-500">{c.studentName} ({c.admissionNo}) · {formatDateTime(c.issuedAt)}</div>
                     </div>
                     <Badge variant={c.status === "REVOKED" ? "rose" : "emerald"}>{c.status}</Badge>
                   </div>
@@ -1445,7 +1445,7 @@ function Principal360View({
               <div key={l.id} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                 <div className="flex flex-wrap justify-between gap-1 font-semibold text-slate-800">
                   <span>{l.action} ({l.entity})</span>
-                  <span className="text-[11px] font-normal text-slate-500">{formatDateTime(l.createdAt)}</span>
+                  <span className="text-xs font-normal text-slate-500">{formatDateTime(l.createdAt)}</span>
                 </div>
                 <div className="mt-0.5 text-slate-600">{l.details}</div>
               </div>

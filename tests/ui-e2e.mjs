@@ -1170,6 +1170,8 @@ async function main() {
       await browser.waitForNewDownload(beforeManualPdf, ".pdf");
 
       await browser.goto("/migration");
+      await browser.waitForText("Check register entries");
+      await browser.eval(`const section = [...document.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent.includes("Add from a photo")); if (!section) throw new Error("Missing optional import sources"); section.open = true;`);
       await browser.waitForText("Parse Text");
       const beforeCsv = new Set(browser.listDownloads());
       await browser.clickButton("Blank CSV Template");

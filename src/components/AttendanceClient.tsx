@@ -324,7 +324,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                 <span className="font-bold text-rose-900">
                   Today&apos;s Absentee Parent WhatsApp Alerts ({roster.filter((r) => r.status === "ABSENT").length})
                 </span>
-                <span className="text-[11px] text-rose-700">
+                <span className="text-xs text-rose-700">
                   1-click WhatsApp messages for parents (zero SMS cost)
                 </span>
               </div>
@@ -346,19 +346,19 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                       >
                         <div className="min-w-0">
                           <div className="truncate font-semibold text-slate-900">{r.name}</div>
-                          <div className="text-[10px] text-slate-500">{r.rollNumber || r.admissionNo}</div>
+                          <div className="text-xs text-slate-500">{r.rollNumber || r.admissionNo}</div>
                         </div>
                         {waUrl ? (
                           <a
                             href={waUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
                           >
                             <Send className="h-3 w-3" /> Alert
                           </a>
                         ) : (
-                          <span className="text-[10px] text-slate-400">No phone</span>
+                          <span className="text-xs text-slate-400">No phone</span>
                         )}
                       </div>
                     );
@@ -387,7 +387,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{row.name}</div>
                       {row.alertSent && row.status === "ABSENT" && (
-                        <div className="text-[11px] font-medium text-amber-700">
+                        <div className="text-xs font-medium text-amber-700">
                           Follow up · {row.guardianPhone ? <a href={`tel:${row.guardianPhone.replace(/[^+0-9]/g, "")}`} className="underline">{row.guardianPhone}</a> : "Ask office for contact"}
                         </div>
                       )}
@@ -406,7 +406,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                               key={st}
                               type="button"
                               onClick={() => setStudentStatus(row.studentId, st)}
-                              className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                              className={`rounded-md border px-2 py-1 text-xs font-medium transition ${
                                 active
                                   ? st === "PRESENT"
                                     ? "border-emerald-600 bg-emerald-600 text-white"
@@ -468,7 +468,7 @@ export function AttendanceClient({ user }: { user: SessionUser }) {
                   <td className="px-4 py-3 font-medium text-slate-900">
                     <div>{formatDate(rec.date)}</div>
                     {rec.createdAt && (
-                      <div className="text-[11px] font-normal text-slate-400">
+                      <div className="text-xs font-normal text-slate-400">
                         Marked {formatDateTime(rec.createdAt)}
                       </div>
                     )}

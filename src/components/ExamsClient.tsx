@@ -972,7 +972,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                   <td className="px-4 py-3 text-slate-600">
                     <div>{formatDate(ex.examDate)}</div>
                     {ex.createdAt && (
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-xs text-slate-400">
                         Scheduled {formatDateTime(ex.createdAt)}
                       </div>
                     )}
@@ -1073,7 +1073,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                       {entry.name}
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="mb-0.5 block text-[10px] font-medium text-slate-500">Marks</label>
+                      <label className="mb-0.5 block text-xs font-medium text-slate-500">Marks</label>
                       <input
                         aria-label={`Marks obtained for ${entry.name}`}
                         type="number"
@@ -1092,7 +1092,7 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                       />
                     </div>
                     <div className="flex items-center gap-1 sm:col-span-2">
-                      <label className="flex items-center gap-1 text-[11px] font-medium text-rose-700">
+                      <label className="flex items-center gap-1 text-xs font-medium text-rose-700">
                         <input
                           type="checkbox"
                           checked={entry.isAbsent}
@@ -1118,17 +1118,17 @@ export function ExamsClient({ user }: { user: SessionUser }) {
                           next[idx].graceMarks = e.target.value;
                           setGradeEntries(next);
                         }}
-                        className="w-14 rounded-md border border-slate-300 px-1.5 py-1 text-[11px]"
+                        className="w-14 rounded-md border border-slate-300 px-1.5 py-1 text-xs"
                       />
                     </div>
                     <div className="flex items-center gap-1.5 sm:col-span-2">
                       <Badge variant={statusVariant(letter)}>{letter}</Badge>
-                      <span className="text-[11px] font-medium text-indigo-700">
+                      <span className="text-xs font-medium text-indigo-700">
                         {div}
                       </span>
                     </div>
                     <div className="sm:col-span-3">
-                      <label className="mb-0.5 block text-[10px] font-medium text-slate-500">Remarks</label>
+                      <label className="mb-0.5 block text-xs font-medium text-slate-500">Remarks</label>
                       <input
                         aria-label={`Remarks for ${entry.name}`}
                         placeholder="Remarks..."

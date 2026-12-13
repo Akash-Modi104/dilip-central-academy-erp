@@ -298,7 +298,7 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                         className="rounded-lg border border-slate-200 bg-white p-2.5 shadow-2xs"
                       >
                         <div className="flex items-start justify-between gap-1">
-                          <span className="text-[11px] font-semibold text-indigo-600">
+                          <span className="text-xs font-semibold text-indigo-600">
                             {slot.startTime} – {slot.endTime}
                           </span>
                           {(user.role === "ADMIN" || user.role === "PRINCIPAL") && (
@@ -315,10 +315,10 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                         <div className="mt-1 text-xs font-semibold text-slate-900">
                           {slot.subject.name}
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs text-slate-500">
                           {slot.classroom.name} · {slot.room || "TBA"}
                         </div>
-                        <div className="mt-1 text-[11px] text-slate-600">
+                        <div className="mt-1 text-xs text-slate-600">
                           {slot.teacher.user.name}
                         </div>
                       </div>
@@ -375,7 +375,7 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                   {c.classSubjects.map((cs) => (
                     <span
                       key={cs.id}
-                      className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                      className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
                     >
                       {cs.subject.code}: {cs.teacher.user.name.split(" ").pop()}
                       {(user.role === "ADMIN" || user.role === "PRINCIPAL") && (

@@ -1053,8 +1053,8 @@ export function ProductTour({
             {/* Floating Tour Callout Card */}
             <div
               ref={cardRef}
-              className="fixed z-[9999] overflow-visible rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl transition-shadow duration-150"
-              style={{ width: cardWidth, left: cardLeft, top: cardTop }}
+              className="fixed z-[9999] overflow-y-auto overscroll-contain rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl transition-shadow duration-150"
+              style={{ width: cardWidth, left: cardLeft, top: cardTop, maxHeight: Math.max(120, vh - 24) }}
             >
               {/* Directional Pointer Arrow */}
               {arrowSide === "top" && (

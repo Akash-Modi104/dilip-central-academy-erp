@@ -346,7 +346,9 @@ export function MigrationClient({ user }: { user: SessionUser }) {
           <li><strong className="block text-indigo-700">3. Import and reconcile</strong>A server backup is saved first. Read the result and skipped rows before preparing the next batch.</li>
         </ol>
       </section>
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <details className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-700">Current records and import totals</summary>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
           <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Active Students in ERP</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">{stats.activeStudents}</p>
@@ -367,12 +369,14 @@ export function MigrationClient({ user }: { user: SessionUser }) {
         </div>
       </div>
 
+      </details>
+
       {/* Tabs */}
       <div className="mb-4 flex flex-wrap gap-2">
         {[
-          ["scanner", "OCR Scanner & Batch Importer", ScanText],
-          ["plan", "6-Phase Paper Migration Plan", CheckCircle2],
-          ["history", `Scanned Register Archive (${batches.length})`, History],
+          ["scanner", "Import register", ScanText],
+          ["plan", "Step-by-step guide", CheckCircle2],
+          ["history", `Previous imports (${batches.length})`, History],
         ].map(([id, label, Icon]: any) => (
           <button
             key={id}
@@ -409,7 +413,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
           <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">
-                1. Physical Register Type
+                Register type
               </label>
               <select
                 value={registerType}
@@ -424,7 +428,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">
-                2. Register / Book Batch Title
+                Register name / page
               </label>
               <input
                 value={title}
@@ -435,7 +439,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">
-                3. Auditor Notes / Physical Ref
+                Notes (optional)
               </label>
               <input
                 value={notes}
@@ -447,9 +451,11 @@ export function MigrationClient({ user }: { user: SessionUser }) {
           </div>
 
           {/* Side-by-side Photo/OCR pane + Editable Table */}
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="space-y-4">
             {/* LEFT: Photo upload, enhancement & local OCR */}
-            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 lg:col-span-5">
+            <details className="rounded-xl border border-slate-200 bg-white p-4">
+              <summary className="cursor-pointer text-sm font-semibold text-indigo-800">Add from a photo, CSV or pasted text (optional)</summary>
+              <div className="mt-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
                   <Camera className="h-4 w-4 text-[#6d1832]" />
@@ -574,12 +580,14 @@ export function MigrationClient({ user }: { user: SessionUser }) {
               </div>
             </div>
 
+            </details>
+
             {/* RIGHT: Editable verification grid */}
             <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 lg:col-span-7">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900">Verification Grid ({rows.length} row{rows.length === 1 ? "" : "s"})</h3>
-                  <p className="text-xs text-slate-500">Fix any handwritten OCR misreads inline before committing to the database.</p>
+                  <h3 className="text-xs font-bold text-slate-900">Check register entries ({rows.length} row{rows.length === 1 ? "" : "s"})</h3>
+                  <p className="text-xs text-slate-500">Add entries below or open the photo / CSV options above. Check every row against the paper register before importing.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button

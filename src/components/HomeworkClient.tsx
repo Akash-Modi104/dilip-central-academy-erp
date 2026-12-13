@@ -156,7 +156,7 @@ export function HomeworkClient({ user }: { user: SessionUser }) {
             <p className="mt-3 text-xs leading-relaxed text-slate-600">
               {hw.description}
             </p>
-            <div className="mt-3 text-[11px] font-medium text-slate-400">
+            <div className="mt-3 text-xs font-medium text-slate-400">
               Assigned by {hw.teacher.user.name}
               {hw.createdAt ? ` · Posted ${formatDateTime(hw.createdAt)}` : ""}
             </div>
