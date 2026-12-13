@@ -74,3 +74,32 @@
   }
   .journey-step { animation: journey-arrive 320ms ease-out backwards; }
 }
+
+/* Shared workspace controls retain their component colours and layout. */
+@layer base {
+  #school-workspace :where(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]), select, textarea) {
+    min-height: 2.5rem;
+  }
+  #school-workspace :where(input, select, textarea, button, a):focus-visible {
+    outline: 2px solid #4f46e5;
+    outline-offset: 3px;
+  }
+  #school-workspace :where(button, select, input[type="checkbox"], input[type="radio"]) {
+    cursor: pointer;
+  }
+  #school-workspace :where(button:disabled, input:disabled, select:disabled) {
+    cursor: not-allowed;
+  }
+}
+@media (max-width: 640px) {
+  #school-workspace :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-up, .animate-float-slow, .journey-step {
+    animation: none;
+  }
+  .card-hover { transition: none; }
+  .card-hover:hover { transform: none; }
+}

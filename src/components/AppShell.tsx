@@ -431,7 +431,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 p-3 pb-24 sm:p-6 lg:p-8 lg:pb-8">{offline && <div role="alert" className="sticky top-0 z-30 mb-3 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">Offline · इंटरनेट बंद है। Keep this page open. Check saved records after reconnecting before trying again.</div>}{children}</main>
+        <main id="school-workspace" className="min-w-0 flex-1 p-3 pb-24 sm:p-6 lg:p-8 lg:pb-8">{offline && <div role="alert" className="sticky top-0 z-30 mb-3 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">Offline · इंटरनेट बंद है। Keep this page open. Check saved records after reconnecting before trying again.</div>}{children}</main>
 
         {/* Mobile Bottom Quick-Nav Bar */}
         <nav

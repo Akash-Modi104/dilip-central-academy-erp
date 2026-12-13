@@ -348,21 +348,21 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       </section>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Active Students in ERP</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Active Students in ERP</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">{stats.activeStudents}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Library Accession Books</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Library Accession Books</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">{stats.libraryBooks}</p>
         </div>
         {user.role !== "PRINCIPAL" && (
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Open Arrear / Fee Invoices</p>
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Open Arrear / Fee Invoices</p>
             <p className="mt-1 text-2xl font-bold text-slate-900">{stats.openInvoices}</p>
           </div>
         )}
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Archived Scan Batches</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Archived Scan Batches</p>
           <p className="mt-1 text-2xl font-bold text-[#6d1832]">{batches.length}</p>
         </div>
       </div>
@@ -408,7 +408,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
           {/* Controls bar */}
           <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">
                 1. Physical Register Type
               </label>
               <select
@@ -423,7 +423,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">
                 2. Register / Book Batch Title
               </label>
               <input
@@ -434,7 +434,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">
                 3. Auditor Notes / Physical Ref
               </label>
               <input
@@ -474,7 +474,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={previewUrl} alt="Register page preview" className="w-full rounded object-contain" />
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
                     <button
                       type="button"
                       onClick={async () => {
@@ -529,7 +529,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                 <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/70 px-4 py-8 text-center">
                   <ImageIcon className="mb-2 h-8 w-8 text-slate-300" />
                   <p className="text-xs font-semibold text-slate-700">Upload or snap a register page / fee memo</p>
-                  <p className="mt-1 text-[11px] text-slate-500">
+                  <p className="mt-1 text-xs text-slate-500">
                     Runs 100% locally in your browser (zero cloud APIs). Your photo is also saved safely inside the ERP batch archive for future audit.
                   </p>
                 </div>
@@ -537,7 +537,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
 
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-[11px] font-semibold text-slate-600">
+                  <label className="text-xs font-semibold text-slate-600">
                     Raw OCR / Pasted Text (comma, pipe `|` or tab-separated)
                   </label>
                   <button
@@ -551,7 +551,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                         setBanner({ text: "Nothing parseable found in text box yet.", error: true });
                       }
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6d1832] hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#6d1832] hover:underline"
                   >
                     <ClipboardPaste className="h-3 w-3" /> Parse Text → Grid
                   </button>
@@ -569,7 +569,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                       ? "Paste or scan lines e.g:\nDCA-2026-001 | Aarav Kumar | MEMO-1842 | Dec Fee Memo | 2026-12 | 1200 | 1200 | CASH | 2026-12-10"
                       : "Paste or scan lines e.g:\nLIB-JH-2001 | NCERT Mathematics X | R.D. Sharma | Mathematics | B-2 | 5"
                   }
-                  className="w-full rounded-lg border border-slate-200 p-2 font-mono text-[11px] text-slate-700"
+                  className="w-full rounded-lg border border-slate-200 p-2 font-mono text-xs text-slate-700"
                 />
               </div>
             </div>
@@ -579,13 +579,13 @@ export function MigrationClient({ user }: { user: SessionUser }) {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-bold text-slate-900">Verification Grid ({rows.length} row{rows.length === 1 ? "" : "s"})</h3>
-                  <p className="text-[11px] text-slate-500">Fix any handwritten OCR misreads inline before committing to the database.</p>
+                  <p className="text-xs text-slate-500">Fix any handwritten OCR misreads inline before committing to the database.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => setRows((p) => [...p, emptyRow(registerType)])}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     <Plus className="h-3.5 w-3.5" /> Add Row
                   </button>
@@ -603,7 +603,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
 
               <div className="overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+                  <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                     <tr>
                       <th className="px-2 py-2">#</th>
                       {cols.map((c) => (
@@ -615,7 +615,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                   <tbody className="divide-y divide-slate-100">
                     {rows.map((r: any, idx) => (
                       <tr key={idx} className="hover:bg-slate-50/70">
-                        <td className="px-2 py-1.5 text-[11px] font-semibold text-slate-400">{idx + 1}</td>
+                        <td className="px-2 py-1.5 text-xs font-semibold text-slate-400">{idx + 1}</td>
                         {cols.map((c) => (
                           <td key={c.key} className="px-1.5 py-1">
                             <input
@@ -664,13 +664,13 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                 <div>
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <Badge variant="amber">{phase.phase} · {phase.dayWindow}</Badge>
-                    <span className="text-[11px] font-semibold text-slate-500">{phase.owner}</span>
+                    <span className="text-xs font-semibold text-slate-500">{phase.owner}</span>
                   </div>
                   <h3 className="text-sm font-bold text-slate-900">{phase.title}</h3>
                   <p className="mt-1 text-xs text-slate-600">{phase.goal}</p>
                   <div className="mt-3 space-y-2 border-t border-slate-100 pt-2.5 text-xs">
                     <div>
-                      <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800">Enter Now (Required)</div>
+                      <div className="mb-1 text-xs font-bold uppercase tracking-wider text-emerald-800">Enter Now (Required)</div>
                       <ul className="space-y-1 text-slate-700">
                         {phase.enterNow.map((item, i) => (
                           <li key={i} className="flex items-start gap-2">
@@ -681,8 +681,8 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                       </ul>
                     </div>
                     <div className="rounded-lg bg-slate-50 p-2">
-                      <div className="mb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">Safely Skip For Later</div>
-                      <ul className="space-y-0.5 text-[11px] text-slate-600">
+                      <div className="mb-0.5 text-xs font-bold uppercase tracking-wider text-slate-500">Safely Skip For Later</div>
+                      <ul className="space-y-0.5 text-xs text-slate-600">
                         {phase.skipForLater.map((item, i) => (
                           <li key={i}>• {item}</li>
                         ))}
@@ -691,8 +691,8 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                  <span className="text-[11px] font-semibold text-indigo-700">✓ Works Immediately: {phase.worksImmediately}</span>
-                  <Link href={phase.href} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100">
+                  <span className="text-xs font-semibold text-indigo-700">✓ Works Immediately: {phase.worksImmediately}</span>
+                  <Link href={phase.href} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100">
                     {phase.actionLabel} →
                   </Link>
                 </div>
@@ -714,7 +714,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+              <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-3 py-2.5">Batch No</th>
                   <th className="px-3 py-2.5">Register Type</th>
@@ -733,7 +733,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="font-semibold text-slate-900">{b.title}</div>
-                      {b.notes && <div className="text-[11px] text-slate-500">{b.notes}</div>}
+                      {b.notes && <div className="text-xs text-slate-500">{b.notes}</div>}
                     </td>
                     <td className="px-3 py-2.5">
                       <span className="font-semibold text-emerald-700">{b.importedCount} imported</span>
@@ -741,19 +741,19 @@ export function MigrationClient({ user }: { user: SessionUser }) {
                     </td>
                     <td className="px-3 py-2.5 text-slate-600">
                       <div>{b.importedByName}</div>
-                      <div className="text-[11px] text-slate-400">{formatDateTime(b.createdAt)}</div>
+                      <div className="text-xs text-slate-400">{formatDateTime(b.createdAt)}</div>
                     </td>
                     <td className="px-3 py-2.5">
                       {b.sourceImageDataUrl ? (
                         <button
                           type="button"
                           onClick={() => setViewImageBatch(b)}
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#6d1832] hover:bg-rose-50"
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-semibold text-[#6d1832] hover:bg-rose-50"
                         >
                           <ImageIcon className="h-3 w-3" /> View Photo
                         </button>
                       ) : (
-                        <span className="text-[11px] text-slate-400">Text/CSV only</span>
+                        <span className="text-xs text-slate-400">Text/CSV only</span>
                       )}
                     </td>
                   </tr>
@@ -787,7 +787,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={viewImageBatch.sourceImageDataUrl} alt={viewImageBatch.title} className="w-full rounded-lg border border-slate-200" />
             {viewImageBatch.extractedText && (
-              <pre className="mt-3 max-h-40 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-[11px] text-slate-700">
+              <pre className="mt-3 max-h-40 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs text-slate-700">
                 {viewImageBatch.extractedText}
               </pre>
             )}

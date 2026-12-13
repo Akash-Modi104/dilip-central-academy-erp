@@ -26,6 +26,16 @@ export interface TourStep {
   isSidebarNav?: boolean;
 }
 
+const PRACTICE: Record<string, { task: string; hindi: string }> = {
+  "/students": { task: "Find a pupil by admission number. Check their class and section before opening the record.", hindi: "प्रवेश संख्या से बच्चा खोजें। नाम, क्लास और सेक्शन मिलाकर रिकॉर्ड खोलें।" },
+  "/fees": { task: "Find the pupil, check the outstanding amount, then review the payment. Save only when real money has been received.", hindi: "बच्चे का नाम और बकाया मिलाएँ। असली भुगतान मिलने पर ही रकम, माध्यम और रसीद की पुष्टि करें।" },
+  "/attendance": { task: "Check the date and section, then compare the register before saving attendance.", hindi: "तारीख और सेक्शन देखें। रजिस्टर से हाजिरी मिलाकर ही सेव करें।" },
+  "/settings": { task: "Locate Backups. Before reset or restore, read every confirmation and check the selected backup.", hindi: "बैकअप का विकल्प पहचानें। रीसेट या रिस्टोर से पहले चुनी फ़ाइल और हर चेतावनी पढ़ें।" },
+  "/migration": { task: "Start with a small register batch. Verify every row and read the import result before continuing.", hindi: "पहले छोटा बैच लें। हर पंक्ति जाँचें और अगले बैच से पहले परिणाम पढ़ें।" },
+  "/exams": { task: "Check the session, class and subject before entering marks.", hindi: "अंक भरने से पहले सत्र, क्लास और विषय मिलाएँ।" },
+  "/profiles": { task: "Search for a pupil and open School journey to check dated class changes.", hindi: "बच्चा खोजें और School journey में तारीख के साथ क्लास की हिस्ट्री देखें।" },
+};
+
 const WELCOME_STEP: TourStep = {
   id: "welcome",
   target: "page-header",
@@ -76,7 +86,7 @@ const ROLE_TOUR_STEPS: Partial<Record<UserRole, TourStep[]>> = {
       route: "/students",
       target: "students-toolbar",
       fallbackTarget: "page-header",
-      title: "3. 700+ Students & UDISE+ Registry",
+      title: "3. Find and manage students",
       description:
         "Export CSV/PDF registers, generate Student ID cards, edit guardian SOS contacts, upload photos, or add a new student from this toolbar.",
       hindi:
@@ -1141,11 +1151,17 @@ export function ProductTour({
                 {currentStep.description}
               </p>
               {showHindi && (
-                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-medium leading-relaxed text-amber-950">
+                <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-1.5 text-xs font-medium leading-relaxed text-amber-950">
                   सरल हिंदी: {currentStep.hindi}
                 </p>
               )}
 
+              {currentStep.route && PRACTICE[currentStep.route] && (
+                <div className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs leading-relaxed text-indigo-950">
+                  <strong className="mb-1 block">{showHindi ? "इस स्क्रीन पर क्या करें" : "Your next task"}</strong>
+                  {showHindi ? PRACTICE[currentStep.route].hindi : PRACTICE[currentStep.route].task}
+                </div>
+              )}
               {/* Clickable Step Dots */}
               <div className="mt-3 flex flex-wrap items-center gap-1">
                 {steps.map((s, idx) => (

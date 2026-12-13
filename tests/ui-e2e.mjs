@@ -1357,6 +1357,8 @@ async function main() {
       await browser.fillInput('select[aria-label="Highest Class to Keep"]', "Class V");
       await browser.fillInput('input[placeholder="Verify password"]', "password123");
       await browser.fillInput('input[placeholder="RESET DEMO DATA"]', "RESET DEMO DATA");
+      browser.queueDialog(true);
+      browser.queueDialog(true, "DELETE ALL STUDENT DATA");
       await browser.clickButton("Clear Demo Data");
       await browser.waitForText("Demo data cleared", 12000);
 

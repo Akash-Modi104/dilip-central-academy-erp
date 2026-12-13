@@ -334,7 +334,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
             className="space-y-3"
           >
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Current Password *</label>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Current Password *</label>
               <input
                 type="password"
                 required
@@ -347,7 +347,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">New Password (min 8 chars, letters + numbers) *</label>
+              <label className="mb-1 block text-sm font-medium text-slate-700">New Password (min 8 chars, letters + numbers) *</label>
               <input
                 type="password"
                 required
@@ -418,7 +418,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   <dd className="font-mono text-slate-800">{config.academicSession}</dd>
                 </div>
               </dl>
-              <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+              <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
                 Owner / Admin controls school financials, fees, salaries, staff accounts &amp; backups. Principal manages academics, TC &amp; faculty leaves.
               </p>
             </div>
@@ -445,7 +445,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
               }}
               className="grid gap-2.5 sm:grid-cols-2"
             >
-              <label className="text-[11px] font-medium text-slate-700 sm:col-span-2">
+              <label className="text-xs font-medium text-slate-700 sm:col-span-2">
                 School Name *
                 <input
                   value={config.schoolName}
@@ -456,7 +456,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700 sm:col-span-2">
+              <label className="text-xs font-medium text-slate-700 sm:col-span-2">
                 Tagline / Subtitle
                 <input
                   value={config.tagline || ""}
@@ -466,7 +466,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-xs font-medium text-slate-700">
                 Education Board
                 <input
                   value={config.board || ""}
@@ -476,7 +476,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-xs font-medium text-slate-700">
                 UDISE+ School Code
                 <input
                   value={config.udiseCode}
@@ -486,7 +486,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-xs font-medium text-slate-700">
                 Affiliation Number (Optional — hidden everywhere when blank)
                 <input
                   value={config.affiliationNo}
@@ -497,7 +497,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-xs font-medium text-slate-700">
                 Academic Session
                 <input
                   value={config.academicSession}
@@ -507,7 +507,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-xs font-medium text-slate-700">
                 Principal Name
                 <input
                   value={config.principalName}
@@ -517,7 +517,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700">
+              <label className="text-xs font-medium text-slate-700">
                 School Contact Phone
                 <input
                   value={config.phone || ""}
@@ -527,7 +527,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700 sm:col-span-2">
+              <label className="text-xs font-medium text-slate-700 sm:col-span-2">
                 Official Email
                 <input
                   value={config.email || ""}
@@ -537,7 +537,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700 sm:col-span-2">
+              <label className="text-xs font-medium text-slate-700 sm:col-span-2">
                 School Address
                 <input
                   value={config.address || ""}
@@ -547,7 +547,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
-              <label className="text-[11px] font-medium text-slate-700 sm:col-span-2">
+              <label className="text-xs font-medium text-slate-700 sm:col-span-2">
                 School UPI ID
                 <input
                   value={config.upiId || ""}
@@ -628,14 +628,14 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="text-xs font-bold text-slate-900">{sig.title}</div>
-                        <p className="text-[11px] text-slate-500">{sig.scope}</p>
+                        <p className="text-xs text-slate-500">{sig.scope}</p>
                       </div>
                       {sig.val && (
                         <button
                           type="button"
                           disabled={savingSig}
                           onClick={() => void saveSignature(sig.field, "")}
-                          className="rounded-md border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          className="rounded-md border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                         >
                           Revoke / Clear
                         </button>
@@ -645,7 +645,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                       {sig.val ? (
                         <img src={sig.val} alt={sig.title} className="max-h-14 max-w-full object-contain" />
                       ) : (
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-xs text-slate-400">
                           Not signed yet ({sig.who})
                         </span>
                       )}
@@ -680,7 +680,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 className="grid gap-2 sm:grid-cols-3"
               >
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">Staff Name *</label>
+                  <label className="mb-1 block text-sm font-medium text-slate-600">Staff Name *</label>
                   <input
                     required
                     placeholder="Name"
@@ -688,11 +688,11 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                     onChange={(e) =>
                       setNewUser({ ...newUser, name: e.target.value })
                     }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">Email *</label>
+                  <label className="mb-1 block text-sm font-medium text-slate-600">Email *</label>
                   <input
                     required
                     type="email"
@@ -701,11 +701,11 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                     onChange={(e) =>
                       setNewUser({ ...newUser, email: e.target.value })
                     }
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">Role</label>
+                  <label className="mb-1 block text-sm font-medium text-slate-600">Role</label>
                   <div className="flex gap-1.5">
                     <select
                       aria-label="Staff Role"
@@ -765,7 +765,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   >
                     <div className="min-w-0">
                       <div className="truncate font-semibold text-slate-900">{u.name}</div>
-                      <div className="truncate text-[11px] text-slate-500">
+                      <div className="truncate text-xs text-slate-500">
                         {u.role} · {u.email}
                       </div>
                       {u.role !== "ADMIN" && <details className="my-2" key={u.blockedModules}>
@@ -783,7 +783,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                           <button className="rounded bg-indigo-700 p-2 text-white">Save access</button>
                         </form>
                       </details>}
-                      <div className="flex flex-wrap gap-1 pt-0.5 text-[10px]">
+                      <div className="flex flex-wrap gap-1 pt-0.5 text-xs">
                         {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
                           <span className="rounded bg-rose-100 px-1 font-semibold text-rose-700">Locked</span>
                         )}
@@ -800,7 +800,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                       <button
                         type="button"
                         onClick={() => void issueResetLink(u)}
-                        className="shrink-0 rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                        className="shrink-0 rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
                       >
                         Reset link
                       </button>
@@ -816,7 +816,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                             `Updated access for ${u.name}.`
                           )
                         }
-                        className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                        className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold ${
                           u.isActive
                             ? "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                             : "bg-emerald-600 text-white hover:bg-emerald-700"
@@ -915,18 +915,18 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                           ({Math.max(1, Math.round(b.sizeBytes / 1024))} KB)
                         </span>
                         {b.sha256 && (
-                          <span className="font-mono text-[10px] text-slate-400">
+                          <span className="font-mono text-xs text-slate-400">
                             sha256:{b.sha256.slice(0, 10)}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="text-[11px] text-slate-400">
+                        <span className="text-xs text-slate-400">
                           {formatDateTime(b.createdAt)}
                         </span>
                         <a
                           href={`/api/backups?download=server&tier=${encodeURIComponent(b.tier)}&file=${encodeURIComponent(b.name)}`}
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
                           <Download className="h-3 w-3" />
                           Download
@@ -936,7 +936,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                             type="button"
                             disabled={runningBackup}
                             onClick={() => void restoreServerBackup(b.tier, b.name)}
-                            className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                           >
                             Restore
                           </button>
@@ -987,12 +987,12 @@ export function SettingsClient({ user }: { user: SessionUser }) {
               className="mt-3 grid gap-2 sm:grid-cols-4"
             >
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-700">Highest Class to Keep</label>
+                <label className="mb-1 block text-sm font-medium text-slate-700">Highest Class to Keep</label>
                 <select
                   aria-label="Highest Class to Keep"
                   value={resetForm.maxGrade}
                   onChange={(e) => setResetForm({ ...resetForm, maxGrade: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
                   <option value="Nursery">Up to Nursery</option>
                   <option value="LKG">Up to LKG</option>
@@ -1011,24 +1011,24 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-700">Admin Password *</label>
+                <label className="mb-1 block text-sm font-medium text-slate-700">Admin Password *</label>
                 <input
                   required
                   type="password"
                   placeholder="Verify password"
                   value={resetForm.password}
                   onChange={(e) => setResetForm({ ...resetForm, password: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-700">Type RESET DEMO DATA *</label>
+                <label className="mb-1 block text-sm font-medium text-slate-700">Type RESET DEMO DATA *</label>
                 <input
                   required
                   placeholder="RESET DEMO DATA"
                   value={resetForm.confirmText}
                   onChange={(e) => setResetForm({ ...resetForm, confirmText: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div className="flex items-end">
