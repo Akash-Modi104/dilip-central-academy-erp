@@ -248,7 +248,7 @@ export function AppShell({
   }
 
   return (
-    <div className="flex min-h-screen overflow-x-clip bg-slate-50">
+    <div className="flex min-h-screen overflow-x-clip bg-slate-50 bg-linear-to-b from-indigo-50/60 to-transparent bg-[length:100%_22rem] bg-no-repeat print:bg-none">
       {mobileOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
@@ -257,7 +257,7 @@ export function AppShell({
       )}
 
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-40 flex h-dvh w-64 max-w-[85vw] shrink-0 flex-col border-r border-slate-200 bg-white transition-transform lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:h-dvh lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-40 flex h-dvh w-64 max-w-[85vw] shrink-0 flex-col border-r border-slate-200 bg-white shadow-[4px_0_24px_-16px_rgba(30,41,59,0.16)] transition-transform lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:h-dvh lg:translate-x-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -297,11 +297,12 @@ export function AppShell({
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 data-tour={`nav-${item.href}`}
                 onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                className={`flex items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 ${
                   active
-                    ? "bg-indigo-50 text-indigo-700"
+                    ? "bg-indigo-50 text-indigo-800 shadow-[inset_3px_0_0_#4f46e5]"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
@@ -346,7 +347,7 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
-        <header className="no-print sticky top-0 z-20 flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 bg-white/95 px-3 py-2.5 backdrop-blur sm:px-6 lg:px-8">
+        <header className="no-print sticky top-0 z-20 flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 bg-white/95 px-3 py-2.5 shadow-xs backdrop-blur sm:px-6 lg:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
@@ -357,7 +358,7 @@ export function AppShell({
               <Menu className="h-5 w-5" />
             </button>
             <div className="min-w-0" data-tour="page-header">
-              <h1 className="truncate text-base font-semibold text-slate-900 sm:text-xl">
+              <h1 className="truncate text-base font-semibold tracking-tight text-slate-900 sm:text-xl">
                 {title}
               </h1>
               {subtitle && (
