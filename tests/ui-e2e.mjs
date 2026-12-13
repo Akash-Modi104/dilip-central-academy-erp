@@ -1246,6 +1246,9 @@ async function main() {
 
       browser.queueDialog(true, "RESTORE");
       await browser.clickButton("Restore", { exact: true });
+      await browser.waitForText("Authorize restore");
+      await browser.fillInput('form[aria-label="Authorize restore"] input[type="password"]', "password123");
+      await browser.clickButton("Verify password", { exact: true });
       await browser.waitForText("Database restored cleanly", 12000);
 
       // Verify Dashboard works AND DATABASE_RESTORED is logged in /audit!

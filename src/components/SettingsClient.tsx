@@ -193,6 +193,23 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     );
   }
 
+  const [restoreAuth, setRestoreAuth] = useState<{ resolve: (value: string | null) => void } | null>(null);
+  const [restorePassword, setRestorePassword] = useState("");
+  function askRestorePassword() {
+    setRestorePassword("");
+    return new Promise<string | null>(resolve => setRestoreAuth({ resolve }));
+  }
+  async function prepareDestructive(operation: string, scope: string, password: string) {
+    const res = await fetch("/api/safety-confirm", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operation, scope, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) { setToast(data.error || "Could not verify confirmation."); return null; }
+    if (!window.confirm("Affected records: " + data.counts.students + " students, " + data.counts.invoices + " bills, " + data.counts.payments + " payments. Confirm " + operation + "?")) return null;
+    return data.token as string;
+  }
+
   async function restoreServerBackup(tier: string, file: string) {
     const typed = window.prompt(
       `Restore database from ${tier}/${file}?\n\nA safety snapshot of current data will be saved first.\nType RESTORE to confirm:`,
@@ -202,12 +219,16 @@ export function SettingsClient({ user }: { user: SessionUser }) {
       return;
     }
     if (!window.confirm("Restore " + file + "? Current records will be replaced by this backup. A safety copy is saved first.")) return;
+    const password = await askRestorePassword();
+    if (!password) return;
+    const confirmationToken = await prepareDestructive("restore", tier + "/" + file, password);
+    if (!confirmationToken) return;
     setRunningBackup(true);
     setToast("");
     const res = await fetch("/api/backups", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "restore_server", tier, file }),
+      body: JSON.stringify({ action: "restore_server", tier, file, confirmationToken }),
     });
     const data = await res.json();
     setRunningBackup(false);
@@ -976,9 +997,11 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 e.preventDefault();
                 if (!window.confirm("Review carefully: this deletes ALL student records, bills and receipts, including real entries. A server backup must succeed first. Continue?")) return;
                 if (window.prompt("Final confirmation. Type DELETE ALL STUDENT DATA to continue:") !== "DELETE ALL STUDENT DATA") return;
+                const confirmationToken = await prepareDestructive("reset", resetForm.maxGrade, resetForm.password);
+                if (!confirmationToken) return;
                 setResettingDemo(true);
                 await postAction(
-                  { action: "reset_demo_data", ...resetForm },
+                  { action: "reset_demo_data", ...resetForm, confirmationToken },
                   "Demo data cleared. Ready for production!"
                 );
                 setResetForm((f) => ({ ...f, password: "", confirmText: "" }));
@@ -1046,6 +1069,18 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         </div>
       </div>
+      {restoreAuth && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+        <form aria-label="Authorize restore" onSubmit={e => { e.preventDefault(); restoreAuth.resolve(restorePassword); setRestoreAuth(null); setRestorePassword(""); }} className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+          <h2 className="text-lg font-semibold">Authorize restore</h2>
+          <label className="mt-4 block text-sm">Admin password
+            <input autoFocus required type="password" autoComplete="current-password" value={restorePassword} onChange={e => setRestorePassword(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 p-3" />
+          </label>
+          <div className="mt-4 flex gap-3">
+            <button type="button" onClick={() => { restoreAuth.resolve(null); setRestoreAuth(null); setRestorePassword(""); }} className="rounded-lg border px-4 py-2">Cancel</button>
+            <button type="submit" className="rounded-lg bg-indigo-700 px-4 py-2 text-white">Verify password</button>
+          </div>
+        </form>
+      </div>}
     </AppShell>
   );
 }

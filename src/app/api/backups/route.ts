@@ -1,3 +1,5 @@
+import { consumePermit } from "@/lib/destructive-confirmation";
+import { withLock } from "@/lib/lock";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -644,7 +646,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function POST_(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["ADMIN"]);
   if (errorResponse) return errorResponse;
 
@@ -718,8 +720,10 @@ export async function POST(request: NextRequest) {
         take: 2500,
       });
 
+      if (!consumePermit(body.confirmationToken, session.id, "restore:" + tier + "/" + file)) return jsonError("Confirmation expired or missing. Review and confirm again.", 409);
       // Take safety pre-restore snapshot before replacing active database
       const preSnap = await createAtomicDbSnapshotGzip();
+      if (!preSnap.integrityOk) return jsonError("Safety backup integrity check failed. Restore cancelled.", 409);
       const preName = `pre-restore-${Date.now()}.sqlite.gz`;
       const prePath = path.join(root, "daily", preName);
       fs.writeFileSync(prePath, preSnap.gzBuffer, { mode: 0o600 });
@@ -916,3 +920,5 @@ export async function POST(request: NextRequest) {
     return jsonError("Failed to create server backup.", 500);
   }
 }
+
+export const POST = (request: NextRequest) => withLock(() => POST_(request));

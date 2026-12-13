@@ -328,5 +328,13 @@ try {
   assert.equal((await db.certificate.findUniqueOrThrow({where:{id:tc.id}})).feeCleared,false);
   assert.equal((await db.studentProfile.findUniqueOrThrow({where:{id:studentId}})).enrollmentStatus,"TC_ISSUED");
   assert.equal(await db.invoice.count({where:{studentId}}),1);
+  await request("accountant","/api/safety-confirm",{operation:"reset",scope:"ALL",password:"password123"},403);
+  await request("admin","/api/safety-confirm",{operation:"reset",scope:"ALL",password:"wrong"},403);
+  const scope="reset-safety-test";
+  const permit=await request("admin","/api/safety-confirm",{operation:"restore",scope,password:"password123"});
+  assert.equal(permit.expiresIn,120);
+  assert.match(permit.token,/^[a-f0-9]{64}$/);
+  await request("admin","/api/settings",{action:"reset_demo_data",confirmText:"RESET DEMO DATA",password:"password123",maxGrade:"ALL",confirmationToken:permit.token},409);
+  await request("admin","/api/settings",{action:"reset_demo_data",confirmText:"RESET DEMO DATA",password:"password123",maxGrade:"ALL"},409);
   console.log(checks, "workflow requests passed, including register, access, cash reconciliation, reviews and class history");
 } finally { await db.$disconnect(); }

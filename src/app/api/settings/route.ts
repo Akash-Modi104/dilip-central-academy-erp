@@ -1,3 +1,5 @@
+import { consumePermit } from "@/lib/destructive-confirmation";
+import { withLock } from "@/lib/lock";
 import { safetyBackup } from "@/lib/safety-backup";
 import { decisions } from "@/lib/student-history";
 import { createHash } from "node:crypto";
@@ -128,7 +130,7 @@ export async function GET() {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function POST_(request: NextRequest) {
   const { session, errorResponse } = await requireSession();
   if (errorResponse) return errorResponse;
 
@@ -497,6 +499,7 @@ export async function POST(request: NextRequest) {
         return jsonError("Admin password verification failed.", 403);
       }
 
+      if (!consumePermit(body.confirmationToken, session.id, "reset:" + maxGrade)) return jsonError("Confirmation expired or missing. Review and confirm again.", 409);
       await safetyBackup("reset");
 
       const maxRank = maxGrade === "ALL" ? 999 : gradeRank(maxGrade);
@@ -796,3 +799,5 @@ export async function POST(request: NextRequest) {
     return jsonError("Failed to update settings.", 500);
   }
 }
+
+export const POST = (request: NextRequest) => withLock(() => POST_(request));
