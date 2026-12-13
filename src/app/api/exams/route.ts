@@ -6,6 +6,12 @@ import { isISODate } from "@/lib/money";
 import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 import { ACADEMIC_READ_ROLES, teacherClassroomFilter } from "@/lib/classroom-access";
 
+const reportStudent = {
+  id: true, admissionNo: true, rollNumber: true, classroomId: true, photoDataUrl: true,
+  fatherName: true, motherName: true, dateOfBirth: true, user: { select: { name: true } },
+  classroom: { select: { id: true, name: true, section: true } },
+} as const;
+
 export async function GET(request: NextRequest) {
   const { session, errorResponse } = await forModule("exams")(ACADEMIC_READ_ROLES);
   if (errorResponse) return errorResponse;
@@ -13,7 +19,10 @@ export async function GET(request: NextRequest) {
   try {
     const teacherScope = session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : undefined;
     const [schoolConfig, classrooms, subjects] = await Promise.all([
-      prisma.schoolConfig.findUnique({ where: { id: "default" } }),
+      prisma.schoolConfig.findUnique({ where: { id: "default" }, select: {
+        schoolName: true, tagline: true, principalName: true, board: true, udiseCode: true,
+        affiliationNo: true, address: true, academicSession: true,
+      } }),
       prisma.classroom.findMany({ where: teacherScope, orderBy: { name: "asc" } }).then(sortByClassName),
       prisma.subject.findMany({ orderBy: { name: "asc" } }),
     ]);
@@ -129,13 +138,13 @@ export async function GET(request: NextRequest) {
     if (studentId) {
       const student = await prisma.studentProfile.findUnique({
         where: { id: studentId },
-        include: { user: { select: { name: true } }, classroom: true },
+        select: reportStudent,
       });
       if (!student) return jsonError("Student not found.", 404);
       if (!inScope(student.classroomId)) return jsonError("You don't teach this student's class.", 403);
       const grades = await prisma.grade.findMany({
         where: { studentId, exam: { status: "PUBLISHED" } },
-        include: { exam: { include: { subject: true, classroom: true } }, student: { include: { user: { select: { name: true } }, classroom: true } } },
+        include: { exam: { include: { subject: true, classroom: true } }, student: { select: reportStudent } },
         orderBy: { updatedAt: "desc" },
       });
       return jsonOk({ student, grades });
@@ -148,7 +157,7 @@ export async function GET(request: NextRequest) {
         prisma.classroom.findUnique({ where: { id: classroomIdParam }, select: { id: true, name: true } }),
         prisma.studentProfile.findMany({
           where: { classroomId: classroomIdParam, enrollmentStatus: "ACTIVE" },
-          include: { user: { select: { name: true } }, classroom: true },
+          select: reportStudent,
           orderBy: [{ rollNumber: "asc" }, { admissionNo: "asc" }],
         }),
         prisma.exam.findMany({

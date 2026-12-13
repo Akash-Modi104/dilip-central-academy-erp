@@ -9,6 +9,8 @@ import { enrichStudentsFeeStatus } from "@/lib/fee-baseline";
 export async function GET(request: NextRequest) {
   const { session, errorResponse } = await requireSession(["PRINCIPAL", "ADMIN", "ACCOUNTANT", "TEACHER", "LIBRARIAN"]);
   if (errorResponse) return errorResponse;
+  if (!["students", "fees", "transport", "documents", "attendance", "library", "exams", "certificates", "front-office"].some(
+    key => canOpen(session, key as import("@/lib/access").ModuleKey))) return jsonError("Student search unavailable.", 403);
   const scope = session.role === "TEACHER" ? { classroom: teacherClassroomFilter(session.teacherProfileId) } : {};
   const finance = canOpen(session, "fees");
   function directory(row: { id: string; admissionNo: string; rollNumber: string | null; user: { name: string }; classroom: { id: string; name: string } | null; enrollmentStatus: string }) {
@@ -52,7 +54,7 @@ export async function GET(request: NextRequest) {
           { rollNumber: { contains: q.toUpperCase() } },
           { fatherName: { contains: q } },
           { classroom: { name: { contains: q } } },
-          ...(digits.length >= 5 ? [{ guardianPhone: { contains: digits.slice(-5) } }] : []),
+          ...(session.role !== "LIBRARIAN" && digits.length >= 5 ? [{ guardianPhone: { contains: digits.slice(-5) } }] : []),
         ],
       },
       select,

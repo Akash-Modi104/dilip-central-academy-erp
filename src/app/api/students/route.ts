@@ -1,3 +1,4 @@
+import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { busCapacityError, classCapacityError } from "@/lib/capacity";
@@ -69,9 +70,9 @@ export async function GET(request: NextRequest) {
     if (search) {
       where.OR = [
         { admissionNo: { contains: search } },
-        { udisePen: { contains: search } },
+        ...(session.role === "TEACHER" ? [] : [{ udisePen: { contains: search } }]),
         { user: { name: { contains: search } } },
-        { user: { email: { contains: search } } },
+        ...(session.role === "TEACHER" ? [] : [{ user: { email: { contains: search } } }]),
         { fatherName: { contains: search } },
         { rollNumber: { contains: search } },
         { classroom: { name: { contains: search } } },
@@ -95,8 +96,8 @@ export async function GET(request: NextRequest) {
         },
         orderBy: { admissionNo: "asc" },
       }),
-      prisma.classroom.findMany({ orderBy: { name: "asc" } }).then(sortByClassName),
-      prisma.transportRoute.findMany({ orderBy: { routeCode: "asc" } }),
+      prisma.classroom.findMany({ where: session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : {}, orderBy: { name: "asc" } }).then(sortByClassName),
+      session.role === "TEACHER" ? [] : prisma.transportRoute.findMany({ orderBy: { routeCode: "asc" } }),
     ]);
 
     if (format === "csv") {
@@ -161,7 +162,13 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return jsonOk({ students, classrooms, routes, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) });
+    const visible = session.role === "TEACHER" ? students.map(s => ({
+      id: s.id, admissionNo: s.admissionNo, rollNumber: s.rollNumber, enrollmentStatus: s.enrollmentStatus,
+      user: { name: s.user.name }, classroomId: s.classroomId, classroom: s.classroom,
+      guardianPhone: s.guardianPhone, emergencyContact: s.emergencyContact,
+      fatherName: s.fatherName, motherName: s.motherName, houseName: s.houseName, photoDataUrl: s.photoDataUrl,
+    })) : students;
+    return jsonOk({ students: visible, classrooms, routes, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)) });
   } catch (err) {
     console.error("GET /api/students error:", err);
     return jsonError("Failed to fetch students.", 500);

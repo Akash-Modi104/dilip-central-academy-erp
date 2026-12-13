@@ -76,8 +76,71 @@ try {
   await request("admin", "/api/audit", review, 409);
   await request("admin", "/api/audit", { ...review, previousReview: saved.reviewedAt, status: "DISMISSED_OK" });
   assert.equal((await request("accountant", "/api/audit")).feeRiskMetrics, null);
+  const directory = await request("teacher", "/api/students");
+  assert.ok(directory.students.length);
+  for (const student of directory.students) {
+    for (const field of ["aadhaarMasked", "familyGroupId", "advanceCredit", "siblingDiscount", "medicalNotes", "transportRoute"])
+      assert.ok(!(field in student), field);
+  }
+  assert.equal((await request("teacher", "/api/dashboard")).schoolConfig.accountantSignature, undefined);
+  const libraryView = await request("librarian", "/api/profiles?type=STUDENT&id=" + entry.studentId);
+  for (const field of ["guardianPhone", "address", "dateOfBirth", "familyGroupId", "parentAccount", "medicalNotes"])
+    assert.equal(libraryView.profile[field], null, field);
+  const own = { action: "promotion_roster", fromClassroomId: hw.classroomId };
+  const teacherRoster = await request("teacher", "/api/settings", own);
+  assert.ok(teacherRoster.roster.length >= 5);
+  const otherClass = await db.classroom.findFirstOrThrow({ where: { classTeacherId: { not: teacher.teacherProfileId } } });
+  await request("teacher", "/api/settings", { ...own, fromClassroomId: otherClass.id }, 403);
+  await request("admin", "/api/settings", { ...settings, blocked: ["promotion"] });
+  await request("teacher", "/api/settings", own, 403);
+  await request("admin", "/api/settings", { ...settings, previous: "promotion", blocked: [] });
+  const next = await db.classroom.create({ data: { name: "Class XI - A", gradeLevel: "Class XI", section: "A", capacity: 30 } });
+  const pupil = teacherRoster.roster.at(-1).id;
+  const routine = { action: "promote_class", fromClassroomId: hw.classroomId, toClassroomId: next.id,
+    expectedSession: teacherRoster.session, studentIds: [pupil] };
+  await request("teacher", "/api/settings", { ...routine, allowMerge: true }, 403);
+  await request("teacher", "/api/settings", { ...routine, markGraduated: true }, 403);
+  await request("teacher", "/api/settings", { ...routine, toClassroomId: otherClass.id }, 403);
+  const monthly = await db.feeStructure.findMany({ where: { gradeLevel: "Class X", frequency: "MONTHLY" } });
+  assert.ok(monthly.length);
+  await db.feeStructure.createMany({ data: monthly.map(({ id, ...row }) => ({ ...row, gradeLevel: "Class XI", amount: row.amount + 500 })) });
+  await request("teacher", "/api/settings", routine, 409);
+  assert.equal((await db.studentProfile.findUniqueOrThrow({ where: { id: pupil } })).classroomId, hw.classroomId);
+  await db.feeStructure.deleteMany({ where: { gradeLevel: "Class XI" } });
+  await db.feeStructure.createMany({ data: monthly.map(({ id, ...row }) => ({ ...row, gradeLevel: "Class XI" })) });
+  const records = () => Promise.all([
+    db.invoice.findMany({ where: { studentId: pupil }, include: { payments: true } }),
+    db.attendance.findMany({ where: { studentId: pupil } }),
+  ]);
+  const before = await records();
+  assert.equal((await request("teacher", "/api/settings", routine)).count, 1);
+  assert.deepEqual(await records(), before);
+  await request("teacher", "/api/profiles?type=STUDENT&id=" + pupil, undefined, 403);
+  await request("teacher", "/api/settings", { ...routine, studentIds: [teacherRoster.roster.at(-2).id] });
   const move = { action: "promote_class", fromClassroomId: hw.classroomId, markGraduated: true };
-  await request("principal", "/api/settings", move);
+  const preview = { ...move, action: "promotion_roster" };
+  await request("teacher", "/api/settings", preview, 403);
+  const list = await request("principal", "/api/settings", preview);
+  assert.ok(list.roster.length > 1);
+  const selected = { ...move, expectedSession: list.session, studentIds: [entry.studentId] };
+  await request("principal", "/api/settings", { ...selected, studentIds: [] }, 400);
+  await request("principal", "/api/settings", { ...selected, studentIds: [entry.studentId, entry.studentId] }, 400);
+  await request("principal", "/api/settings", { ...selected, expectedSession: "old" }, 409);
+  await request("principal", "/api/settings", { ...selected, studentIds: [entry.studentId, "missing"] }, 409);
+  assert.equal((await request("principal", "/api/settings", selected)).count, 1);
+  await request("principal", "/api/settings", selected, 409);
+  assert.equal((await request("admin", "/api/settings", preview)).roster.length, list.roster.length - 1);
   assert.equal(await db.classMovement.count({ where: { studentId: entry.studentId, toClass: null } }), 1);
+  const dest = await db.classroom.create({ data: { name: "Class XI - Test", gradeLevel: "Class XI", section: "Test", capacity: 2 } });
+  const remaining = list.roster.filter(row => row.id !== entry.studentId);
+  const promote = { ...selected, markGraduated: false, toClassroomId: dest.id, studentIds: [remaining[0].id] };
+  assert.equal((await request("admin", "/api/settings", promote)).count, 1);
+  const second = { ...promote, studentIds: [remaining[1].id] };
+  await request("principal", "/api/settings", second, 409);
+  await db.classroom.update({ where: { id: dest.id }, data: { capacity: 1 } });
+  await request("principal", "/api/settings", { ...second, allowMerge: true }, 409);
+  await db.classroom.update({ where: { id: dest.id }, data: { capacity: 2 } });
+  await request("principal", "/api/settings", { ...second, allowMerge: true });
+  assert.equal(await db.studentProfile.count({ where: { classroomId: dest.id } }), 2);
   console.log(checks, "workflow requests passed, including register, access, cash reconciliation, reviews and class history");
 } finally { await db.$disconnect(); }

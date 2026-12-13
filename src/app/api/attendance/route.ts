@@ -143,11 +143,16 @@ export async function POST(request: NextRequest) {
     const holiday = await prisma.holiday.findUnique({ where: { date } });
     if (holiday && holiday.type !== "SCHOOL_EVENT") return jsonError(`${date} is a holiday (${holiday.title}).`, 400);
 
-    await prisma.$transaction(
-      entries.map(
+    const saved = await prisma.$transaction(async tx => {
+      const pupilIds = entries.map(e => String(e.studentId));
+      if (await tx.studentProfile.count({ where: { id: { in: pupilIds }, classroomId, enrollmentStatus: "ACTIVE" } }) !== pupilIds.length)
+        return false;
+      if (await tx.attendance.findFirst({ where: { studentId: { in: pupilIds }, date, classroomId: { not: classroomId } }, select: { id: true } }))
+        return false;
+      await Promise.all(entries.map(
         (entry: { studentId: string; status: string; remarks?: string }) => {
           const isAbsent = entry.status === "ABSENT";
-          return prisma.attendance.upsert({
+          return tx.attendance.upsert({
             where: {
               studentId_date: {
                 studentId: entry.studentId,
@@ -172,8 +177,10 @@ export async function POST(request: NextRequest) {
             },
           });
         }
-      )
-    );
+      ));
+      return true;
+    });
+    if (!saved) return jsonError("Register changed or attendance belongs to another class. Reload before saving.", 409);
 
     const absentCount = entries.filter(
       (e: { status: string }) => e.status === "ABSENT"

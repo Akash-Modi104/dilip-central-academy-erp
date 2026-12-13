@@ -1,3 +1,4 @@
+import { canOpen } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { paperRecordedTotal } from "@/lib/fee-card";
 import { jsonError, jsonOk, requireSession } from "@/lib/api-utils";
@@ -20,7 +21,7 @@ export async function GET() {
       "FRIDAY",
       "SATURDAY",
     ];
-    const todayDay = dayNames[new Date().getDay()];
+    const todayDay = dayNames[new Date(today).getUTCDay()];
 
     const audienceFilter =
       session.role === "ADMIN" || session.role === "PRINCIPAL"
@@ -42,6 +43,9 @@ export async function GET() {
       }),
     ]);
 
+    const identity = schoolConfig && { schoolName: schoolConfig.schoolName, academicSession: schoolConfig.academicSession, udiseCode: schoolConfig.udiseCode };
+    if (!canOpen(session, "announcements")) announcements.length = 0;
+    if (!canOpen(session, "front-office")) upcomingHolidays.length = 0;
     if (session.role === "ADMIN") {
       const todayStart = new Date(`${today}T00:00:00.000+05:30`);
       const [
@@ -295,13 +299,17 @@ export async function GET() {
           overdueBooks,
           certificatesCount,
         },
-        upcomingExams,
+        upcomingExams: canOpen(session, "exams") ? upcomingExams : [],
         upcomingHolidays,
         announcements,
-        classrooms,
+        classrooms: canOpen(session, "academics") ? classrooms : [],
       });
     }
 
+    if ((session.role === "ACCOUNTANT" && !canOpen(session, "fees")) ||
+        (session.role === "LIBRARIAN" && !canOpen(session, "library"))) {
+      return jsonOk({ role: session.role, schoolConfig: identity, stats: {}, upcomingHolidays, announcements });
+    }
     if (session.role === "ACCOUNTANT") {
       const todayStart = new Date(`${today}T00:00:00.000+05:30`);
       const [
@@ -361,7 +369,7 @@ export async function GET() {
 
       return jsonOk({
         role: "ACCOUNTANT",
-        schoolConfig,
+        schoolConfig: identity,
         stats: {
           todayCollected,
           todayTxCount: todayPayments.length,
@@ -383,7 +391,7 @@ export async function GET() {
           todayReversedCount,
           todayReversedAmount,
           pendingFeeApprovals,
-          pendingPayrolls,
+          pendingPayrolls: canOpen(session, "hr") ? pendingPayrolls : undefined,
           concessionLimit: schoolConfig?.concessionApprovalLimit ?? 500,
           expenseLimit: schoolConfig?.accountantExpenseLimit ?? 5000,
         },
@@ -408,7 +416,7 @@ export async function GET() {
       const utilizationPct = totalCopies > 0 ? Math.round(((totalCopies - availableCopies) / totalCopies) * 100) : 0;
       return jsonOk({
         role: "LIBRARIAN",
-        schoolConfig,
+        schoolConfig: identity,
         stats: {
           uniqueTitles: books.length,
           totalCopies,
@@ -456,18 +464,21 @@ export async function GET() {
         prisma.homework.count({ where: { teacherId: teacherId ?? "" } }),
       ]);
 
+      if (!canOpen(session, "academics")) { assignedClasses.length = 0; slots.length = 0; }
+      if (!canOpen(session, "exams")) exams.length = 0;
+      if (!canOpen(session, "hr")) myLeaves.length = 0;
       const uniqueClassMap = new Map(assignedClasses.map((c) => [c.classroomId, c.classroom._count.students]));
       const studentsCount = [...uniqueClassMap.values()].reduce((s, n) => s + n, 0);
 
       return jsonOk({
         role: "TEACHER",
-        schoolConfig,
+        schoolConfig: identity,
         stats: {
           assignedClassesCount: uniqueClassMap.size,
           subjectsCount: assignedClasses.length,
           todayClassesCount: slots.length,
           pendingLeavesCount: myLeaves.filter((l) => l.status === "PENDING").length,
-          homeworksCount: homeworks,
+          homeworksCount: canOpen(session, "homework") ? homeworks : 0,
           studentsCount,
           examsCount: exams.length,
         },
@@ -555,7 +566,7 @@ export async function GET() {
 
       return jsonOk({
         role: "STUDENT",
-        schoolConfig,
+        schoolConfig: identity,
         student,
         stats: {
           attendanceRate,

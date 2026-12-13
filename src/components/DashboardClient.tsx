@@ -21,6 +21,7 @@ import { Badge, statusVariant } from "./Badge";
 import { KpiBreakdown, type KpiDataRow } from "./KpiBreakdown";
 import { Pagination, paginateSlice } from "./Pagination";
 import { displayFirstName, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { canOpen, type ModuleKey } from "@/lib/access";
 import type { SessionUser } from "@/lib/auth";
 
 interface DashboardData {
@@ -216,7 +217,8 @@ export function DashboardClient({ user }: { user: SessionUser }) {
       ctaLabel: "Open Library",
     },
   };
-  const hero = heroMeta[data?.role || user.role] || {
+  const primary = heroMeta[data?.role || user.role];
+  const hero = primary && canOpen(user, primary.ctaHref.slice(1).split("?")[0] as ModuleKey) ? primary : {
     tag: "Campus Overview",
     headline: "Attendance, academic progress, notices and fee updates.",
     img: "/images/academic-hall.png",
@@ -498,7 +500,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
           )}
 
           {/* ACCOUNTANT — 6 Strictly Daily Money KPI cards */}
-          {data.role === "ACCOUNTANT" && (
+          {data.role === "ACCOUNTANT" && canOpen(user, "fees") && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <StatCard
                 label="Today Total Collection"
@@ -595,7 +597,7 @@ export function DashboardClient({ user }: { user: SessionUser }) {
           )}
 
           {/* LIBRARIAN */}
-          {data.role === "LIBRARIAN" && (
+          {data.role === "LIBRARIAN" && canOpen(user, "library") && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <StatCard
                 label="Book Titles"

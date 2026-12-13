@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Mail,
 } from "lucide-react";
+import { PromotionReview } from "./PromotionReview";
 import { AppShell } from "./AppShell";
 import { FeeRulesCard } from "./FeeRulesCard";
 import { Badge } from "./Badge";
@@ -22,7 +23,7 @@ import { SearchableSelect } from "./SearchableSelect";
 import { SignaturePad } from "./SignaturePad";
 import { formatDateTime } from "@/lib/format";
 import { clearSignatureCache } from "@/lib/download";
-import { configurable, modules } from "@/lib/access";
+import { canOpen, configurable, modules } from "@/lib/access";
 import type { SessionUser, UserRole } from "@/lib/auth";
 import { gradeRank } from "@/lib/validation";
 
@@ -137,6 +138,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
   const [staffSearch, setStaffSearch] = useState("");
   const [backupSearch, setBackupSearch] = useState("");
   const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "" });
+  const [promotions, setPromotions] = useState<Array<{ id: string; name: string; targets: { id: string; name: string }[] }>>([]);
   const [promo, setPromo] = useState({
     fromClassroomId: "",
     toClassroomId: "",
@@ -160,6 +162,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     if (data.schoolConfig) setConfig(data.schoolConfig);
     setUsers(data.users || []);
     setClassrooms(data.classrooms || []);
+    setPromotions(data.promotions || []);
     if (data.classrooms?.[0]) {
       setPromo((p) => ({
         ...p,
@@ -253,12 +256,6 @@ export function SettingsClient({ user }: { user: SessionUser }) {
   }
 
   async function postAction(payload: Record<string, unknown>, msg: string) {
-    if (payload.action === "promote_class") {
-      const room = classrooms.find(c => c.id === promo.fromClassroomId);
-      const destination = promo.markGraduated ? "Alumni" : classrooms.find(c => c.id === promo.toClassroomId)?.name;
-      if (!room || !destination) return setToast("Choose a class and destination.");
-      if (!window.confirm(`Move all active students from ${room.name} to ${destination}? Check the session and class register first.`)) return;
-    }
     const res = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -407,6 +404,16 @@ export function SettingsClient({ user }: { user: SessionUser }) {
           </form>
         </div>
 
+        {user.role === "TEACHER" && promotions.map(room => (
+          <section key={room.id} className="rounded-xl border bg-white p-5 shadow-xs">
+            <h2 className="text-sm font-bold">Year-end promotion · {room.name}</h2>
+            {room.targets.length === 1 ? <>
+              <p className="my-2 text-xs">Next class · {room.targets[0].name}. Confirm final results before moving pupils. The office handles exceptions and graduation.</p>
+              <PromotionReview teacher move={{ fromClassroomId: room.id, toClassroomId: room.targets[0].id, markGraduated: false }}
+                source={room.name} target={room.targets[0].name} reload={load} />
+            </> : <p className="text-xs">Ask the principal or owner to choose the next class or graduate pupils.</p>}
+          </section>
+        ))}
         {/* Principal: School Summary (Read-Only) + Academic Class Promotion */}
         {user.role === "PRINCIPAL" && (
           <>
@@ -440,11 +447,12 @@ export function SettingsClient({ user }: { user: SessionUser }) {
               </p>
             </div>
 
+            {canOpen(user, "students") && (
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
               <div className="mb-3 flex items-center gap-2">
                 <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Year-End Bulk Class Promotion (Principal Authority)
+                  Year-End Class Promotion (Principal Authority)
                 </h2>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -452,7 +460,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   value={promo.fromClassroomId}
                   onChange={(val) => {
                     const next = suggestNextClass(classrooms, val);
-                    setPromo({ ...promo, fromClassroomId: val, toClassroomId: next, markGraduated: next ? promo.markGraduated : true });
+                    setPromo({ ...promo, fromClassroomId: val, toClassroomId: next, markGraduated: false });
                   }}
                   placeholder="Promote From Class..."
                   searchPlaceholder="Search source class..."
@@ -491,20 +499,12 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   />
                   Mark as Graduated / Alumni
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void postAction(
-                      { action: "promote_class", ...promo },
-                      "Class promotion completed."
-                    )
-                  }
-                  className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white"
-                >
-                  Promote Students
-                </button>
               </div>
+              <PromotionReview key={JSON.stringify(promo)} move={promo} reload={load}
+                source={classrooms.find(c => c.id === promo.fromClassroomId)?.name}
+                target={classrooms.find(c => c.id === promo.toClassroomId)?.name} />
             </div>
+            )}
           </>
         )}
 
@@ -747,7 +747,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
               <div className="mb-3 flex items-center gap-2">
                 <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Year-End Bulk Class Promotion
+                  Year-End Class Promotion
                 </h2>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -755,7 +755,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   value={promo.fromClassroomId}
                   onChange={(val) => {
                     const next = suggestNextClass(classrooms, val);
-                    setPromo({ ...promo, fromClassroomId: val, toClassroomId: next, markGraduated: next ? promo.markGraduated : true });
+                    setPromo({ ...promo, fromClassroomId: val, toClassroomId: next, markGraduated: false });
                   }}
                   placeholder="Promote From Class..."
                   searchPlaceholder="Search source class..."
@@ -794,19 +794,10 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                   />
                   Mark as Graduated / Alumni
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void postAction(
-                      { action: "promote_class", ...promo },
-                      "Class promotion completed."
-                    )
-                  }
-                  className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white"
-                >
-                  Promote Students
-                </button>
               </div>
+              <PromotionReview key={JSON.stringify(promo)} move={promo} reload={load}
+                source={classrooms.find(c => c.id === promo.fromClassroomId)?.name}
+                target={classrooms.find(c => c.id === promo.toClassroomId)?.name} />
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="mb-3 flex items-center gap-2">

@@ -1,4 +1,7 @@
-import { configurable } from "@/lib/access";
+import { teacherCanPromote, routineDestination, monthlyTerms } from "@/lib/promotion";
+import { buildMonthlyCharge } from "@/lib/fee-jobs";
+import { todayISO } from "@/lib/format";
+import { canOpen, configurable } from "@/lib/access";
 import type { UserRole } from "@/lib/auth";
 import fs from "node:fs";
 import path from "node:path";
@@ -61,13 +64,20 @@ export async function GET() {
               principalSignature: schoolConfig.principalSignature,
             }
         : null;
-      return jsonOk({ schoolConfig: scopedConfig, users: [], auditLogs: [], classrooms: [] });
+      const rooms = teacherCanPromote(session) ? await prisma.classroom.findMany({
+        select: { id: true, name: true, gradeLevel: true, section: true, classTeacherId: true },
+      }) : [];
+      const promotions = rooms.filter(room => room.classTeacherId === session.teacherProfileId).map(room => ({
+        id: room.id, name: room.name,
+        targets: rooms.filter(to => routineDestination(room, to)).map(({ id, name }) => ({ id, name })),
+      }));
+      return jsonOk({ schoolConfig: scopedConfig, users: [], auditLogs: [], classrooms: [], promotions });
     }
 
     if (session.role === "PRINCIPAL") {
       const classrooms = await prisma.classroom
         .findMany({
-          include: { _count: { select: { students: true } } },
+          include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
           orderBy: { name: "asc" },
         })
         .then(sortByClassName);
@@ -108,7 +118,7 @@ export async function GET() {
         orderBy: [{ role: "asc" }, { name: "asc" }],
       }),
       prisma.classroom.findMany({
-        include: { _count: { select: { students: true } } },
+        include: { _count: { select: { students: { where: { enrollmentStatus: "ACTIVE" } } } } },
         orderBy: { name: "asc" },
       }).then(sortByClassName),
     ]);
@@ -223,14 +233,36 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
+    const teacher = session.role === "TEACHER";
+    const promotion = action === "promote_class" || action === "promotion_roster";
+    if (session.role !== "ADMIN" && session.role !== "PRINCIPAL" && !(promotion && teacherCanPromote(session))) {
       return jsonError("Only System Admin or Principal can modify these settings.", 403);
     }
 
-    if (action === "promote_class") {
-      if (session.role !== "ADMIN" && session.role !== "PRINCIPAL") {
-        return jsonError("Only Owner / Admin or Principal can promote or graduate classrooms.", 403);
+    if (action === "promote_class" || action === "promotion_roster") {
+      if (!canOpen(session, "students")) return jsonError("Student register access required.", 403);
+      const teacherScope = teacher ? { classroom: { classTeacherId: session.teacherProfileId ?? "" } } : {};
+      if (teacher && (body.markGraduated || body.allowMerge || !body.fromClassroomId))
+        return jsonError("Only leadership can graduate or merge classes.", 403);
+      if (teacher && !await prisma.classroom.findFirst({
+        where: { id: String(body.fromClassroomId), classTeacherId: session.teacherProfileId ?? "" }, select: { id: true },
+      })) return jsonError("Only your own homeroom can be promoted.", 403);
+      if (action === "promotion_roster") {
+        const [roster, config] = await prisma.$transaction([
+          prisma.studentProfile.findMany({
+            where: { ...teacherScope, classroomId: String(body.fromClassroomId || ""), enrollmentStatus: "ACTIVE" },
+            select: { id: true, admissionNo: true, rollNumber: true, user: { select: { name: true } } },
+            orderBy: { admissionNo: "asc" },
+          }),
+          prisma.schoolConfig.findUnique({ where: { id: "default" }, select: { academicSession: true } }),
+        ]);
+        return jsonOk({ roster, session: config?.academicSession ?? "Unknown" });
       }
+      const ids: unknown = body.studentIds;
+      if (teacher && !Array.isArray(ids)) return jsonError("Select pupils explicitly.", 400);
+      if (ids !== undefined && (!Array.isArray(ids) || !ids.length ||
+          ids.some(id => typeof id !== "string" || !id.trim()) || new Set(ids).size !== ids.length))
+        return jsonError("Select one or more distinct students.", 400);
       const fromClassroomId = String(body.fromClassroomId || "");
       const toClassroomId = String(body.toClassroomId || "");
       const markGraduated = body.markGraduated === true;
@@ -238,6 +270,8 @@ export async function POST(request: NextRequest) {
         return jsonError("Source classroom and target destination are required.", 400);
       }
 
+      const selection = { ...teacherScope, classroomId: fromClassroomId, enrollmentStatus: "ACTIVE",
+        ...(Array.isArray(ids) ? { id: { in: ids as string[] } } : {}) };
       const result = await prisma.$transaction(async tx => {
         if (!markGraduated) {
           if (fromClassroomId === toClassroomId) {
@@ -246,17 +280,28 @@ export async function POST(request: NextRequest) {
           const [fromRoom, toRoom, movingCount, alreadyInTarget] = await Promise.all([
             tx.classroom.findUnique({ where: { id: fromClassroomId } }),
             tx.classroom.findUnique({ where: { id: toClassroomId } }),
-            tx.studentProfile.count({ where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" } }),
+            tx.studentProfile.count({ where: selection }),
             tx.studentProfile.count({ where: { classroomId: toClassroomId, enrollmentStatus: "ACTIVE" } }),
           ]);
+          if (teacher && (!fromRoom || !toRoom || fromRoom.classTeacherId !== session.teacherProfileId ||
+              !routineDestination(fromRoom, toRoom))) return jsonError("Only the next grade in the same section is available.", 403);
           if (!fromRoom || !toRoom) return jsonError("Classroom not found.", 404);
-          if (gradeRank(toRoom.name) <= gradeRank(fromRoom.name) && !body.allowSameOrLowerGrade) {
+          if (gradeRank(toRoom.name) <= gradeRank(fromRoom.name)) {
             return jsonError(
               `${toRoom.name} is not a higher class than ${fromRoom.name}. Promotion must go to the next grade.`,
               400
             );
           }
-          if (alreadyInTarget > 0 && !body.allowMerge) {
+          if (teacher && alreadyInTarget > 0) {
+            const outsiders = await tx.studentProfile.count({ where: {
+              classroomId: toClassroomId, enrollmentStatus: "ACTIVE",
+              movements: { none: { session: String(body.expectedSession || ""), fromClass: fromRoom.name, toClass: toRoom.name } },
+            } });
+            if (outsiders) return jsonError("Destination needs an office review. Ask the owner or principal.", 409);
+          }
+          if (teacher && movingCount + alreadyInTarget > toRoom.capacity)
+            return jsonError("Insufficient seats. Ask the owner or principal.", 409);
+          if (!teacher && alreadyInTarget > 0 && body.allowMerge !== true) {
             return jsonError(
               `${toRoom.name} still has ${alreadyInTarget} active students. Promote or graduate that class first (start from the highest class), then promote ${fromRoom.name}.`,
               409
@@ -274,15 +319,37 @@ export async function POST(request: NextRequest) {
           tx.classroom.findUnique({ where: { id: fromClassroomId } }),
           markGraduated ? null : tx.classroom.findUnique({ where: { id: toClassroomId } }),
           tx.schoolConfig.findUnique({ where: { id: "default" } }),
-          tx.studentProfile.findMany({ where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" }, select: { id: true } }),
+          tx.studentProfile.findMany({ where: selection, select: { id: true } }),
         ]);
         if (!source) return jsonError("Classroom not found.", 404);
+        if (Array.isArray(ids) && (roster.length !== ids.length || body.expectedSession !== (config?.academicSession ?? "Unknown")))
+          return jsonError("Roster or academic session changed. Reload before continuing.", 409);
+        if (teacher && target) {
+          if (!config || !config.academicSession) return jsonError("Check the session with the office.", 409);
+          const alreadyMoved = await tx.classMovement.count({
+            where: { studentId: { in: roster.map(row => row.id) }, session: config.academicSession },
+          });
+          if (alreadyMoved) return jsonError("A pupil already moved this session. Ask the owner or principal.", 409);
+          // Compare the same grade rules as the counter. Never return billing data to teachers.
+          const structures = await tx.feeStructure.findMany({ where: { frequency: "MONTHLY" } });
+          const pupils = await tx.studentProfile.findMany({ where: selection, select: {
+            studentType: true, rteQuota: true, siblingDiscount: true,
+            transportRoute: { select: { routeCode: true, monthlyFee: true } },
+          } });
+          const month = todayISO().slice(0, 7);
+          for (const pupil of pupils) {
+            const before = buildMonthlyCharge({ ...pupil, classroom: source }, structures, month);
+            const after = buildMonthlyCharge({ ...pupil, classroom: target }, structures, month);
+            if (!before || !after || monthlyTerms(before) !== monthlyTerms(after))
+              return jsonError("This move needs office review. Ask the principal or owner.", 409);
+          }
+        }
         if (roster.length) await tx.classMovement.createMany({ data: roster.map(student => ({
           studentId: student.id, actorId: session.id, session: config?.academicSession ?? "Unknown",
           fromClass: source.name, toClass: target?.name ?? null,
         })) });
         return tx.studentProfile.updateMany({
-          where: { classroomId: fromClassroomId, enrollmentStatus: "ACTIVE" },
+          where: selection,
           data: markGraduated
             ? { enrollmentStatus: "GRADUATED", classroomId: null }
             : { classroomId: toClassroomId },

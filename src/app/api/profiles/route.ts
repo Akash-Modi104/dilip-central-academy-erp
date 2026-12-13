@@ -1,3 +1,5 @@
+import { canOpen } from "@/lib/access";
+import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { jsonError, jsonOk, forModule } from "@/lib/api-utils";
@@ -43,18 +45,10 @@ function mapProfileDoc(d: {
 
 async function getTeacherAllowedClassIds(teacherProfileId: string | null): Promise<string[]> {
   if (!teacherProfileId) return [];
-  const [homerooms, subjects, slots] = await Promise.all([
-    prisma.classroom.findMany({ where: { classTeacherId: teacherProfileId }, select: { id: true } }),
-    prisma.classSubject.findMany({ where: { teacherId: teacherProfileId }, select: { classroomId: true } }),
-    prisma.timetableSlot.findMany({ where: { teacherId: teacherProfileId }, select: { classroomId: true } }),
-  ]);
-  return Array.from(
-    new Set([
-      ...homerooms.map((c) => c.id),
-      ...subjects.map((s) => s.classroomId),
-      ...slots.map((t) => t.classroomId),
-    ])
-  );
+  const rooms = await prisma.classroom.findMany({
+    where: teacherClassroomFilter(teacherProfileId), select: { id: true },
+  });
+  return rooms.map(room => room.id);
 }
 
 export async function GET(request: NextRequest) {
@@ -68,9 +62,15 @@ export async function GET(request: NextRequest) {
     const q = (sp.get("q") || "").trim();
     const role = session.role;
 
-    const canSeeStudentMoney = role === "ADMIN" || role === "ACCOUNTANT";
+    const leadership = role === "ADMIN" || role === "PRINCIPAL";
+    const canSeeStudentMoney = canOpen(session, "fees") && (role === "ADMIN" || role === "ACCOUNTANT");
+    const office = leadership || canSeeStudentMoney;
+    const studentAccess = role === "LIBRARIAN" ? canOpen(session, "library") :
+      role === "ACCOUNTANT" ? (canOpen(session, "fees") || canOpen(session, "transport")) :
+      role === "STUDENT" || canOpen(session, "students");
+    const canContact = office || role === "TEACHER";
     const canSeeStudentAcademics = role !== "LIBRARIAN" && role !== "ACCOUNTANT";
-    const canSeeAttendanceDetail = role !== "LIBRARIAN";
+    const canSeeAttendanceDetail = canOpen(session, "attendance");
     const canSeeStudentSensitiveIds = role === "ADMIN" || role === "PRINCIPAL";
     const isSelfTeacher = (userId: string) => role === "TEACHER" && userId === session.id;
 
@@ -79,7 +79,7 @@ export async function GET(request: NextRequest) {
     // -----------------------------------------------------------------
     if (type && id) {
       if (type === "STUDENT") {
-        // Strict row-level access checks
+        if (!studentAccess) return jsonError("Student profile access is restricted.", 403);
         if (role === "STUDENT" && id !== session.studentProfileId) {
           return jsonError("Students can only view their own 360° profile.", 403);
         }
@@ -122,7 +122,7 @@ export async function GET(request: NextRequest) {
         const isOwnOrChildFinancial = (role === "STUDENT" && stu.id === session.studentProfileId) || (role === "PARENT" && session.childIds.includes(stu.id));
         const includeMoney = canSeeStudentMoney || isOwnOrChildFinancial;
         const docCtx = await loadDocumentContext(session);
-        const canSeeStudentDocs = canAccessDocumentVault(role);
+        const canSeeStudentDocs = canOpen(session, "documents") && canAccessDocumentVault(role);
 
         const [
           attendances,
@@ -144,7 +144,7 @@ export async function GET(request: NextRequest) {
                 take: 30,
               })
             : Promise.resolve([]),
-          canSeeStudentAcademics
+          canOpen(session, "exams")
             ? prisma.grade.findMany({
                 where: { studentId: stu.id },
                 include: {
@@ -158,7 +158,7 @@ export async function GET(request: NextRequest) {
                 orderBy: { updatedAt: "desc" },
               })
             : Promise.resolve([]),
-          canSeeStudentAcademics && stu.classroomId
+          canOpen(session, "homework") && stu.classroomId
             ? prisma.homework.findMany({
                 where: { classroomId: stu.classroomId },
                 include: {
@@ -169,7 +169,7 @@ export async function GET(request: NextRequest) {
                 take: 10,
               })
             : Promise.resolve([]),
-          role === "ADMIN" || role === "PRINCIPAL" || isOwnOrChildFinancial
+          canOpen(session, "certificates")
             ? prisma.certificate.findMany({
                 where: { studentId: stu.id },
                 orderBy: { issuedAt: "desc" },
@@ -181,7 +181,7 @@ export async function GET(request: NextRequest) {
             orderBy: { issuedDate: "desc" },
             take: 20,
           }),
-          role === "ADMIN" || role === "PRINCIPAL" || role === "TEACHER"
+          canOpen(session, "front-office") && canContact
             ? prisma.gatePass.findMany({
                 where: { studentId: stu.id },
                 orderBy: { createdAt: "desc" },
@@ -328,15 +328,15 @@ export async function GET(request: NextRequest) {
           profile: {
             id: stu.id,
             name: stu.user.name,
-            email: stu.user.email,
-            phone: stu.user.phone,
+            email: office ? stu.user.email : null,
+            phone: office ? stu.user.phone : null,
             isActive: stu.user.isActive,
             lastLoginAt: role === "ADMIN" ? stu.user.lastLoginAt : null,
             admissionNo: stu.admissionNo,
             movements: canSeeStudentAcademics ? stu.movements : [],
             rollNumber: stu.rollNumber,
             enrollmentStatus: stu.enrollmentStatus,
-            studentType: stu.studentType,
+            studentType: office ? stu.studentType : "STUDENT",
             classroom: stu.classroom
               ? {
                   id: stu.classroom.id,
@@ -347,39 +347,39 @@ export async function GET(request: NextRequest) {
                   classTeacherName: stu.classroom.classTeacher?.user.name || null,
                 }
               : null,
-            dateOfBirth: stu.dateOfBirth,
+            dateOfBirth: leadership ? stu.dateOfBirth : null,
             gender: stu.gender,
-            bloodGroup: stu.bloodGroup,
+            bloodGroup: leadership ? stu.bloodGroup : null,
             photoDataUrl: stu.photoDataUrl,
-            nationality: stu.nationality,
+            nationality: leadership ? stu.nationality : null,
             motherTongue: canSeeStudentSensitiveIds ? stu.motherTongue : null,
             birthPlace: canSeeStudentSensitiveIds ? stu.birthPlace : null,
-            previousSchool: stu.previousSchool,
+            previousSchool: leadership ? stu.previousSchool : null,
             houseName: stu.houseName,
             documentsChecked: canSeeStudentSensitiveIds ? stu.documentsChecked : null,
-            address: stu.address,
+            address: leadership ? stu.address : null,
             category: canSeeStudentSensitiveIds ? stu.category : null,
             religion: canSeeStudentSensitiveIds ? stu.religion : null,
-            rteQuota: stu.rteQuota,
+            rteQuota: office && stu.rteQuota,
             bplStatus: canSeeStudentSensitiveIds ? stu.bplStatus : false,
             udisePen: canSeeStudentSensitiveIds ? stu.udisePen : null,
             apaarId: canSeeStudentSensitiveIds ? stu.apaarId : null,
             aadhaarMasked: canSeeStudentSensitiveIds ? stu.aadhaarMasked : null,
             ekalyanId: canSeeStudentSensitiveIds ? stu.ekalyanId : null,
-            boardRegNo: stu.boardRegNo,
-            medicalNotes: role === "LIBRARIAN" ? null : stu.medicalNotes,
-            familyGroupId: stu.familyGroupId,
-            fatherName: stu.fatherName,
-            fatherPhone: role === "LIBRARIAN" ? null : stu.fatherPhone,
+            boardRegNo: leadership ? stu.boardRegNo : null,
+            medicalNotes: leadership ? stu.medicalNotes : null,
+            familyGroupId: office ? stu.familyGroupId : null,
+            fatherName: canContact ? stu.fatherName : null,
+            fatherPhone: canContact ? stu.fatherPhone : null,
             fatherOccupation: canSeeStudentSensitiveIds ? stu.fatherOccupation : null,
-            motherName: stu.motherName,
-            motherPhone: role === "LIBRARIAN" ? null : stu.motherPhone,
-            guardianName: stu.guardianName,
-            guardianPhone: role === "LIBRARIAN" ? stu.guardianPhone : null,
-            emergencyContact: role === "LIBRARIAN" ? null : stu.emergencyContact,
-            parentAccount: stu.parent ? stu.parent.user : null,
+            motherName: canContact ? stu.motherName : null,
+            motherPhone: canContact ? stu.motherPhone : null,
+            guardianName: canContact ? stu.guardianName : null,
+            guardianPhone: canContact ? stu.guardianPhone : null,
+            emergencyContact: canContact ? stu.emergencyContact : null,
+            parentAccount: leadership && stu.parent ? stu.parent.user : null,
             admissionDate: stu.admissionDate,
-            transport: stu.transportRoute
+            transport: canOpen(session, "transport") && stu.transportRoute
               ? {
                   routeCode: stu.transportRoute.routeCode,
                   routeName: stu.transportRoute.routeName,
@@ -434,7 +434,7 @@ export async function GET(request: NextRequest) {
               feeCleared: includeMoney ? c.feeCleared : null,
               overrideReason: role === "ADMIN" ? c.overrideReason : null,
             })),
-            libraryIssues: libraryIssues.map((li) => ({
+            libraryIssues: (canOpen(session, "library") ? libraryIssues : []).map((li) => ({
               id: li.id,
               title: li.book.title,
               accessionNo: li.book.accessionNo,
@@ -513,10 +513,10 @@ export async function GET(request: NextRequest) {
         });
         if (!t) return jsonError("Teacher profile not found.", 404);
 
-        const canSeeSalary = role === "ADMIN" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
-        const canSeeLeaves = role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
-        const canSeeContact = role !== "STUDENT" && role !== "PARENT";
-        const canSeeTeacherDocs = role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId);
+        const canSeeSalary = canOpen(session, "hr") && (role === "ADMIN" || role === "ACCOUNTANT" || isSelfTeacher(t.userId));
+        const canSeeLeaves = canOpen(session, "hr") && (leadership || role === "ACCOUNTANT" || isSelfTeacher(t.userId));
+        const canSeeContact = office || isSelfTeacher(t.userId);
+        const canSeeTeacherDocs = canOpen(session, "documents") && (leadership || role === "ACCOUNTANT" || isSelfTeacher(t.userId));
         const docCtx = await loadDocumentContext(session);
 
         const [leaves, payrolls, auditLogs, rawTeacherDocs] = await Promise.all([
@@ -563,7 +563,7 @@ export async function GET(request: NextRequest) {
             canSeeContact,
             canSeeAudit: role === "ADMIN",
             canSeeDocuments: canSeeTeacherDocs,
-            canUploadDocuments: role === "ADMIN" || role === "PRINCIPAL" || role === "ACCOUNTANT" || isSelfTeacher(t.userId),
+            canUploadDocuments: canSeeTeacherDocs,
           },
           profile: {
             id: t.id,
@@ -579,19 +579,19 @@ export async function GET(request: NextRequest) {
             qualification: t.qualification,
             joiningDate: t.joiningDate,
             status: t.status,
-            homeroomClasses: t.homeroomClasses.map((c) => ({
+            homeroomClasses: (leadership || isSelfTeacher(t.userId) ? t.homeroomClasses : []).map((c) => ({
               id: c.id,
               name: c.name,
               roomNumber: c.roomNumber,
               studentCount: c._count.students,
             })),
-            classSubjects: t.classSubjects.map((cs) => ({
+            classSubjects: (leadership || isSelfTeacher(t.userId) ? t.classSubjects : []).map((cs) => ({
               id: cs.id,
               classroomName: cs.classroom.name,
               subjectName: cs.subject.name,
               subjectCode: cs.subject.code,
             })),
-            timetableSlots: t.timetableSlots.map((sl) => ({
+            timetableSlots: (leadership || isSelfTeacher(t.userId) ? t.timetableSlots : []).map((sl) => ({
               id: sl.id,
               dayOfWeek: sl.dayOfWeek,
               startTime: sl.startTime,
@@ -600,7 +600,7 @@ export async function GET(request: NextRequest) {
               classroomName: sl.classroom.name,
               subjectName: sl.subject.name,
             })),
-            homeworks: t.homeworks.map((h) => ({
+            homeworks: (leadership || isSelfTeacher(t.userId) ? t.homeworks : []).map((h) => ({
               id: h.id,
               title: h.title,
               dueDate: h.dueDate,
@@ -844,7 +844,7 @@ export async function GET(request: NextRequest) {
       studentWhere = { classroomId: { in: allowedClasses.length ? allowedClasses : ["__none__"] } };
     }
 
-    const andStudent: Array<Record<string, unknown>> = [studentWhere];
+    const andStudent: Array<Record<string, unknown>> = [studentAccess ? studentWhere : { id: { in: [] } }];
     if (classroomFilter !== "ALL") andStudent.push({ classroomId: classroomFilter });
     if (statusFilter !== "ALL") andStudent.push({ enrollmentStatus: statusFilter });
     if (q) {
@@ -853,8 +853,7 @@ export async function GET(request: NextRequest) {
           { user: { name: { contains: q } } },
           { admissionNo: { contains: q.toUpperCase() } },
           { rollNumber: { contains: q.toUpperCase() } },
-          { fatherName: { contains: q } },
-          { guardianPhone: { contains: q } },
+          ...(canContact ? [{ fatherName: { contains: q } }, { guardianPhone: { contains: q } }] : []),
           { classroom: { name: { contains: q } } },
         ],
       });
@@ -892,7 +891,7 @@ export async function GET(request: NextRequest) {
           enrollmentStatus: true,
           studentType: true,
           fatherName: true,
-          guardianPhone: role !== "LIBRARIAN",
+          guardianPhone: canContact,
           rteQuota: true,
           user: { select: { name: true } },
           classroom: { select: { id: true, name: true } },
@@ -937,7 +936,7 @@ export async function GET(request: NextRequest) {
         },
         orderBy: { name: "asc" },
       }),
-      prisma.classroom.findMany({ select: { id: true, name: true } }),
+      prisma.classroom.findMany({ where: role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : {}, select: { id: true, name: true } }),
       prisma.schoolConfig.findUnique({
         where: { id: "default" },
         select: { schoolName: true, principalName: true, academicSession: true },
@@ -965,10 +964,10 @@ export async function GET(request: NextRequest) {
         className: s.classroom?.name || "Unassigned",
         classroomId: s.classroom?.id || null,
         enrollmentStatus: s.enrollmentStatus,
-        studentType: s.studentType,
-        fatherName: s.fatherName,
+        studentType: office ? s.studentType : "STUDENT",
+        fatherName: canContact ? s.fatherName : null,
         guardianPhone: "guardianPhone" in s ? s.guardianPhone : null,
-        rteQuota: s.rteQuota,
+        rteQuota: office && s.rteQuota,
       })),
       teachers: teachers.map((t) => ({
         id: t.id,
@@ -979,9 +978,9 @@ export async function GET(request: NextRequest) {
         designation: t.designation,
         qualification: t.qualification,
         status: t.status,
-        email: "email" in t.user ? t.user.email : null,
-        phone: "phone" in t.user ? t.user.phone : null,
-        homeroomClasses: t.homeroomClasses.map((c) => c.name),
+        email: (office || isSelfTeacher(t.userId)) && "email" in t.user ? t.user.email : null,
+        phone: (office || isSelfTeacher(t.userId)) && "phone" in t.user ? t.user.phone : null,
+        homeroomClasses: leadership || isSelfTeacher(t.userId) ? t.homeroomClasses.map((c) => c.name) : [],
         subjectAssignments: t._count.classSubjects,
       })),
       principals,
