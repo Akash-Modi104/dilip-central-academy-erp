@@ -194,11 +194,16 @@ function normalizeDateToken(tok: string): string {
   const iso = tok.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (iso) return tok;
   const dmy = tok.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
-  if (!dmy) return new Date().toISOString().slice(0, 10);
+  if (!dmy) return tok;
   const d = dmy[1].padStart(2, "0");
   const m = dmy[2].padStart(2, "0");
   const y = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
   return `${y}-${m}-${d}`;
+}
+
+function moneyToken(value: string | undefined) {
+  const cleaned = (value || "").trim().replace(/^(?:₹|rs\.?)\s*/i, "");
+  return cleaned || "0";
 }
 
 function splitTokens(line: string): string[] {
@@ -212,7 +217,7 @@ function splitTokens(line: string): string[] {
 export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrationRow[] {
   const lines = raw
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => l.includes("\t") ? l : l.trim())
     .filter((l) => l.length >= 3);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -243,7 +248,7 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
           phone: (parts[5] || phone).replace(/\D/g, "").slice(-10),
           category: (parts[6] || "GENERAL").toUpperCase(),
           busRouteCode: parts[7] || "",
-          openingDue: parts[8]?.replace(/[^\d.+-]/g, "") || "0",
+          openingDue: moneyToken(parts[8]),
         });
       } else {
         const cleaned = line
@@ -277,8 +282,8 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
           admissionNo: parts[0] || "",
           studentName: parts[1] || "",
           title: parts[2] || "Opening Register Arrears",
-          amount: (parts[3] || "0").replace(/[^\d.+-]/g, "") || "0",
-          paidAmount: (parts[4] || "0").replace(/[^\d.+-]/g, "") || "0",
+          amount: moneyToken(parts[3]),
+          paidAmount: moneyToken(parts[4]),
           dueDate: parts[5] ? normalizeDateToken(parts[5]) : today,
         });
       } else {
@@ -303,11 +308,11 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
           studentName: parts[1] || "",
           memoNo: parts[2] || "",
           title: parts[3] || "Paper Memo Fee Entry",
-          billingMonth: (parts[4] || today.slice(0, 7)).slice(0, 7),
-          amount: (parts[5] || "0").replace(/[^\d.+-]/g, "") || "0",
-          paidAmount: (parts[6] || parts[5] || "0").replace(/[^\d.+-]/g, "") || "0",
-          method: (parts[7] || "CASH").toUpperCase(),
-          date: parts[8] ? normalizeDateToken(parts[8]) : today,
+          billingMonth: parts[4] || "",
+          amount: moneyToken(parts[5]),
+          paidAmount: parts[6] ? moneyToken(parts[6]) : "",
+          method: (parts[7] || "").toUpperCase(),
+          date: parts[8] ? normalizeDateToken(parts[8]) : "",
         });
       } else {
         const nums = [...line.matchAll(/(\d{2,6}(?:\.\d{1,2})?)/g)].map((m) => m[1]);
@@ -319,9 +324,9 @@ export function parseRegisterOcrText(raw: string, type: RegisterType): AnyMigrat
           title: "Migrated Paper Fee Memo",
           billingMonth: today.slice(0, 7),
           amount: amt,
-          paidAmount: amt,
-          method: "CASH",
-          date: dateMatch ? normalizeDateToken(dateMatch[0]) : today,
+          paidAmount: "",
+          method: "",
+          date: dateMatch ? normalizeDateToken(dateMatch[0]) : "",
         });
       }
       continue;

@@ -1237,8 +1237,7 @@ async function main() {
       await browser.goto("/settings");
       await browser.waitForText("Run Server Backup Now");
       await browser.clickButton("Run Server Backup Now");
-      await browser.waitForText("backup", 10000);
-      await sleep(400);
+      await browser.waitForText("Verified server backup created", 20000);
 
       browser.queueDialog(true, "WRONG");
       await browser.clickButton("Restore", { exact: true });

@@ -1,4 +1,5 @@
 "use client";
+import { registerError } from "@/lib/register-check";
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -41,7 +42,7 @@ function emptyRow(type: RegisterType): AnyMigrationRow {
       admissionNo: "",
       name: "",
       fatherName: "",
-      className: "Class I - A",
+      className: "",
       gender: "Male",
       phone: "",
       category: "GENERAL",
@@ -258,6 +259,14 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       return;
     }
     if (importing) return;
+    for (const [index, row] of rows.entries()) {
+      const problem = registerError(registerType, { ...row });
+      if (problem) {
+        setBanner({ text: "Row " + (index + 1) + " — " + problem, error: true });
+        document.getElementById("register-message")?.scrollIntoView({block:"center"});
+        return;
+      }
+    }
     if (!window.confirm("Import " + rows.length + " checked rows from " + registerType + "? Review admission numbers, exact class and section, dates and amounts. A server backup is saved first.")) return;
     setImporting(true);
     setBanner(null);
@@ -278,9 +287,11 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       if (!res.ok) {
         setBanner({ text: data.error || "Import failed.", error: true });
       } else {
+        const skipped = new Set<number>(data.skipped.map((item: {row: number}) => item.row));
+        setRows(rows.filter((_, index) => skipped.has(index + 1)));
         const skipNote =
           data.skippedCount > 0 && Array.isArray(data.skipped)
-            ? ` | Skipped ${data.skippedCount}: ${data.skipped
+            ? ` | Only skipped rows remain. Original row numbers: ${data.skipped
                     .map((s: any) => `Row ${s.row} (${s.reason})`)
                 .join("; ")}`
             : "";
@@ -395,6 +406,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
         ))}
       </div>
 
+      <div id="register-message" role="status" />
       {banner && (
         <div
           className={`mb-4 flex items-center justify-between rounded-xl px-4 py-2.5 text-xs font-medium ${
@@ -409,7 +421,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
       )}
 
       {tab === "scanner" && (
-        <div className="space-y-4">
+        <fieldset disabled={importing} className="min-w-0 space-y-4">
           {/* Controls bar */}
           <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-3">
             <div>
@@ -658,7 +670,7 @@ export function MigrationClient({ user }: { user: SessionUser }) {
               </div>
             </div>
           </div>
-        </div>
+        </fieldset>
       )}
 
       {tab === "plan" && (

@@ -1,3 +1,4 @@
+import { registerError } from "@/lib/register-check";
 import { createHash } from "node:crypto";
 import { safetyBackup } from "@/lib/safety-backup";
 import { recordPlacement } from "@/lib/student-history";
@@ -7,7 +8,7 @@ import { withLock } from "@/lib/lock";
 import { jsonError, jsonOk, parseJsonBody, forModule } from "@/lib/api-utils";
 import { docYear, nextAdmissionNos, nextInvoiceNos, lastReceiptSeq } from "@/lib/sequence";
 import { invoiceStatus, nextSeriesNo, r2 } from "@/lib/fee-ledger";
-import { PAY_METHODS, isISODate, isYearMonth, parseMoney } from "@/lib/money";
+import { isISODate, isYearMonth, parseMoney } from "@/lib/money";
 import { hashPassword } from "@/lib/password";
 import { generateTempPassword } from "@/lib/security";
 import { normalizeIndianMobile, sortByClassName } from "@/lib/validation";
@@ -160,7 +161,7 @@ async function POST_(request: NextRequest) {
               continue;
             }
             const cls = findClassroom(String(r.className || ""));
-            if (r.className && !cls) {
+            if (!cls) {
               skipped.push({ row: i + 1, reason: "Class and section not found. Use the exact class name." }); continue;
             }
             if (r.phone && !normalizeIndianMobile(String(r.phone))) {
@@ -272,6 +273,8 @@ async function POST_(request: NextRequest) {
               });
               continue;
             }
+            const reason = registerError(registerType, r);
+            if (reason) { skipped.push({ row: i + 1, reason }); continue; }
             const amt = parseMoney(r.amount);
             const paidAmt = parseMoney(r.paidAmount ?? 0, { allowZero: true });
             if (amt === null || paidAmt === null || paidAmt > amt) {
@@ -297,9 +300,7 @@ async function POST_(request: NextRequest) {
             const rowDate = isISODate(r.date) ? String(r.date) : isISODate(r.dueDate) ? String(r.dueDate) : today;
             const billingMonth = isYearMonth(r.billingMonth) ? String(r.billingMonth) : rowDate.slice(0, 7);
             const rowTitle = String(r.title || (registerType === "FEE_MEMOS" ? `Paper Fee Memo ${memoNo || i + 1}` : "Opening Paper Register Arrears")).slice(0, 120);
-            const method = (PAY_METHODS as readonly string[]).includes(String(r.method || "CASH").toUpperCase())
-              ? String(r.method).toUpperCase()
-              : "CASH";
+            const method = String(r.method ?? "CASH").trim().toUpperCase();
 
             const inv = await tx.invoice.create({
               data: {

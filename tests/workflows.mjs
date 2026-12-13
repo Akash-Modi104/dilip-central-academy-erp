@@ -345,5 +345,10 @@ try {
   const invalidBatch=await request("admin","/api/migration",{registerType:"STUDENTS",rows:[{name:"Invalid Class",admissionNo:"BAD-ROOM",className:"Missing Class - Z"},{name:"Invalid Phone",admissionNo:"BAD-PHONE",phone:"12345"}]},201);
   assert.equal(invalidBatch.importedCount,0);
   assert.equal(invalidBatch.skippedCount,2);
+  const memo={admissionNo:enrolled.admissionNo,amount:500,paidAmount:100,method:"CASH",date:"2026-04-15",memoNo:"VERIFY-991"};
+  const beforeBills=await db.invoice.count();
+  const rejected=await request("accountant","/api/migration",{registerType:"FEE_MEMOS",rows:[{...memo,paidAmount:""},{...memo,date:"bogus"},{...memo,method:"unknown"}]},201);
+  assert.equal(rejected.skippedCount,3);
+  assert.equal(await db.invoice.count(),beforeBills);
   console.log(checks, "workflow requests passed, including register, access, cash reconciliation, reviews and class history");
 } finally { await db.$disconnect(); }
