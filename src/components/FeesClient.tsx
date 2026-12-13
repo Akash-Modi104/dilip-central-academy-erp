@@ -96,6 +96,7 @@ interface Invoice {
   voidReason: string | null;
   student: {
     id: string;
+    enrollmentStatus: string;
     admissionNo: string;
     fatherName?: string | null;
     advanceCredit: number;
@@ -583,8 +584,10 @@ export function FeesClient({ user }: { user: SessionUser }) {
 
   useEffect(() => {
     if (tab !== "invoices") return;
+    let current = true;
+    setInvLoading(true);
+    setInvList({ invoices: [], total: 0, pages: 1 });
     const t = setTimeout(async () => {
-      setInvLoading(true);
       const params = new URLSearchParams({
         page: String(invPage),
         pageSize: String(INV_PER_PAGE),
@@ -594,10 +597,11 @@ export function FeesClient({ user }: { user: SessionUser }) {
       });
       const res = await fetch(`/api/fees/invoices?${params}`);
       const d = await res.json().catch(() => null);
+      if (!current) return;
       setInvLoading(false);
       if (res.ok && d) setInvList({ invoices: d.invoices, total: d.total, pages: d.pages });
     }, 300);
-    return () => clearTimeout(t);
+    return () => { current = false; clearTimeout(t); };
   }, [tab, search, statusFilter, classFilter, invPage, invRefresh]);
 
   const filteredInvoices = invList.invoices;
@@ -835,6 +839,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
         reference: !isChq && payRef.trim() ? payRef.trim() : undefined,
         chequeNo: isChq && chequeNo.trim() ? chequeNo.trim() : undefined,
         creditExcessToAdvance: creditExcess,
+        expectedBalance: Number((invoiceNetPayable(payTarget) - payTarget.paidAmount).toFixed(2)),
       }),
     });
     const data = await res.json();
@@ -1402,6 +1407,13 @@ export function FeesClient({ user }: { user: SessionUser }) {
             upiId: schoolConfig.upiId,
             upiPayeeName: schoolConfig.upiPayeeName,
           }}
+          onTcDues={(admissionNo) => {
+            setClassFilter("");
+            setStatusFilter("TC_DUES");
+            setSearch(admissionNo);
+            setInvPage(1);
+            goTab("invoices");
+          }}
           onCollected={() => void load()}
           initialStudentId={quickStudentId}
           role={user.role}
@@ -1754,6 +1766,7 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
               >
                 <option value="ALL">All Statuses</option>
+                <option value="TC_DUES">TC dues</option>
                 <option value="OVERDUE">OVERDUE</option>
                 <option value="UNPAID">UNPAID</option>
                 <option value="PARTIAL">PARTIAL</option>
@@ -2014,7 +2027,10 @@ export function FeesClient({ user }: { user: SessionUser }) {
                                   type="button"
                                   onClick={() => {
                                     setPayTarget(inv);
-                                    setPayAmount(balance);
+                                    setCreditExcess(inv.student.enrollmentStatus !== "TC_ISSUED");
+                                    setChequeNo("");
+                                    setPayRef("");
+                                    setPayAmount(Number(balance.toFixed(2)));
                                   }}
                                   className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
                                 >
@@ -3039,7 +3055,9 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 <input
                   type="number"
                   step="0.01"
-                  min={1}
+                  min={0.01}
+                  required
+                  max={payTarget.student.enrollmentStatus === "TC_ISSUED" ? (invoiceNetPayable(payTarget) - payTarget.paidAmount).toFixed(2) : undefined}
                   value={payAmount}
                   onChange={(e) => setPayAmount(Number(e.target.value))}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -3110,14 +3128,16 @@ export function FeesClient({ user }: { user: SessionUser }) {
                 </div>
               )}
 
-              <label className="flex items-center gap-2 text-xs text-slate-600">
+              {payTarget.student.enrollmentStatus === "TC_ISSUED" ? (
+                <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">TC issued · {payTarget.student.user.name} · {payTarget.student.admissionNo}<br/>Collect part or all of this bill. The TC stays valid.</p>
+              ) : <label className="flex items-center gap-2 text-xs text-slate-600">
                 <input
                   type="checkbox"
                   checked={creditExcess}
                   onChange={(e) => setCreditExcess(e.target.checked)}
                 />
                 Carry forward excess amount to Student Advance Wallet
-              </label>
+              </label>}
 
               <button
                 type="submit"

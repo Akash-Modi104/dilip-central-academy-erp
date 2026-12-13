@@ -14,6 +14,7 @@ model SchoolConfig {
   board           String   @default("JAC / State Pattern")
   udiseCode       String   @default("20241204507")
   affiliationNo   String   @default("")
+  gradeOrderJson String @default("[]")
   academicSession String   @default("2026-27")
   address         String   @default("Mandu, District - Ramgarh, Jharkhand - 825316")
   phone           String   @default("+91 7352164288")
@@ -823,6 +824,7 @@ model HomeworkSubmission {
 }
 
 model ClassMovement {
+  kind String @default("LEGACY")
   id String @id @default(cuid())
   studentId String
   student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)

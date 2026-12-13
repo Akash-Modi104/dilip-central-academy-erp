@@ -343,8 +343,10 @@ async function main() {
   // Class promotion rules
   const acad = (await api("admin", "GET", "/api/academics")).data.classrooms;
   const c9 = acad.find((c) => c.name === "Class IX - A"), c10 = acad.find((c) => c.name === "Class X - A"), c1 = acad.find((c) => c.name === "Class I - A");
-  ok("Promotion", "promote into a class that still has students blocked", (await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: c9.id, toClassroomId: c10.id })).status === 409);
-  ok("Promotion", "promote to a lower class blocked", (await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: c9.id, toClassroomId: c1.id })).status === 400);
+  const roster9=(await api("admin","POST","/api/settings",{action:"promotion_roster",fromClassroomId:c9.id})).data;
+  const batch9={studentIds:[roster9.roster[0].id],expectedSession:roster9.session};
+  ok("Promotion", "promote into a class that still has students blocked", (await api("admin", "POST", "/api/settings", { action: "promote_class", ...batch9, fromClassroomId: c9.id, toClassroomId: c10.id })).status === 409);
+  ok("Promotion", "promote to a lower class blocked", (await api("admin", "POST", "/api/settings", { action: "promote_class", ...batch9, fromClassroomId: c9.id, toClassroomId: c1.id })).status === 400);
 
   // Announcements / homework / holidays / gate pass basics
   const an = await api("teacher", "POST", "/api/announcements", { title: "Test notice", body: "Hello", audience: "ALL", priority: "NORMAL" });

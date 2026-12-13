@@ -1,3 +1,4 @@
+import { recordPlacement } from "@/lib/student-history";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { invoiceNetPayable } from "@/lib/format";
@@ -62,7 +63,7 @@ export async function POST(request: NextRequest) {
     const type = String(body.type || "BONAFIDE");
     const reason = body.reason ? String(body.reason).trim().slice(0, 300) : null;
     const conduct = String(body.conduct || "Good & Satisfactory").slice(0, 100);
-    const overrideFeeCheck = Boolean(body.overrideFeeCheck);
+    const overrideFeeCheck = body.overrideFeeCheck === true;
     const overrideReason = body.overrideReason ? String(body.overrideReason).trim().slice(0, 300) : "";
     const allowDuplicate = Boolean(body.allowDuplicate);
     const includeSignature = body.includeSignature !== false;
@@ -89,7 +90,7 @@ export async function POST(request: NextRequest) {
 
     if (!student) return jsonError("Student not found.", 404);
 
-    if (student.enrollmentStatus === "TC_ISSUED" && type !== "CHARACTER") {
+    if (student.enrollmentStatus === "TC_ISSUED" && type !== "CHARACTER" && type !== "FEE_PAID") {
       return jsonError("A Transfer Certificate has already been issued to this student.", 400);
     }
 
@@ -108,6 +109,11 @@ export async function POST(request: NextRequest) {
         400
       );
     }
+
+    if (type === "FEE_PAID" && await prisma.payment.findFirst({
+      where: { invoice: { studentId }, status: "ACTIVE", chequeStatus: "PENDING" },
+      select: { id: true },
+    })) return jsonError("Wait for cheque or DD clearance before issuing a Fee Paid certificate.", 400);
 
     if (DUES_BLOCKED_TYPES.includes(type) && pendingBalance > 0) {
       if (session.role === "PRINCIPAL") {
@@ -183,10 +189,11 @@ export async function POST(request: NextRequest) {
       });
 
       if (type === "TRANSFER") {
-        await tx.studentProfile.update({
+        const issued = await tx.studentProfile.update({
           where: { id: studentId },
           data: { enrollmentStatus: "TC_ISSUED" },
         });
+        await recordPlacement(tx,session.id,issued,"TC_ISSUED");
       }
 
       return created;
@@ -239,7 +246,8 @@ export async function PATCH(request: NextRequest) {
         include: { student: { include: { user: { select: { name: true } }, classroom: true } } },
       });
       if (cert.type === "TRANSFER" && cert.student.enrollmentStatus === "TC_ISSUED") {
-        await tx.studentProfile.update({ where: { id: cert.studentId }, data: { enrollmentStatus: "ACTIVE" } });
+        const returned = await tx.studentProfile.update({ where: { id: cert.studentId }, data: { enrollmentStatus: "ACTIVE" } });
+        await recordPlacement(tx,session.id,returned,"TC_REVOKED");
       }
       return u;
     });

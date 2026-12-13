@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Settings,
   ScrollText,
-  ArrowRightLeft,
   KeyRound,
   Check,
   Download,
@@ -14,29 +13,15 @@ import {
   RefreshCw,
   Mail,
 } from "lucide-react";
-import { PromotionReview } from "./PromotionReview";
 import { AppShell } from "./AppShell";
 import { FeeRulesCard } from "./FeeRulesCard";
 import { Badge } from "./Badge";
 import { ListSearch, matchesSearch } from "./ListSearch";
-import { SearchableSelect } from "./SearchableSelect";
 import { SignaturePad } from "./SignaturePad";
 import { formatDateTime } from "@/lib/format";
 import { clearSignatureCache } from "@/lib/download";
-import { canOpen, configurable, modules } from "@/lib/access";
+import { configurable, modules } from "@/lib/access";
 import type { SessionUser, UserRole } from "@/lib/auth";
-import { gradeRank } from "@/lib/validation";
-
-/** Default promotion target: next grade, same section (e.g. Class I - A -> Class II - A); Class X/XII -> graduate */
-function suggestNextClass<T extends { id: string; name: string }>(rooms: T[], fromId: string): string {
-  const from = rooms.find((r) => r.id === fromId);
-  if (!from) return "";
-  const rank = gradeRank(from.name);
-  const section = from.name.split("-").pop()?.trim() || "";
-  const next = rooms.filter((r) => gradeRank(r.name) === rank + 1);
-  return (next.find((r) => r.name.split("-").pop()?.trim() === section) || next[0])?.id || "";
-}
-
 export function SettingsClient({ user }: { user: SessionUser }) {
   const [config, setConfig] = useState({
     schoolName: "",
@@ -118,9 +103,6 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     });
     void load();
   }
-  const [classrooms, setClassrooms] = useState<
-    Array<{ id: string; name: string; _count: { students: number } }>
-  >([]);
   const [toast, setToast] = useState("");
   const [backups, setBackups] = useState<
     Array<{
@@ -138,12 +120,6 @@ export function SettingsClient({ user }: { user: SessionUser }) {
   const [staffSearch, setStaffSearch] = useState("");
   const [backupSearch, setBackupSearch] = useState("");
   const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "" });
-  const [promotions, setPromotions] = useState<Array<{ id: string; name: string; targets: { id: string; name: string }[] }>>([]);
-  const [promo, setPromo] = useState({
-    fromClassroomId: "",
-    toClassroomId: "",
-    markGraduated: false,
-  });
   const [newUser, setNewUser] = useState({
     name: "",
     email: "",
@@ -161,17 +137,6 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     const data = await res.json();
     if (data.schoolConfig) setConfig(data.schoolConfig);
     setUsers(data.users || []);
-    setClassrooms(data.classrooms || []);
-    setPromotions(data.promotions || []);
-    if (data.classrooms?.[0]) {
-      setPromo((p) => ({
-        ...p,
-        fromClassroomId: p.fromClassroomId || data.classrooms[0].id,
-        toClassroomId:
-          p.toClassroomId ||
-          suggestNextClass(data.classrooms, p.fromClassroomId || data.classrooms[0].id),
-      }));
-    }
     if (user.role === "ADMIN") {
       const bRes = await fetch("/api/backups");
       if (bRes.ok) {
@@ -281,7 +246,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
     <AppShell
       user={user}
       title="School Settings"
-      subtitle="School identity, digital signatures, financial limits, staff access, class promotion & backups"
+      subtitle="Manage your account and school preferences"
       actions={
         user.role === "ADMIN" || user.role === "PRINCIPAL" ? (
           <Link
@@ -289,7 +254,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
             className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
           >
             <ScrollText className="h-3.5 w-3.5" />
-            View Audit &amp; Security Logs →
+            <span className="hidden sm:inline">View Audit &amp; Security Logs →</span><span className="sm:hidden">Audit</span>
           </Link>
         ) : undefined
       }
@@ -326,9 +291,30 @@ export function SettingsClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-6 xl:grid-cols-[230px_minmax(0,1fr)]">
+        <nav aria-label="Settings sections" className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm xl:sticky xl:top-20">
+          <div className="mb-3 rounded-xl bg-indigo-50 px-4 py-4">
+            <p className="text-sm font-bold text-indigo-950">{config.schoolName}</p>
+            <p className="mt-1 text-sm text-indigo-700">{config.academicSession}</p>
+          </div>
+          <div className="grid grid-cols-2 gap-1 sm:grid-cols-3 xl:grid-cols-1">
+            {[
+              ["security", "My account", true],
+              ["school", "School profile", ["ADMIN","PRINCIPAL"].includes(user.role)],
+              ["signatures", "Signatures", ["ADMIN","PRINCIPAL","ACCOUNTANT"].includes(user.role)],
+              ["rules", "Fee rules", user.role === "ADMIN"],
+              ["accounts", "Add staff", user.role === "ADMIN"],
+              ["access", "Staff permissions", user.role === "ADMIN"],
+              ["backups", "Backups & restore", user.role === "ADMIN"],
+              ["reset", "Demo reset", user.role === "ADMIN"],
+            ].filter(([, , visible])=>visible).map(([id,label])=>
+              <a key={String(id)} href={"#"+id} className={"rounded-lg px-3 py-3 text-sm font-medium hover:bg-indigo-50 focus:bg-indigo-50 "+(id==="reset"?"text-rose-700":"text-slate-700")}>{label}</a>
+            )}
+          </div>
+        </nav>
+        <div className="min-w-0 space-y-6 [&_h2]:text-lg [&_input]:min-h-10 [&_select]:min-h-10 [&_label]:text-sm [&_input]:text-sm [&_select]:text-sm [&_button]:text-sm [&_button]:min-h-10 [&_input[type=checkbox]]:min-h-0 [&_:target]:ring-2 [&_:target]:ring-indigo-300">
         {/* Self-Service Password Change */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div id="security" className="scroll-mt-24 min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-3 flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-indigo-600" />
             <h2 className="text-sm font-semibold text-slate-900">
@@ -404,20 +390,9 @@ export function SettingsClient({ user }: { user: SessionUser }) {
           </form>
         </div>
 
-        {user.role === "TEACHER" && promotions.map(room => (
-          <section key={room.id} className="rounded-xl border bg-white p-5 shadow-xs">
-            <h2 className="text-sm font-bold">Year-end promotion · {room.name}</h2>
-            {room.targets.length === 1 ? <>
-              <p className="my-2 text-xs">Next class · {room.targets[0].name}. Confirm final results before moving pupils. The office handles exceptions and graduation.</p>
-              <PromotionReview teacher move={{ fromClassroomId: room.id, toClassroomId: room.targets[0].id, markGraduated: false }}
-                source={room.name} target={room.targets[0].name} reload={load} />
-            </> : <p className="text-xs">Ask the principal or owner to choose the next class or graduate pupils.</p>}
-          </section>
-        ))}
-        {/* Principal: School Summary (Read-Only) + Academic Class Promotion */}
         {user.role === "PRINCIPAL" && (
           <>
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div id="school" className="scroll-mt-24 min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="mb-3 flex items-center gap-2">
                 <Settings className="h-4 w-4 text-indigo-600" />
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -443,74 +418,16 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                 </div>
               </dl>
               <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-                Owner / Admin controls school financials, fees, salaries, staff accounts &amp; backups. Principal manages academics, class promotions, TC &amp; faculty leaves.
+                Owner / Admin controls school financials, fees, salaries, staff accounts &amp; backups. Principal manages academics, TC &amp; faculty leaves.
               </p>
             </div>
 
-            {canOpen(user, "students") && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
-              <div className="mb-3 flex items-center gap-2">
-                <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Year-End Class Promotion (Principal Authority)
-                </h2>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <SearchableSelect
-                  value={promo.fromClassroomId}
-                  onChange={(val) => {
-                    const next = suggestNextClass(classrooms, val);
-                    setPromo({ ...promo, fromClassroomId: val, toClassroomId: next, markGraduated: false });
-                  }}
-                  placeholder="Promote From Class..."
-                  searchPlaceholder="Search source class..."
-                  options={classrooms.map((c) => ({
-                    value: c.id,
-                    label: `From: ${c.name}`,
-                    sublabel: `${c._count.students} active students`,
-                  }))}
-                />
-                {!promo.markGraduated ? (
-                  <SearchableSelect
-                    value={promo.toClassroomId}
-                    onChange={(val) => setPromo({ ...promo, toClassroomId: val })}
-                    placeholder="Promote To Class..."
-                    searchPlaceholder="Search target class..."
-                    options={classrooms.map((c) => ({
-                      value: c.id,
-                      label: `To: ${c.name}`,
-                      sublabel: `${c._count.students} students`,
-                    }))}
-                  />
-                ) : (
-                  <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-xs text-slate-500">
-                    Graduating to Alumni
-                  </div>
-                )}
-              </div>
-              <div className="mt-3 flex items-center justify-between">
-                <label className="flex items-center gap-2 text-xs text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={promo.markGraduated}
-                    onChange={(e) =>
-                      setPromo({ ...promo, markGraduated: e.target.checked })
-                    }
-                  />
-                  Mark as Graduated / Alumni
-                </label>
-              </div>
-              <PromotionReview key={JSON.stringify(promo)} move={promo} reload={load}
-                source={classrooms.find(c => c.id === promo.fromClassroomId)?.name}
-                target={classrooms.find(c => c.id === promo.toClassroomId)?.name} />
-            </div>
-            )}
           </>
         )}
 
         {/* Admin: School White-Label Config */}
         {user.role === "ADMIN" && (
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div id="school" className="scroll-mt-24 min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="mb-3 flex items-center gap-2">
               <Settings className="h-4 w-4 text-indigo-600" />
               <h2 className="text-sm font-semibold text-slate-900">
@@ -651,7 +568,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         {/* Principal, Accountant & Admin: Authorized Digital Signatures */}
         {(user.role === "ADMIN" || user.role === "PRINCIPAL" || user.role === "ACCOUNTANT") && (
-          <div data-tour="settings-signatures" className="rounded-xl border border-rose-200/80 bg-white p-5 shadow-xs lg:col-span-2">
+          <div id="signatures" data-tour="settings-signatures" className="scroll-mt-24 min-w-0 rounded-xl border border-rose-200/80 bg-white p-5 shadow-xs lg:col-span-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -739,67 +656,11 @@ export function SettingsClient({ user }: { user: SessionUser }) {
           </div>
         )}
 
-        {/* Admin: Fee Rules, Bulk Promotion & Staff User Creation */}
+        {/* Admin: Fee rules and staff accounts */}
         {user.role === "ADMIN" && (
-          <div className="space-y-4">
-            <FeeRulesCard />
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="mb-3 flex items-center gap-2">
-                <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Year-End Class Promotion
-                </h2>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <SearchableSelect
-                  value={promo.fromClassroomId}
-                  onChange={(val) => {
-                    const next = suggestNextClass(classrooms, val);
-                    setPromo({ ...promo, fromClassroomId: val, toClassroomId: next, markGraduated: false });
-                  }}
-                  placeholder="Promote From Class..."
-                  searchPlaceholder="Search source class..."
-                  options={classrooms.map((c) => ({
-                    value: c.id,
-                    label: `From: ${c.name}`,
-                    sublabel: `${c._count.students} active students`,
-                  }))}
-                />
-                {!promo.markGraduated ? (
-                  <SearchableSelect
-                    value={promo.toClassroomId}
-                    onChange={(val) => setPromo({ ...promo, toClassroomId: val })}
-                    placeholder="Promote To Class..."
-                    searchPlaceholder="Search target class..."
-                    options={classrooms.map((c) => ({
-                      value: c.id,
-                      label: `To: ${c.name}`,
-                      sublabel: `${c._count.students} students`,
-                    }))}
-                  />
-                ) : (
-                  <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-xs text-slate-500">
-                    Graduating to Alumni
-                  </div>
-                )}
-              </div>
-              <div className="mt-3 flex items-center justify-between">
-                <label className="flex items-center gap-2 text-xs text-slate-600">
-                  <input
-                    type="checkbox"
-                    checked={promo.markGraduated}
-                    onChange={(e) =>
-                      setPromo({ ...promo, markGraduated: e.target.checked })
-                    }
-                  />
-                  Mark as Graduated / Alumni
-                </label>
-              </div>
-              <PromotionReview key={JSON.stringify(promo)} move={promo} reload={load}
-                source={classrooms.find(c => c.id === promo.fromClassroomId)?.name}
-                target={classrooms.find(c => c.id === promo.toClassroomId)?.name} />
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="space-y-6">
+            <div className="scroll-mt-24" id="rules"><FeeRulesCard /></div>
+            <div id="accounts" className="scroll-mt-24 min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="mb-3 flex items-center gap-2">
                 <UserPlus className="h-4 w-4 text-indigo-600" />
                 <h2 className="text-sm font-semibold text-slate-900">
@@ -873,7 +734,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         {/* Admin: Staff Accounts Access Control */}
         {user.role === "ADMIN" && (
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
+          <div id="access" className="scroll-mt-24 min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <UserPlus className="h-4 w-4 text-indigo-600" />
@@ -972,7 +833,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         {/* Admin: Daily Data Export & Automated Backups */}
         {user.role === "ADMIN" && (
-          <div data-tour="settings-backups" className="rounded-xl border border-indigo-200 bg-white p-5 shadow-xs lg:col-span-2">
+          <div id="backups" data-tour="settings-backups" className="scroll-mt-24 min-w-0 rounded-xl border border-indigo-200 bg-white p-5 shadow-xs lg:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
@@ -1039,7 +900,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
                     total={backups.length}
                   />
                   <div className="max-h-56 space-y-2 overflow-y-auto">
-                  {backups.filter((b) => matchesSearch(b, backupSearch)).slice(0, 12).map((b) => (
+                  {backups.filter((b) => matchesSearch(b, backupSearch)).map((b) => (
                     <div
                       key={`${b.tier}-${b.name}`}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
@@ -1091,7 +952,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
 
         {/* Admin: Production Go-Live Fresh Start */}
         {user.role === "ADMIN" && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-5 shadow-xs lg:col-span-2">
+          <div id="reset" className="scroll-mt-24 min-w-0 rounded-xl border border-rose-200 bg-rose-50/40 p-5 shadow-xs lg:col-span-2">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-rose-900">
@@ -1180,6 +1041,7 @@ export function SettingsClient({ user }: { user: SessionUser }) {
           </div>
         )}
 
+        </div>
       </div>
     </AppShell>
   );

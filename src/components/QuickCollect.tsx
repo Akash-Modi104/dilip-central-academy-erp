@@ -105,10 +105,12 @@ function defaultPicks(card: Card): Set<string> {
 export function QuickCollect({
   school,
   onCollected,
+  onTcDues,
   initialStudentId,
   role = "ACCOUNTANT",
 }: {
   school: { schoolName: string; udiseCode?: string; upiId: string; upiPayeeName: string };
+  onTcDues: (admissionNo: string) => void;
   onCollected?: () => void;
   initialStudentId?: string | null;
   role?: string;
@@ -724,7 +726,12 @@ export function QuickCollect({
             <ConcessionBox card={card} role={role} onClose={() => setShowConcession(false)} onDone={async (msg) => { setShowConcession(false); setNotice(msg); await loadStudent(card.student.id, true); }} />
           )}
 
-          {card.student.status !== "ACTIVE" ? (
+          {card.student.status === "TC_ISSUED" ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+              <strong>TC issued</strong> · Collect existing bills in part or in full. Enrolment stays closed.
+              <button type="button" className="mt-3 block rounded-lg bg-indigo-700 px-4 py-2 font-semibold text-white" onClick={() => onTcDues(card.student.admissionNo)}>View &amp; collect TC dues</button>
+            </div>
+          ) : card.student.status !== "ACTIVE" ? (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               This student is <strong>{card.student.status.replace("_", " ").toLowerCase()}</strong>. New fees can&apos;t be collected. Old receipts are under Invoices &amp; Receipts.
             </div>

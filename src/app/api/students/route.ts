@@ -1,3 +1,7 @@
+import { recordPlacement } from "@/lib/student-history";
+import { isISODate } from "@/lib/money";
+import { todayISO } from "@/lib/format";
+import { readOrder, sortRooms } from "@/lib/grade-order";
 import { decimal } from "@/lib/form-values";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest, NextResponse } from "next/server";
@@ -11,7 +15,6 @@ import {
   isValidEmail,
   normalizeIndianMobile,
   optStr,
-  sortByClassName,
   validateStudentDob,
 } from "@/lib/validation";
 import { toCsv } from "@/lib/zip";
@@ -97,7 +100,7 @@ export async function GET(request: NextRequest) {
         },
         orderBy: { admissionNo: "asc" },
       }),
-      prisma.classroom.findMany({ where: session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : {}, orderBy: { name: "asc" } }).then(sortByClassName),
+      prisma.classroom.findMany({ where: session.role === "TEACHER" ? teacherClassroomFilter(session.teacherProfileId) : {}, orderBy: { name: "asc" } }).then(async rooms=>sortRooms(rooms,readOrder((await prisma.schoolConfig.findUnique({where:{id:"default"},select:{gradeOrderJson:true}}))?.gradeOrderJson ?? "[]"))),
       session.role === "TEACHER" ? [] : prisma.transportRoute.findMany({ orderBy: { routeCode: "asc" } }),
     ]);
 
@@ -186,6 +189,7 @@ export async function POST(request: NextRequest) {
 
     // Bulk CSV import support
     if (body.action === "bulk_import" && Array.isArray(body.rows)) {
+      const actorId = session.id;
       const rows = (body.rows as unknown[]).map(normalizeStudentImportRow);
       const classroomId = optStr(body.classroomId, 64);
       const passwordHash = hashPassword(generateTempPassword());
@@ -230,7 +234,8 @@ export async function POST(request: NextRequest) {
         }
 
         async function createStudent(row: (typeof pendingRows)[number], admissionNo: string) {
-          await tx.user.create({
+          const added = await tx.user.create({
+            select: {studentProfile:{select:{id:true,classroomId:true}}},
             data: {
               name: row.name,
               email: row.email,
@@ -254,6 +259,7 @@ export async function POST(request: NextRequest) {
               },
             },
           });
+          if (added.studentProfile) await recordPlacement(tx,actorId,added.studentProfile,"IMPORTED");
         }
         // Allocate automatic numbers after inserting any numbers supplied by the school.
         const automaticRows = [];
@@ -313,6 +319,9 @@ export async function POST(request: NextRequest) {
       const dobErr = validateStudentDob(String(body.dateOfBirth));
       if (dobErr) return jsonError(dobErr, 400);
     }
+    if (body.admissionDate !== undefined && (!isISODate(body.admissionDate) || body.admissionDate > todayISO() ||
+        body.admissionDate < "1900-01-01" || (body.dateOfBirth && body.admissionDate <= body.dateOfBirth)))
+      return jsonError("Admission date must be after birth and no later than today.",400);
     const sib = decimal(body.siblingDiscount, 0);
     if (!Number.isFinite(sib) || sib < 0 || sib > 100) return jsonError("Sibling discount must be between 0 and 100%.", 400);
     if (body.classroomId) {
@@ -380,6 +389,7 @@ export async function POST(request: NextRequest) {
         data: {
           userId: user.id,
           admissionNo,
+          admissionDate:body.admissionDate ? new Date(body.admissionDate+"T00:00:00Z") : undefined,
           rollNumber: optStr(body.rollNumber, 30),
           dateOfBirth: optStr(body.dateOfBirth, 20),
           gender: optStr(body.gender, 20),
@@ -425,6 +435,7 @@ export async function POST(request: NextRequest) {
           classroom: true,
         },
       });
+      await recordPlacement(tx,session.id,createdProfile,"ADMITTED",undefined,createdProfile.admissionDate);
       if (body.feePaidTillMonth || body.feeStartMonth) {
         await applyStudentFeeBaseline(tx, {
           studentId: createdProfile.id,

@@ -1,3 +1,4 @@
+import { recordPlacement } from "@/lib/student-history";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateTempPassword } from "@/lib/security";
@@ -96,6 +97,7 @@ export async function PATCH(
             enrollmentStatus: "ACTIVE",
           },
         });
+        await recordPlacement(tx, session.id, student, "ADMITTED");
         const feePaidTillMonth = body.feePaidTillMonth ? String(body.feePaidTillMonth) : null;
         const feeStartMonth = body.feeStartMonth ? String(body.feeStartMonth) : null;
         if (feePaidTillMonth || feeStartMonth) {

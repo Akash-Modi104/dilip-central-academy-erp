@@ -507,9 +507,9 @@ const WF_PRINCIPAL_DASH_ADMISSIONS_CERTS: RoleWorkflow = {
 const WF_ADMIN_OWNER_CONTROLS: RoleWorkflow = {
   id: "admin-owner-backups",
   badge: "Owner / System Admin",
-  title: "Owner Dashboard, School Info, Staff Accounts, Rules, Class Promotion & Verified Backups",
+  title: "Owner Dashboard, School Info, Staff Accounts, Rules & Verified Backups",
   shortTitle: "Owner Controls & Backups",
-  summary: "Everything exclusive to Owner/Admin: live P&L & surplus dashboard, affiliation toggle, Accountant expense/concession limits, staff account enable/disable & reset links, year-end bulk class promotion, and Disaster Recovery ZIP/SQLite Backups & Restore.",
+  summary: "Everything exclusive to Owner/Admin: live P&L & surplus dashboard, affiliation toggle, Accountant expense/concession limits, staff account enable/disable & reset links, and Disaster Recovery ZIP/SQLite Backups & Restore.",
   hindiSummary: "स्कूल की पूरी कमाई व खर्च डैशबोर्ड, स्कूल का नाम/एफिलिएशन सेटिंग, स्टाफ लॉगिन चालू/बंद करना, साल के अंत में पूरी क्लास को अगली कक्षा में भेजना और सुरक्षित डेटा बैकअप/रीस्टोर।",
   href: "/settings",
   actionLabel: "Open School Settings",
@@ -546,7 +546,7 @@ const WF_ADMIN_OWNER_CONTROLS: RoleWorkflow = {
   ],
   buttons: [
     { buttonName: "Save School Config", whereIsIt: "Settings Top-Right", colorCue: "indigo", whatItDoes: "Updates School Name, UDISE, Affiliation (optional), Address, Phone, Principal & UPI ID.", hindiMeaning: "स्कूल का नाम, पता, फ़ोन, UPI ID और Affiliation नंबर सेव करता है।", undoOrRule: "Affiliation blanks cleanly across every PDF." },
-    { buttonName: "Promote Class / Graduate", whereIsIt: "Settings Promotion", colorCue: "indigo", whatItDoes: "Class teachers may move their own pupils one grade up in the same section when charges match. The owner or principal handles exceptions. Review the selected names before confirming.", hindiMeaning: "कक्षा शिक्षक समान शुल्क और उसी सेक्शन में अपनी कक्षा के चुने हुए विद्यार्थियों को अगली कक्षा में भेज सकते हैं। अन्य मामलों में प्रधानाचार्य या प्रशासक से संपर्क करें।", undoOrRule: "Promote highest classes first so sections don't mix." },
+    { buttonName: "Promote Class / Graduate", whereIsIt: "Students → Class Promotion", colorCue: "indigo", whatItDoes: "Class teachers may move their own pupils one grade up in the same section when charges match. The owner or principal handles exceptions. Review the selected names before confirming.", hindiMeaning: "कक्षा शिक्षक समान शुल्क और उसी सेक्शन में अपनी कक्षा के चुने हुए विद्यार्थियों को अगली कक्षा में भेज सकते हैं। अन्य मामलों में प्रधानाचार्य या प्रशासक से संपर्क करें।", undoOrRule: "Promote highest classes first so sections don't mix." },
     { buttonName: "Reset Link / Disable Staff", whereIsIt: "Staff Access Card", colorCue: "rose", whatItDoes: "Generates one-time password reset link or immediately blocks a staff login.", hindiMeaning: "स्टाफ का पासवर्ड रीसेट लिंक बनाने या नौकरी छोड़ने पर लॉगिन बंद करने के लिए।", undoOrRule: "Disabling immediately logs the user out." },
     { buttonName: "Export All Data (.zip)", whereIsIt: "Backups Vault", colorCue: "indigo", whatItDoes: "Downloads complete 15-file CSV + JSON archive of all school modules.", hindiMeaning: "पूरे स्कूल का सारा डेटा Excel CSV + JSON ज़िप में डाउनलोड करता है।", undoOrRule: "All CSV cells neutralize Excel formula attacks." },
     { buttonName: "Restore (Server Backup)", whereIsIt: "Backup Snapshot Row", colorCue: "amber", whatItDoes: "Verifies SHA-256 & PRAGMA integrity_check, saves safety snapshot, and restores selected DB.", hindiMeaning: "पुराना बैकअप वापस सेट करने के लिए (पहले वर्तमान डेटा की सुरक्षा कॉपी अपने आप बनती है)।", undoOrRule: "Corrupted files are rejected automatically." },

@@ -1,3 +1,4 @@
+import { recordPlacement } from "@/lib/student-history";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withLock } from "@/lib/lock";
@@ -201,6 +202,7 @@ async function POST_(request: NextRequest) {
                 enrollmentStatus: "ACTIVE",
               },
             });
+            await recordPlacement(tx, session.id, stu, "IMPORTED");
             if (openingDue > 0) {
               const [invNo] = await nextInvoiceNos(1, `INV-MIG-`, tx);
               await tx.invoice.create({

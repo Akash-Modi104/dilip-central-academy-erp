@@ -192,20 +192,24 @@ async function main() {
     action: "quick_add_student", name: "Mover Blocker", fatherName: "Dad", classroomId: clsBId, guardianPhone: "9876543288",
   });
   ok("Promotion", "seeded student in target class B", stu2.status === 201);
-  const promOccupied = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsAId, toClassroomId: clsBId });
+  const roster = (await api("admin","POST","/api/settings",{action:"promotion_roster",fromClassroomId:clsAId})).data;
+  const selection = {studentIds:[stu1Id],expectedSession:roster.session};
+  const promOccupied = await api("admin", "POST", "/api/settings", { action: "promote_class", ...selection, fromClassroomId: clsAId, toClassroomId: clsBId });
   ok("Promotion", "promoting into occupied classroom blocked (409)", promOccupied.status === 409);
 
   const clsC = await api("admin", "POST", "/api/academics", { type: "classroom", name: `Class VIII - M${ts}C`, gradeLevel: "Class VIII", section: `M${ts}C`, capacity: 5 });
   const clsCId = clsC.data.classroom.id;
-  const promOk = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsAId, toClassroomId: clsCId });
+  const promOk = await api("admin", "POST", "/api/settings", { action: "promote_class", ...selection, fromClassroomId: clsAId, toClassroomId: clsCId });
   ok("Promotion", "promoting into empty higher classroom succeeds", promOk.status === 200 && promOk.data.count === 1);
   const busOverflow = await api("admin", "POST", "/api/transport", { action: "assign_student", studentId: stu2.data.student.id, transportRouteId: busId });
   ok("Transport", "assigning 2nd student to full 1-seat bus blocked (409)", busOverflow.status === 409);
   const prinDiscBlock = await api("principal", "PATCH", `/api/students/${stu1Id}`, { siblingDiscount: 20 });
   ok("Students", "Principal blocked from changing fee siblingDiscount (403)", prinDiscBlock.status === 403);
-  const gradOk = await api("admin", "POST", "/api/settings", { action: "promote_class", fromClassroomId: clsCId, markGraduated: true });
-  ok("Promotion", "graduating class sets students GRADUATED and frees seats", gradOk.status === 200 && gradOk.data.count === 1);
-  const reactivate = await api("admin", "PATCH", `/api/students/${stu1Id}`, { enrollmentStatus: "ACTIVE", classroomId: clsCId });
+  const gradOk = await api("admin", "POST", "/api/settings", { action: "promote_class", ...selection, fromClassroomId: clsCId, markGraduated: true });
+  ok("Promotion", "a second move in the same session is blocked", gradOk.status === 409);
+  const graduate = await api("admin", "POST", "/api/settings", { action: "promote_class", expectedSession:roster.session, studentIds:[stu2.data.student.id], fromClassroomId:clsBId, markGraduated:true });
+  ok("Promotion", "graduation frees a seat", graduate.status===200 && graduate.data.count===1);
+  const reactivate = await api("admin", "PATCH", `/api/students/${stu2.data.student.id}`, { enrollmentStatus: "ACTIVE", classroomId: clsBId });
   ok("Students", "reactivate graduated student back into class with capacity", reactivate.status === 200 && reactivate.data?.student?.enrollmentStatus === "ACTIVE");
 
   // 10) BACKUPS & AUDIT ISOLATION SCENARIOS

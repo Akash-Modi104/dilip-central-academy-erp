@@ -1,5 +1,6 @@
 "use client";
 
+import { StudentJourney, journeyRows } from "./StudentJourney";
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -133,7 +134,10 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
     setDirLoading(false);
   }, [classFilter, deptFilter, statusFilter]);
 
+  const detailRequest = React.useRef(0);
   const loadProfileDetail = useCallback(async (pType: ProfileTab, id: string, openMobile = false) => {
+    const requestId = ++detailRequest.current;
+    setDetail(null);
     setSelectedKey({ type: pType, id });
     if (openMobile) {
       setMobilePane("detail");
@@ -147,6 +151,7 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
     try {
       const res = await fetch(`/api/profiles?type=${encodeURIComponent(pType)}&id=${encodeURIComponent(id)}`);
       const d = await res.json();
+      if (requestId !== detailRequest.current) return;
       if (!res.ok) {
         setDetailError(d.error || "Access denied or profile unavailable.");
         setDetail(null);
@@ -154,10 +159,11 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
         setDetail(d);
       }
     } catch {
+      if (requestId !== detailRequest.current) return;
       setDetailError("Network error while loading profile details.");
       setDetail(null);
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequest.current) setDetailLoading(false);
     }
   }, []);
 
@@ -209,6 +215,8 @@ export function ProfilesClient({ user }: { user: SessionUser }) {
     const rows: string[][] = [];
     if (detail.type === "STUDENT") {
       rows.push(["Name", p.name], ["Admission No", p.admissionNo], ["Class / Section", p.classroom?.name || "—"], ["Enrollment Status", p.enrollmentStatus], ["Fee Category", p.studentType], ["DOB / Gender", `${p.dateOfBirth || "—"} / ${p.gender || "—"}`], ["Father", `${p.fatherName || "—"} (${p.fatherPhone || "—"})`], ["Mother", `${p.motherName || "—"} (${p.motherPhone || "—"})`], ["Transport", p.transport ? `${p.transport.routeCode} · ${p.transport.routeName}` : "Not assigned"], ["Attendance", p.attSummary?.ratePct != null ? `${p.attSummary.ratePct}% (${p.attSummary.present}P / ${p.attSummary.absent}A)` : "No records"]);
+      if (detail.permissions.canSeeAcademics) for (const e of journeyRows(p))
+        rows.push([formatDate(e.movedAt)+" "+e.session, e.title+" · "+e.detail.replace("→","to")+(e.paper?" (Paper register)":"")]);
       if (detail.permissions.canSeeAcademics) rows.push(["Avg Exam Score", p.avgScorePct != null ? `${p.avgScorePct}% (${(p.grades || []).length} exams)` : "—"]);
       if (detail.permissions.canSeeMoney && p.feeSummary) {
         rows.push(["Net Billed Fees", inrPdf(p.feeSummary.totalBilled)], ["Paid in System", inrPdf(p.feeSummary.systemPaid)], ["Outstanding Due", inrPdf(p.feeSummary.totalOutstanding)], ["Advance Wallet", inrPdf(p.feeSummary.advanceCredit)]);
@@ -713,11 +721,6 @@ function Student360View({
                 {p.rteQuota && <Badge variant="emerald">RTE Quota</Badge>}
               </div>
               <div className="mt-0.5 break-words text-xs text-slate-500">
-                {p.movements?.length > 0 && <details className="my-2">
-                  <summary className="cursor-pointer font-semibold text-indigo-700">Class history · कक्षा विवरण</summary>
-                  {p.movements.map((m: { movedAt: string; session: string; fromClass: string; toClass: string | null }) =>
-                    <p key={m.movedAt}>{m.session} · {m.fromClass} → {m.toClass ?? "Graduated"} · {formatDate(m.movedAt)}</p>)}
-                </details>}
                 Adm No: <strong className="font-mono text-slate-800">{p.admissionNo}</strong>
                 {p.rollNumber ? ` · Roll ${p.rollNumber}` : ""}
                 {p.classroom ? ` · ${p.classroom.name}` : ""}
@@ -758,6 +761,7 @@ function Student360View({
 
       {subSection === "overview" && (
         <div className="space-y-4">
+          {permissions.canSeeAcademics && <StudentJourney key={p.id} student={p} owner={role==="ADMIN"} reload={onRefresh}/>}
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <h3 className="mb-3 text-sm font-bold text-slate-900">Bio, Identity &amp; Statutory Details</h3>
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -765,7 +769,7 @@ function Student360View({
               <KV label="Gender & Blood Group" value={`${p.gender || "—"} · ${p.bloodGroup || "—"}`} />
               <KV label="Nationality & House" value={`${p.nationality || "Indian"} · ${p.houseName || "—"}`} />
               <KV label="Student Email" value={p.email} />
-              <KV label="Admission Date" value={p.admissionDate ? formatDateTime(p.admissionDate) : "—"} />
+              <KV label="Admission Date" value={p.admissionDate ? formatDate(p.admissionDate) : "—"} />
               <KV label="Previous School" value={p.previousSchool} />
               {permissions.canSeeSensitiveIds && (
                 <>

@@ -1,9 +1,10 @@
+import { readOrder, sortRooms } from "@/lib/grade-order";
 import { whole } from "@/lib/form-values";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordAudit } from "@/lib/audit";
-import { sortByClassName } from "@/lib/validation";
+
 import { jsonError, jsonOk, forModule, parseJsonBody, assertSameOrigin } from "@/lib/api-utils";
 
 export async function GET(request: NextRequest) {
@@ -32,7 +33,7 @@ export async function GET(request: NextRequest) {
           _count: { select: { students: true } },
         },
         orderBy: { name: "asc" },
-      }).then(sortByClassName),
+      }).then(async rooms=>sortRooms(rooms,readOrder((await prisma.schoolConfig.findUnique({where:{id:"default"},select:{gradeOrderJson:true}}))?.gradeOrderJson ?? "[]"))),
       prisma.subject.findMany({ orderBy: { code: "asc" } }),
       prisma.timetableSlot.findMany({
         where: slotFilter,
@@ -69,9 +70,12 @@ export async function POST(request: NextRequest) {
       const name = String(body.name || "").trim();
       const gradeLevel = String(body.gradeLevel || "").trim();
       const section = String(body.section || "A").trim();
-      if (!name || !gradeLevel) {
+      if (!name || !gradeLevel || !section) {
         return jsonError("Classroom name and grade level are required.", 400);
       }
+      const existing = await prisma.classroom.findMany({select:{gradeLevel:true,section:true}});
+      if (existing.some(c=>c.gradeLevel.trim().toLowerCase()===gradeLevel.toLowerCase() && c.section.trim().toLowerCase()===section.toLowerCase()))
+        return jsonError("This grade and section already exist.",409);
       const capacity = whole(body.capacity, 35);
       if (!(capacity >= 1 && capacity <= 5000)) return jsonError("Capacity must be a whole number from 1 to 5000.", 400);
       const classroom = await prisma.classroom.create({

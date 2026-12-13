@@ -2,7 +2,10 @@ import { canOpen } from "@/lib/access";
 import { teacherClassroomFilter } from "@/lib/classroom-access";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { jsonError, jsonOk, forModule } from "@/lib/api-utils";
+import { decisions } from "@/lib/student-history";
+import { isISODate } from "@/lib/money";
+import { todayISO } from "@/lib/format";
+import { jsonError, jsonOk, forModule, parseJsonBody } from "@/lib/api-utils";
 import { invoiceNetPayable } from "@/lib/format";
 import { r2 } from "@/lib/fee-ledger";
 import { recordAudit } from "@/lib/audit";
@@ -89,7 +92,7 @@ export async function GET(request: NextRequest) {
         const stu = await prisma.studentProfile.findUnique({
           where: { id },
           include: {
-            movements: { select: { session: true, fromClass: true, toClass: true, movedAt: true }, orderBy: { movedAt: "desc" } },
+            movements: { select: { id:true,kind:true,session: true, fromClass: true, toClass: true, movedAt: true }, orderBy: { movedAt: "desc" } },
             user: {
               select: {
                 id: true,
@@ -378,7 +381,7 @@ export async function GET(request: NextRequest) {
             guardianPhone: canContact ? stu.guardianPhone : null,
             emergencyContact: canContact ? stu.emergencyContact : null,
             parentAccount: leadership && stu.parent ? stu.parent.user : null,
-            admissionDate: stu.admissionDate,
+            admissionDate: stu.movements.find(m=>m.kind==="REGISTER_ADMITTED")?.movedAt ?? (stu.movements.some(m=>m.kind==="IMPORTED") ? null : stu.admissionDate),
             transport: canOpen(session, "transport") && stu.transportRoute
               ? {
                   routeCode: stu.transportRoute.routeCode,
@@ -988,4 +991,47 @@ export async function GET(request: NextRequest) {
     console.error("GET /api/profiles error:", err);
     return jsonError("Failed to fetch profiles.", 500);
   }
+}
+
+// A verified paper entry records a past fact. It never updates current placement or billing.
+export async function POST(request:NextRequest) {
+  const {session,errorResponse}=await forModule("profiles")(["ADMIN"]);
+  if(errorResponse) return errorResponse;
+  const {body,errorResponse:bad}=await parseJsonBody(request);
+  if(bad) return bad;
+  const {studentId,date,kind}=body;
+  const origin=typeof body.origin==="string"?body.origin.trim():"";
+  const destination=typeof body.destination==="string"?body.destination.trim():"";
+  if(typeof studentId!=="string" || !studentId || !["ADMITTED","PROMOTED","REPEAT_FAILED","REPEAT_OTHER"].includes(kind))
+    return jsonError("Choose a student and a register event.",400);
+  if(!isISODate(date) || date<"1900-04-01" || date>todayISO() || !origin || origin.length>100)
+    return jsonError("Enter the recorded class and a valid date up to today.",400);
+  if(kind==="PROMOTED" && (!destination || destination.length>100 || destination.toLowerCase()===origin.toLowerCase()))
+    return jsonError("Enter the new class from the register.",400);
+  const start=Number(date.slice(0,4))-(Number(date.slice(5,7))<4?1:0);
+  const year=start+"-"+String(start+1).slice(-2);
+  const event=await prisma.$transaction(async tx=>{
+    const config=await tx.schoolConfig.findUniqueOrThrow({where:{id:"default"}});
+    const student=await tx.studentProfile.findUnique({where:{id:studentId},include:{movements:true}});
+    if(!student) return jsonError("Student not found.",404);
+    if(student.dateOfBirth && date<=student.dateOfBirth) return jsonError("Event must be after birth.",400);
+    const joined=student.movements.find(m=>["ADMITTED","REGISTER_ADMITTED"].includes(m.kind));
+    const when=new Date(date+"T00:00:00Z");
+    if(kind==="ADMITTED"){
+      if(joined) return jsonError("Joining details already recorded.",409);
+      if(student.movements.some(m=>m.movedAt<when)) return jsonError("Check the joining date against earlier records.",409);
+    } else {
+      const current=Number(config.academicSession.slice(0,4));
+      if(!current || start>=current) return jsonError("Use Class Promotion for the current session.",400);
+      if(joined && when<joined.movedAt) return jsonError("Result predates admission.",409);
+      if(student.movements.some(m=>m.session===year && (decisions.includes(m.kind) || ["REGISTER_PROMOTED","REGISTER_REPEAT_FAILED","REGISTER_REPEAT_OTHER"].includes(m.kind))))
+        return jsonError("A decision already exists for this session.",409);
+    }
+    return tx.classMovement.create({data:{studentId,actorId:session.id,kind:"REGISTER_"+kind,
+      session:year,movedAt:when,fromClass:kind==="ADMITTED"?"":origin,toClass:kind==="PROMOTED"?destination:origin}});
+  });
+  if(event instanceof Response) return event;
+  await recordAudit(session,"STUDENT_HISTORY_RECORDED","StudentProfile",studentId,
+    "Paper register · "+kind+" · "+date,{operation:"CREATE",after:{eventId:event.id,year,kind,date}});
+  return jsonOk({id:event.id},201);
 }

@@ -1,3 +1,4 @@
+import { recordPlacement } from "@/lib/student-history";
 import { decimal } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -192,24 +193,18 @@ export async function PATCH(
       transportRoute: true,
     } as const;
 
-    const updated =
-      Object.keys(userData).length > 0
-        ? await prisma.$transaction(
-            async (tx) => {
-              await tx.user.update({ where: { id: existing.userId }, data: userData });
-              return tx.studentProfile.update({
-                where: { id },
-                data: profileData,
-                include: includeStudent,
-              });
-            },
-            { timeout: 15000 }
-          )
-        : await prisma.studentProfile.update({
-            where: { id },
-            data: profileData,
-            include: includeStudent,
-          });
+    const updated = await prisma.$transaction(async tx => {
+      const current = await tx.studentProfile.findUniqueOrThrow({where:{id}});
+      if (current.classroomId !== existing.classroomId || current.enrollmentStatus !== existing.enrollmentStatus) return null;
+      if (Object.keys(userData).length) await tx.user.update({where:{id:existing.userId},data:userData});
+      const result = await tx.studentProfile.update({where:{id},data:profileData,include:includeStudent});
+      if (current.classroomId !== result.classroomId)
+        await recordPlacement(tx,session.id,result,"REASSIGNED",current.classroomId);
+      if (current.enrollmentStatus !== result.enrollmentStatus)
+        await recordPlacement(tx,session.id,result,"STATUS_"+result.enrollmentStatus);
+      return result;
+    }, {timeout:15000});
+    if (!updated) return jsonError("Student record changed. Reload before editing.",409);
 
     await recordAudit(
       session,
@@ -279,6 +274,8 @@ export async function DELETE(
     if (!student) {
       return jsonError("Student not found.", 404);
     }
+    if (await prisma.classMovement.count({where:{studentId:id}}))
+      return jsonError("This student has a school history. Use Withdrawn to keep the record.",409);
     await prisma.user.delete({ where: { id: student.userId } });
     await recordAudit(
       session,

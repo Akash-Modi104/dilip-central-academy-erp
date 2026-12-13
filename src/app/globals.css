@@ -66,3 +66,11 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes journey-arrive {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .journey-step { animation: journey-arrive 320ms ease-out backwards; }
+}

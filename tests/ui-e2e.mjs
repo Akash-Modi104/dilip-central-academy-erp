@@ -656,6 +656,38 @@ async function main() {
       await browser.waitUntil(`!document.querySelector('[aria-label="Interactive ERP Product Tour"]')`, 5000);
     });
 
+    await step("Students promotion review, sections, class order and settings navigation", async () => {
+      for (const width of [360,1366]) {
+        await browser.setViewport(width,850,width===360);
+        await browser.goto("/students");
+        await browser.waitForText("Class Promotion");
+        await browser.clickButton("Class Promotion",{exact:true});
+        await browser.waitForText("Choose classes");
+        const selector='select[aria-label="Current class"]';
+        const id=await browser.eval(`return [...document.querySelector('${selector}').options].find(o=>o.text.startsWith('UKG - B')).value`);
+        await browser.fillInput(selector,id);
+        await browser.waitForText("Suggested from the grade order");
+        assert.ok(await browser.eval(`return document.querySelector('select[aria-label="Destination"]').selectedOptions[0].text.includes("Class I - B")`));
+        await browser.waitUntil(`document.querySelector('section label input[type="checkbox"].accent-indigo-700')`);
+        await browser.eval(`document.querySelector('section label input[type="checkbox"].accent-indigo-700').click(); document.querySelector('aside input[type="checkbox"]').click()`);
+        await browser.clickButton("Review selection (1)");
+        await browser.waitForText("Review every selected student");
+        await browser.checkHorizontalOverflow("promotion review "+width);
+        await browser.clickButton("Edit selection");
+        await browser.eval(`[...document.querySelectorAll("button")].find(el=>el.innerText.trim()==="Class order").scrollIntoView({block:"center"})`);
+        await browser.clickButton("Class order",{exact:true});
+        await browser.waitForText("Impact on future promotions");
+        await browser.checkHorizontalOverflow("grade order "+width);
+        await browser.clickButton("Recent moves");
+        await browser.waitForText("Latest 50 moves");
+        await browser.goto("/settings");
+        await browser.waitForText("Backups & restore");
+        assert.equal(await browser.eval(`return document.body.innerText.includes("Year-End Class Promotion")`),false);
+        await browser.checkHorizontalOverflow("settings "+width);
+      }
+      await browser.setViewport(1440,960);
+    });
+
     await step("Academics UI: create empty class, delete empty class, guard occupied class, add/delete subject, Timetable PDF", async () => {
       await browser.goto("/academics");
       await browser.waitForText("Classrooms & Faculty");

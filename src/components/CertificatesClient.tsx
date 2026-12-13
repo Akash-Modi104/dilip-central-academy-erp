@@ -388,7 +388,7 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
               <p>
                 All school dues status:{" "}
                 <strong>
-                  {preview.feeCleared ? "Cleared in Full" : "Pending — issued under Principal override"}
+                  {preview.feeCleared ? "Cleared in Full" : "Dues pending on issue date"}
                 </strong>
                 .
               </p>
@@ -437,13 +437,13 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
             <form onSubmit={issueCertificate} className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Student *</label>
-                <StudentPicker value={form.studentId} onChange={(val) => setForm({ ...form, studentId: val })} />
+                <StudentPicker value={form.studentId} onChange={(val) => setForm({ ...form, studentId: val, overrideFeeCheck: false, overrideReason: "" })} />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Certificate Type *</label>
                 <select
                   value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value })}
+                  onChange={(e) => setForm({ ...form, type: e.target.value, overrideFeeCheck: false, overrideReason: "" })}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="BONAFIDE">Bonafide Certificate</option>
@@ -504,7 +504,7 @@ export function CertificatesClient({ user }: { user: SessionUser }) {
                       setForm({ ...form, overrideFeeCheck: e.target.checked })
                     }
                   />
-                  Override pending fee dues check (Owner / Admin approval)
+                  Issue TC with dues (Owner / Admin). Collect later under Fees → Invoices &amp; Receipts → TC dues.
                 </label>
               )}
               <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">

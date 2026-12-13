@@ -14,6 +14,9 @@ import {
   CreditCard,
   ExternalLink,
 } from "lucide-react";
+import { PromotionReview } from "./PromotionReview";
+import { canOpen } from "@/lib/access";
+import { GraduationCap, Users } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { Badge, statusVariant } from "./Badge";
 import {
@@ -169,9 +172,12 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     "Name,Email,AdmissionNo,Gender"
   );
   const [importClassroomId, setImportClassroomId] = useState("");
+  const [promoting, setPromoting] = useState(false);
+  const allowPromotion = canOpen(user, "promotion") && (user.role !== "TEACHER" || !!user.teacherProfileId);
   const [banner, setBanner] = useState("");
   const [error, setError] = useState("");
   const emptyCreateForm = {
+    admissionDate: todayISO(),
     name: "",
     email: "",
     phone: "",
@@ -215,24 +221,29 @@ export function StudentsClient({ user }: { user: SessionUser }) {
   const [form, setForm] = useState(emptyCreateForm);
   const [pendingDocs, setPendingDocs] = useState<PendingStudentDocument[]>([]);
 
+  const latestLoad = React.useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++latestLoad.current;
     setLoading(true);
     const params = new URLSearchParams();
     if (debounced) params.set("search", debounced);
     if (classroomFilter) params.set("classroomId", classroomFilter);
     params.set("page", String(page));
     params.set("pageSize", String(PER_PAGE));
-    const res = await fetch(`/api/students?${params.toString()}`);
-    const data = await res.json();
+    const res = await fetch(`/api/students?${params.toString()}`).catch(()=>null);
+    const data = await res?.json().catch(()=>null);
+    if(requestId !== latestLoad.current) return;
+    if(!res?.ok || !data) {
+      setLoading(false);setStudents([]);setTotal(0);setBanner("Could not load students. Refresh to try again.");return;
+    }
+    if(page > Math.max(1,data.pages)) setPage(Math.max(1,data.pages));
     setStudents(data.students || []);
     setTotal(data.total || 0);
     setClassrooms(data.classrooms || []);
     setRoutes(data.routes || []);
-    if (!importClassroomId && data.classrooms?.[0]) {
-      setImportClassroomId(data.classrooms[0].id);
-    }
+    setImportClassroomId(id=>id || data.classrooms?.[0]?.id || "");
     setLoading(false);
-  }, [debounced, classroomFilter, page, importClassroomId]);
+  }, [debounced, classroomFilter, page]);
 
   useEffect(() => {
     void load();
@@ -780,6 +791,17 @@ export function StudentsClient({ user }: { user: SessionUser }) {
     );
   }
 
+  const tabs = allowPromotion && <nav aria-label="Student tools" className="mb-5 flex gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm sm:w-fit">
+    {[false,true].map(active => <button key={String(active)} aria-pressed={promoting===active}
+      onClick={()=>{ if (active===promoting) return; setPromoting(active); if (!active) void load(); }}
+      className={"inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-3 text-sm font-semibold sm:flex-none sm:px-6 "+(promoting===active?"bg-indigo-700 text-white":"text-slate-600 hover:bg-slate-50")}>
+      {active ? <GraduationCap size={19}/> : <Users size={18}/>}
+      {active ? "Class Promotion" : "Student Register"}
+    </button>)}
+  </nav>;
+  if (allowPromotion && promoting) return <AppShell user={user} title="Students" subtitle="Class promotion & graduation">
+    {tabs}<PromotionReview role={user.role} />
+  </AppShell>;
   return (
     <AppShell
       user={user}
@@ -874,6 +896,7 @@ export function StudentsClient({ user }: { user: SessionUser }) {
         ) : undefined
       }
     >
+      {tabs}
       {banner && (
         <div className="mb-4 flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
           <span>{banner}</span>
@@ -1239,6 +1262,10 @@ export function StudentsClient({ user }: { user: SessionUser }) {
               </div>
             )}
             <form onSubmit={handleCreate} className="mt-4 grid gap-3 sm:grid-cols-2">
+              <label className="text-sm font-medium text-slate-700">Joining date · प्रवेश तिथि
+                <input type="date" required min={form.dateOfBirth || "1900-01-01"} max={todayISO()} value={form.admissionDate}
+                  onChange={e=>setForm({...form,admissionDate:e.target.value})} className="mt-1 w-full rounded-lg border border-slate-300 p-2"/>
+              </label>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Student Full Name *</label>
                 <input

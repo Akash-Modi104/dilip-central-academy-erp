@@ -275,6 +275,11 @@ async function generateAllExportZip() {
       ),
     },
     {
+      name: "01_student_history.csv",
+      content: toCsv(["AdmissionNo","Session","Event","From","To","RecordedDate","ActorId"],
+        students.flatMap(s=>s.movements.map(m=>[s.admissionNo,m.session,m.kind,m.fromClass,m.toClass,m.movedAt.toISOString(),m.actorId]))),
+    },
+    {
       name: "02_fee_invoices_and_dues.csv",
       content: toCsv(
         [

@@ -1,4 +1,4 @@
-import { gradeRank } from "./validation";
+import { nextGrade } from "./grade-order";
 import { canOpen } from "./access";
 import type { SessionUser } from "./auth";
 
@@ -9,9 +9,8 @@ export function teacherCanPromote(user: SessionUser) {
     canOpen(user, "students") && canOpen(user, "promotion");
 }
 
-export function routineDestination(from: Room, to: Room) {
-  const grade = gradeRank(from.gradeLevel);
-  return grade < 12 && gradeRank(to.gradeLevel) === grade + 1 &&
+export function routineDestination(from: Room, to: Room, order: string[] = []) {
+  return nextGrade(from.gradeLevel, to.gradeLevel, order) &&
     from.section.trim().toUpperCase() === to.section.trim().toUpperCase();
 }
 

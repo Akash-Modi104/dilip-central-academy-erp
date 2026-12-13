@@ -580,6 +580,9 @@ async function POST_(request: NextRequest) {
         return jsonError("No eligible unpaid sibling invoices found for this family.", 400);
       }
 
+      if (primary.enrollmentStatus === "TC_ISSUED" || invoices.some(i => i.student.enrollmentStatus === "TC_ISSUED")) {
+        return jsonError("Use Invoices & Receipts to settle individual TC bills.", 400);
+      }
       const totalRemaining = r2(invoices.reduce((s, inv) => s + Math.max(0, invoiceNetPayable(inv) - inv.paidAmount), 0));
       if (!creditExcessToAdvance && amount > totalRemaining + 0.01) {
         return jsonError(`Amount Rs.${amount} exceeds selected family balance Rs.${totalRemaining}.`, 400);
@@ -708,9 +711,11 @@ async function POST_(request: NextRequest) {
           studentId,
           status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] },
         },
+        include: { student: { select: { enrollmentStatus: true } } },
         orderBy: { dueDate: "asc" },
       });
 
+      if (invoices.some(i => i.student.enrollmentStatus === "TC_ISSUED")) return jsonError("Settle TC bills individually in Invoices & Receipts.", 400);
       if (invoices.length === 0) {
         return jsonError("No payable invoices found in selection.", 400);
       }
@@ -844,7 +849,11 @@ async function POST_(request: NextRequest) {
     }
 
     const netTotal = invoiceNetPayable(invoice);
-    const remaining = Math.max(0, netTotal - invoice.paidAmount);
+    const remaining = r2(Math.max(0, netTotal - invoice.paidAmount));
+    if (invoice.student.enrollmentStatus === "TC_ISSUED") {
+      if (creditExcessToAdvance || amount > remaining) return jsonError("Collect only the outstanding TC balance. Advance is disabled.", 400);
+      if (body.expectedBalance !== undefined && body.expectedBalance !== remaining) return jsonError("Balance changed. Reopen this bill before collecting.", 409);
+    }
     if (remaining <= 0) {
       return jsonError("This invoice is already paid in full.", 400);
     }

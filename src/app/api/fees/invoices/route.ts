@@ -62,7 +62,10 @@ export async function GET(request: NextRequest) {
 
     const and: Prisma.InvoiceWhereInput[] = [];
     if (ownScope) and.push(ownScope);
-    if (status && status !== "ALL") and.push({ status });
+    if (status === "TC_DUES") {
+      if (ownScope) return jsonError("Forbidden.", 403);
+      and.push({ student: { enrollmentStatus: "TC_ISSUED" }, status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] } });
+    } else if (status && status !== "ALL") and.push({ status });
     if (classroomId) and.push({ student: { classroomId } });
     if (/^\d{4}-\d{2}$/.test(month)) and.push({ OR: [{ billingMonth: month }, { dueDate: { startsWith: month } }] });
     if (q) {

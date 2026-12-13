@@ -1,3 +1,4 @@
+import { recordPlacement } from "@/lib/student-history";
 import { tuitionError, whole } from "@/lib/form-values";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -243,6 +244,7 @@ async function POST_(request: NextRequest) {
           },
           include: { user: { select: { name: true } }, classroom: { select: { name: true } } },
         });
+        await recordPlacement(tx, session.id, st, "ADMITTED");
         if (openingDue > 0) {
           const [invNo] = await nextInvoiceNos(1, undefined, tx);
           await tx.invoice.create({

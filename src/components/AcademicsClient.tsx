@@ -466,12 +466,13 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
+              <p className="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">For Class I C, use Class I as the grade and C as the section. Use the same grade for every section.</p>
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Grade Level *</label>
                   <input
                     required
-                    placeholder="Class XI"
+                    list="school-grades" placeholder="Class XI"
                     value={classForm.gradeLevel}
                     onChange={(e) =>
                       setClassForm({ ...classForm, gradeLevel: e.target.value })
@@ -480,6 +481,7 @@ export function AcademicsClient({ user }: { user: SessionUser }) {
                   />
                 </div>
                 <div>
+                  <datalist id="school-grades">{Array.from(new Set(classrooms.map(c=>c.gradeLevel))).map(g=><option key={g} value={g}/>)}</datalist>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Section *</label>
                   <input
                     required

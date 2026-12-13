@@ -3,7 +3,7 @@ import type { UserRole } from "./auth";
 export const modules = {
   "": { label: "Dashboard", roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"] },
   "profiles": { label: "360° People Profiles", roles: ["PRINCIPAL", "ADMIN", "ACCOUNTANT", "LIBRARIAN", "TEACHER", "STUDENT", "PARENT"] },
-  "promotion": { label: "Class teacher promotion", roles: ["TEACHER"] },
+  "promotion": { label: "Class promotion", roles: ["TEACHER", "ADMIN", "PRINCIPAL"] },
   "students": { label: "Students", roles: ["PRINCIPAL", "ADMIN", "TEACHER", "PARENT"] },
   "admissions": { label: "Admissions", roles: ["PRINCIPAL", "ADMIN"] },
   "academics": { label: "Academics & Timetable", roles: ["PRINCIPAL", "ADMIN", "TEACHER", "STUDENT", "PARENT"] },
